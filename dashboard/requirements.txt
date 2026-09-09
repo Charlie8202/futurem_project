@@ -1,0 +1,5 @@
+# POC 대시보드 실행에 필요한 패키지 (분석 파이프라인은 pandas·numpy·openpyxl 만 사용)
+streamlit>=1.63
+altair>=6.0
+pandas>=2.2
+scikit-learn>=1.5

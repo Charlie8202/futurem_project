@@ -1,0 +1,190 @@
+<mxfile host="app.diagrams.net">
+  <diagram name="회의록 정리 도우미" id="xRmNooSgcHa8c7EgVpPG">
+    <mxGraphModel dx="644" dy="388" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-42" edge="1" parent="1" source="rOvegR_IKA1A_tEbFYuW-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;" target="rOvegR_IKA1A_tEbFYuW-5" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-1" parent="1" style="rounded=0;whiteSpace=wrap;html=1;" value="엑셀1 읽기" vertex="1">
+          <mxGeometry height="60" width="120" x="149" y="30" as="geometry" />
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-2" parent="1" style="rounded=0;whiteSpace=wrap;html=1;" value="엑셀2 읽기" vertex="1">
+          <mxGeometry height="60" width="120" x="339" y="30" as="geometry" />
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-3" parent="1" style="rounded=0;whiteSpace=wrap;html=1;" value="엑셀3 읽기" vertex="1">
+          <mxGeometry height="60" width="120" x="519" y="30" as="geometry" />
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-5" parent="1" style="rounded=0;whiteSpace=wrap;html=1;" value="Lot Data 찾기" vertex="1">
+          <mxGeometry height="60" width="120" x="149" y="110" as="geometry" />
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-13" edge="1" parent="1" source="rOvegR_IKA1A_tEbFYuW-6" style="edgeStyle=none;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" target="rOvegR_IKA1A_tEbFYuW-9">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-6" parent="1" style="rounded=0;whiteSpace=wrap;html=1;" value="Lot Data 찾기" vertex="1">
+          <mxGeometry height="60" width="120" x="339" y="110" as="geometry" />
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-7" parent="1" style="rounded=0;whiteSpace=wrap;html=1;" value="Lot Data 찾기" vertex="1">
+          <mxGeometry height="60" width="120" x="519" y="110" as="geometry" />
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-21" edge="1" parent="1" source="rOvegR_IKA1A_tEbFYuW-9" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" target="rOvegR_IKA1A_tEbFYuW-26">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="400" y="320" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-23" edge="1" parent="1" source="rOvegR_IKA1A_tEbFYuW-9" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" target="rOvegR_IKA1A_tEbFYuW-22">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-9" parent="1" style="rhombus;whiteSpace=wrap;html=1;shapeInside=1;" value="동일 Lot 번호 찾기" vertex="1">
+          <mxGeometry height="80" width="250" x="274" y="210" as="geometry" />
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-10" edge="1" parent="1" source="rOvegR_IKA1A_tEbFYuW-5" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;entryX=0.5;entryY=0;entryDx=0;entryDy=0;exitX=0.5;exitY=1;exitDx=0;exitDy=0;" target="rOvegR_IKA1A_tEbFYuW-9">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="209" y="230" as="sourcePoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-15" edge="1" parent="1" style="edgeStyle=none;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" target="rOvegR_IKA1A_tEbFYuW-6">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="398.58" y="90" as="sourcePoint" />
+            <mxPoint x="398.58" y="140" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-16" edge="1" parent="1" style="edgeStyle=none;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" target="rOvegR_IKA1A_tEbFYuW-7">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="578.5799999999999" y="90" as="sourcePoint" />
+            <mxPoint x="578.5799999999999" y="140" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-19" edge="1" parent="1" source="rOvegR_IKA1A_tEbFYuW-7" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;entryX=0.5;entryY=0;entryDx=0;entryDy=0;exitX=0.617;exitY=1.003;exitDx=0;exitDy=0;exitPerimeter=0;" target="rOvegR_IKA1A_tEbFYuW-9">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="599" y="240" as="sourcePoint" />
+            <mxPoint x="789" y="290" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-20" parent="1" style="rounded=0;whiteSpace=wrap;html=1;" value="일시별 Data 나열하기" vertex="1">
+          <mxGeometry height="60" width="180" x="309" y="390" as="geometry" />
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-22" parent="1" style="rounded=0;whiteSpace=wrap;html=1;" value="삭제" vertex="1">
+          <mxGeometry height="60" width="120" x="559" y="290" as="geometry" />
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-24" parent="1" style="rounded=0;whiteSpace=wrap;html=1;" value="일시 순서로 행 정렬하기" vertex="1">
+          <mxGeometry height="60" width="180" x="309" y="470" as="geometry" />
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-25" parent="1" style="rounded=0;whiteSpace=wrap;html=1;" value="일시별 온도 습도 웹에서 가져오기 (LLM)&amp;nbsp;" vertex="1">
+          <mxGeometry height="60" width="250" x="274" y="550" as="geometry" />
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-26" parent="1" style="rounded=0;whiteSpace=wrap;html=1;" value="1개 파일로 저장하기" vertex="1">
+          <mxGeometry height="60" width="180" x="309" y="310" as="geometry" />
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-29" edge="1" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="398.83" y="370" as="sourcePoint" />
+            <mxPoint x="398.83" y="390" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-31" edge="1" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="398.83" y="450" as="sourcePoint" />
+            <mxPoint x="398.83" y="470" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-32" edge="1" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="398.83000000000004" y="530" as="sourcePoint" />
+            <mxPoint x="398.83000000000004" y="550" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-35" parent="1" style="rounded=0;whiteSpace=wrap;html=1;" value="온도, 습도 Data 추가하기" vertex="1">
+          <mxGeometry height="60" width="180" x="309" y="630" as="geometry" />
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-36" parent="1" style="rounded=0;whiteSpace=wrap;html=1;" value="Data 빈칸 확인하기" vertex="1">
+          <mxGeometry height="60" width="180" x="309" y="710" as="geometry" />
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-37" parent="1" style="rounded=0;whiteSpace=wrap;html=1;" value="Data 이상치 확인하기(LLM?)" vertex="1">
+          <mxGeometry height="60" width="180" x="309" y="870" as="geometry" />
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-38" parent="1" style="rhombus;whiteSpace=wrap;html=1;shapeInside=1;" value="사람 확인하기" vertex="1">
+          <mxGeometry height="60" width="202" x="298" y="790" as="geometry" />
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-39" parent="1" style="rhombus;whiteSpace=wrap;html=1;shapeInside=1;" value="사람 확인하기" vertex="1">
+          <mxGeometry height="60" width="202" x="300" y="950" as="geometry" />
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-40" edge="1" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;" target="rOvegR_IKA1A_tEbFYuW-22">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="500" y="820" as="sourcePoint" />
+            <mxPoint x="595" y="860" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-41" edge="1" parent="1" source="rOvegR_IKA1A_tEbFYuW-39" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;" target="rOvegR_IKA1A_tEbFYuW-22">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="550" y="990" as="sourcePoint" />
+            <mxPoint x="669" y="520" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-43" parent="1" style="rounded=0;whiteSpace=wrap;html=1;" value="그래프 그리기" vertex="1">
+          <mxGeometry height="60" width="142" x="328" y="1030" as="geometry" />
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-44" parent="1" style="rounded=0;whiteSpace=wrap;html=1;" value="상관관계 분석 하기(LLM)" vertex="1">
+          <mxGeometry height="60" width="142" x="90" y="1030" as="geometry" />
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-45" parent="1" style="rounded=0;whiteSpace=wrap;html=1;" value="개선방안 제안하기(LLM)" vertex="1">
+          <mxGeometry height="60" width="142" x="90" y="950" as="geometry" />
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-46" edge="1" parent="1" source="rOvegR_IKA1A_tEbFYuW-43" style="edgeStyle=none;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;exitX=0;exitY=0.5;exitDx=0;exitDy=0;" target="rOvegR_IKA1A_tEbFYuW-44" value="">
+          <mxGeometry relative="1" width="100" as="geometry">
+            <Array as="points" />
+            <mxPoint x="320" y="1070" as="sourcePoint" />
+            <mxPoint x="360" y="1069.41" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-48" edge="1" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="398.83" y="610" as="sourcePoint" />
+            <mxPoint x="398.83" y="630" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-49" edge="1" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="398.83" y="690" as="sourcePoint" />
+            <mxPoint x="398.83" y="710" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-52" edge="1" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="398.83000000000004" y="770" as="sourcePoint" />
+            <mxPoint x="398.83000000000004" y="790" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-53" edge="1" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="398.83000000000004" y="850" as="sourcePoint" />
+            <mxPoint x="398.83000000000004" y="870" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-55" edge="1" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="398.83000000000004" y="940" />
+              <mxPoint x="398.83000000000004" y="940" />
+            </Array>
+            <mxPoint x="398.83000000000004" y="930" as="sourcePoint" />
+            <mxPoint x="398.83000000000004" y="950" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-56" edge="1" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.516;entryY=0.017;entryDx=0;entryDy=0;entryPerimeter=0;" target="rOvegR_IKA1A_tEbFYuW-43">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="400.83" y="1010" as="sourcePoint" />
+            <mxPoint x="400.83" y="1030" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="rOvegR_IKA1A_tEbFYuW-57" edge="1" parent="1" source="rOvegR_IKA1A_tEbFYuW-44" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;" target="rOvegR_IKA1A_tEbFYuW-45">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="160" y="890" as="sourcePoint" />
+            <mxPoint x="160.17000000000002" y="911" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

@@ -1,0 +1,20 @@
+{
+  "name": "weather",
+  "kind": "csv",
+  "encoding": "cp949",
+  "header_rows": [1],
+  "data_start_row": 2,
+  "description": "기상청 ASOS 종관기상관측 시간자료. 사용자가 직접 다운로드. 지점 138 = 포항.",
+  "roles": {
+    "station":        { "header": "지점",          "expected_index": 0 },
+    "station_name":   { "header": "지점명",        "expected_index": 1 },
+    "time":           { "header": "일시",          "expected_index": 2 },
+    "temp":           { "header": "기온(°C)",      "expected_index": 3 },
+    "precip":         { "header": "강수량(mm)",    "expected_index": 5,  "required": false },
+    "wind_speed":     { "header": "풍속(m/s)",     "expected_index": 7,  "required": false },
+    "wind_dir":       { "header": "풍향(16방위)",  "expected_index": 9,  "required": false },
+    "humidity":       { "header": "습도(%)",       "expected_index": 11 },
+    "vapor_pressure": { "header": "증기압(hPa)",   "expected_index": 13, "required": false },
+    "dew_point":      { "header": "이슬점온도(°C)","expected_index": 14, "required": false }
+  }
+}

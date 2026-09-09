@@ -1,0 +1,318 @@
+"""통합 Dataset(build_lot_dataset) 독립 재현 검증.
+
+원본 Excel/CSV 을 다시 읽어 핵심 컬럼을 독립 재계산하고 Dataset 값과 대조한다.
+
+- 키(universe) = G2·G3·G4 (로트,shape) 합집합
+- 소지비중(평균·최소·최대) ← G3 원본
+- 부피비중·기공률·압축강도(평균) ← G4 원본
+- 혼련물온도_평균 ← G1 원본(로트 단위, 원본행수 가중)
+- 성형_기온_평균 ← 기상 CSV + G2 원본 샷 시각
+- 연결상태·온습도_출처·데이터품질점수 규칙 일관성
+- 원본 검사행이 곱으로 늘지 않았는지 (행수 합계 대조)
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import math
+import re
+import sys
+from collections import defaultdict
+from datetime import datetime
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from analysis_pipeline.core import config as core_config  # noqa: E402
+from analysis_pipeline.core import sources as core_sources  # noqa: E402
+
+LOT = re.compile(r"^\d{6}P\d{4}$")
+SHAPE = re.compile(r"^M-25FR_(.+)$")
+WCSV = {"station": 0, "time": 2, "temp": 3, "humidity": 11}
+
+
+def txt(v):
+    return "" if v is None else str(v).strip()
+
+
+def num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def dt(v):
+    if v in (None, ""):
+        return None
+    if isinstance(v, datetime):
+        return v
+    try:
+        return datetime.fromisoformat(str(v))
+    except ValueError:
+        return None
+
+
+def ptime(v):
+    t = str(v).strip()
+    for f in ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S"):
+        try:
+            return datetime.strptime(t, f)
+        except ValueError:
+            continue
+    return None
+
+
+def close(a, b):
+    if a is None or b is None:
+        return a is None and b is None
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return math.isclose(float(a), float(b), rel_tol=1e-8, abs_tol=1e-8)
+    return a == b
+
+
+def mean(vals):
+    v = [x for x in vals if x is not None]
+    return float(np.mean(v)) if v else None
+
+
+def stat3(vals):
+    v = [x for x in vals if x is not None]
+    if not v:
+        return (None, None, None)
+    a = np.asarray(v, float)
+    return (float(a.mean()), float(a.min()), float(a.max()))
+
+
+def read_group_lotshape(cfg, name, value_roles):
+    """G3/G4 를 (로트,shape)->{role:[값...]} 로 독립 수집."""
+    schema = core_config.load_schema(name)
+    tables = core_sources.load_source(core_config.source_files(cfg, name), schema, log=lambda m: None)
+    out = defaultdict(lambda: defaultdict(list))
+    counts = defaultdict(int)
+    for t in tables:
+        ci = {r: t.index(r) for r in ({"lot", "material"} | set(value_roles))}
+        for _er, row in t.iter_rows():
+            lot = txt(row[ci["lot"]])
+            if not LOT.fullmatch(lot):
+                continue
+            m = SHAPE.match(txt(row[ci["material"]]))
+            key = (lot, m.group(1) if m else "")
+            counts[key] += 1
+            for role in value_roles:
+                out[key][role].append(num(row[ci[role]]))
+    return out, counts
+
+
+def read_g1_lot(cfg):
+    """G1 로트 단위: 혼련물온도 원본행수 가중평균, 원본행수 합."""
+    schema = core_config.load_schema("group1")
+    tables = core_sources.load_source(core_config.source_files(cfg, "group1"), schema, log=lambda m: None)
+    per = defaultdict(lambda: {"temp_wsum": 0.0, "w": 0, "rows": 0})
+    for t in tables:
+        cl, ce, ct = t.index("lot"), t.index("equipment"), t.index("mix_temp")
+        # 로트+설비별 유효 온도 평균을 다시 구해 그걸 원본행수 가중 → 로트 단위
+        grp = defaultdict(list)
+        allrows = defaultdict(list)
+        for _er, row in t.iter_rows():
+            raw = txt(row[cl])
+            toks = ([raw] if LOT.fullmatch(raw)
+                    else [x.strip() for x in raw.split(",")] if "," in raw and all(
+                        LOT.fullmatch(x.strip()) for x in raw.split(",")) else [])
+            if not toks:
+                continue
+            for tok in toks:
+                grp[(tok, txt(row[ce]))].append(num(row[ct]))
+                allrows[(tok, txt(row[ce]))].append(1)
+        for (lot, _eq), temps in grp.items():
+            valid = [x for x in temps if x is not None]
+            rows = len(temps)
+            per[lot]["rows"] += rows
+            if valid:
+                per[lot]["temp_wsum"] += float(np.mean(valid)) * rows
+                per[lot]["w"] += rows
+    out = {}
+    for lot, e in per.items():
+        out[lot] = {
+            "혼련물온도_평균": (e["temp_wsum"] / e["w"]) if e["w"] else None,
+            "원본행수": e["rows"],
+        }
+    return out
+
+
+def read_weather(cfg):
+    station = str(cfg.get("weather_station") or "").strip()
+    by_hour = {}
+    for p in core_config.source_files(cfg, "weather"):
+        with open(p, encoding="cp949", newline="") as fh:
+            rows = list(csv.reader(fh))
+        for row in rows[1:]:
+            if not any(c.strip() for c in row):
+                continue
+            if station and row[WCSV["station"]].strip() != station:
+                continue
+            when = ptime(row[WCSV["time"]])
+            if when:
+                by_hour.setdefault(when, (num(row[WCSV["temp"]]), num(row[WCSV["humidity"]])))
+    return by_hour
+
+
+def g2_shot_weather(cfg, by_hour):
+    """(로트,shape)-> [성형샷 시각의 기온] (mapping 은 dataset 이 아닌 G2 특성에서)."""
+    schema = core_config.load_schema("group2")
+    t = core_sources.load_source(core_config.source_files(cfg, "group2"), schema, log=lambda m: None)[0]
+    cl, cc, ct = t.index("lot"), t.index("code"), t.index("time")
+    raw = defaultdict(lambda: {"code": None, "temps": []})
+    for _er, row in t.iter_rows():
+        lot = txt(row[cl])
+        if not lot:
+            continue
+        when = dt(row[ct])
+        if when is None:
+            continue
+        wx = by_hour.get(when.replace(minute=0, second=0, microsecond=0))
+        raw[(lot, txt(row[cc]))]["code"] = txt(row[cc])
+        raw[(lot, txt(row[cc]))]["temps"].append(wx[0] if wx else None)
+    return raw
+
+
+def main():
+    parser = argparse.ArgumentParser(description="통합 Dataset 독립 검증")
+    parser.add_argument("--config", default="analysis_pipeline/config.json")
+    parser.add_argument("--input-json", required=True)
+    parser.add_argument("--group2-json", required=True, help="shape mapping 용")
+    args = parser.parse_args()
+
+    cfg = core_config.load_config(args.config)
+    data = json.loads(Path(args.input_json).read_text(encoding="utf-8"))
+    H = {n: i for i, n in enumerate(data["dataset_headers"])}
+    rows = {(r[H["로트번호"]], r[H["표준shape"]]): r for r in data["dataset"]}
+
+    g2map = json.loads(Path(args.group2_json).read_text(encoding="utf-8"))
+    shape_by_code = {r[0]: r[4] for r in g2map["mapping"]}
+
+    checks = []
+    filtered = data["scope"]["filtered_out"]
+
+    # 원본 독립 수집
+    g3, g3c = read_group_lotshape(cfg, "group3", ["green_density"])
+    g4, g4c = read_group_lotshape(cfg, "group4", ["bulk_density", "porosity", "ccs"])
+    g1 = read_g1_lot(cfg)
+    by_hour = read_weather(cfg)
+    g2raw = g2_shot_weather(cfg, by_hour)
+    g2_keys = {(lot, shape_by_code.get(v["code"], "")) for (lot, _c), v in g2raw.items()}
+
+    # 1. universe
+    universe = set(g2_keys) | set(g3) | set(g4)
+    exp_universe = len(universe)
+    ok = exp_universe == data["scope"]["universe_keys"] and len(rows) + filtered == exp_universe
+    checks.append(["Universe 키 (G2·G3·G4 합집합)", "PASS" if ok else "FAIL",
+                   f"재계산 {exp_universe}, Dataset universe {data['scope']['universe_keys']}, 행 {len(rows)} + 필터제외 {filtered}"])
+
+    # 2. 키 중복
+    dup = len(data["dataset"]) - len(rows)
+    checks.append(["키 중복 없음", "PASS" if dup == 0 else "FAIL", f"행 {len(data['dataset'])}, 고유 {len(rows)}"])
+
+    # 3. 소지비중 재현 (G3)
+    bad = []
+    for key, r in rows.items():
+        if r[H["G3연결"]] != "Y":
+            continue
+        em, emin, emax = stat3(g3[key]["green_density"])
+        if not (close(em, r[H["소지비중_평균"]]) and close(emin, r[H["소지비중_최소"]]) and close(emax, r[H["소지비중_최대"]])):
+            bad.append(key)
+    checks.append(["소지비중 평균·최소·최대 재현 (G3)", "PASS" if not bad else "FAIL",
+                   f"G3연결 행 전부 일치" if not bad else f"불일치 {bad[:3]}"])
+
+    # 4. 최종품질 재현 (G4)
+    bad = []
+    for key, r in rows.items():
+        if r[H["G4연결"]] != "Y":
+            continue
+        for role, col in (("bulk_density", "부피비중_평균"), ("porosity", "기공률_평균"), ("ccs", "압축강도_평균")):
+            if not close(mean(g4[key][role]), r[H[col]]):
+                bad.append((key, col))
+    checks.append(["부피비중·기공률·압축강도 평균 재현 (G4)", "PASS" if not bad else "FAIL",
+                   "G4연결 행 전부 일치" if not bad else f"불일치 {bad[:3]}"])
+
+    # 5. 혼련물온도 재현 (G1 로트 단위)
+    bad = []
+    for key, r in rows.items():
+        if r[H["G1연결"]] != "Y":
+            continue
+        lot = key[0]
+        if not close(g1[lot]["혼련물온도_평균"], r[H["혼련물온도_평균"]]):
+            bad.append(key)
+    checks.append(["혼련물온도_평균 재현 (G1 로트 단위)", "PASS" if not bad else "FAIL",
+                   "G1연결 행 전부 일치" if not bad else f"불일치 {bad[:3]}"])
+
+    # 6. 성형시점 기상 재현 (기상 CSV + G2 샷 시각)
+    wx_by_key = defaultdict(list)
+    for (lot, code), v in g2raw.items():
+        wx_by_key[(lot, shape_by_code.get(code, ""))].extend(v["temps"])
+    bad = []
+    for key, r in rows.items():
+        if r[H["G2연결"]] != "Y":
+            continue
+        if not close(mean(wx_by_key[key]), r[H["성형_기온_평균"]]):
+            bad.append(key)
+    checks.append(["성형시점 기온_평균 재현 (기상+G2)", "PASS" if not bad else "FAIL",
+                   "G2연결 행 전부 일치" if not bad else f"불일치 {bad[:3]}"])
+
+    # 7. 온습도_출처 규칙
+    bad = []
+    for key, r in rows.items():
+        meas = r[H["공장온도_측정_평균"]]
+        est = r[H["성형_기온_평균"]]
+        exp = "MEASURED" if meas is not None else ("ESTIMATED" if est is not None else "MISSING")
+        if r[H["온습도_출처"]] != exp:
+            bad.append(key)
+        final_exp = meas if meas is not None else est
+        if not close(r[H["공장온도_종합"]], final_exp):
+            bad.append((key, "종합"))
+    checks.append(["온습도 출처·종합값 규칙", "PASS" if not bad else "FAIL",
+                   "전부 규칙대로" if not bad else f"불일치 {bad[:3]}"])
+
+    # 8. 검사행 곱 방지: Dataset 의 G3/G4 검사행수 합 == 원본 유효행수
+    g3_sum = sum(r[H["G3검사행수"]] or 0 for r in data["dataset"])
+    g4_sum = sum(r[H["G4검사행수"]] or 0 for r in data["dataset"])
+    raw_g3 = sum(g3c.values())
+    raw_g4 = sum(g4c.values())
+    # 필터로 빠진 행 때문에 <= 가 될 수 있음(필터 0이면 ==)
+    ok = (g3_sum == raw_g3 and g4_sum == raw_g4) if filtered == 0 else (g3_sum <= raw_g3 and g4_sum <= raw_g4)
+    checks.append(["검사행 곱 방지 (원본행수 보존)", "PASS" if ok else "FAIL",
+                   f"G3 Dataset합 {g3_sum} / 원본 {raw_g3}; G4 {g4_sum} / {raw_g4}"])
+
+    # 9. 연결상태·품질점수 범위
+    bad = []
+    for r in data["dataset"]:
+        links = (r[H["G1연결"]] == "Y") + (r[H["G2연결"]] == "Y") + (r[H["G3연결"]] == "Y") + (r[H["G4연결"]] == "Y")
+        exp_state = "COMPLETE" if links == 4 else "PARTIAL" if links >= 2 else "MINIMAL"
+        if r[H["연결그룹수"]] != links or r[H["연결상태"]] != exp_state:
+            bad.append((r[H["로트번호"]], r[H["표준shape"]]))
+        q = r[H["데이터품질점수"]]
+        if q is None or not (0 <= q <= 100):
+            bad.append(("품질범위", r[H["로트번호"]]))
+    checks.append(["연결상태·품질점수", "PASS" if not bad else "FAIL",
+                   "전부 규칙대로, 점수 0~100" if not bad else f"불일치 {bad[:3]}"])
+
+    overall = all(c[1] == "PASS" for c in checks)
+    checks.append(["종합", "PASS" if overall else "FAIL",
+                   "원본 독립 재계산 일치" if overall else "불일치 확인 필요"])
+
+    data["verification_headers"] = ["검증항목", "결과", "상세"]
+    data["verification"] = checks
+    Path(args.input_json).write_text(json.dumps(data, ensure_ascii=False, allow_nan=False), encoding="utf-8")
+    print(json.dumps({"overall": overall, "checks": checks}, ensure_ascii=False))
+    raise SystemExit(0 if overall else 1)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except core_sources.SchemaError as exc:
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(3)

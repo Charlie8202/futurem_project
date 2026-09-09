@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+node_modules/
+**/node_modules/
+analysis_pipeline/node_modules
+outputs/run_*/
+outputs/current.txt
+*.xlsx.inspect.ndjson
+~$*
+.streamlit/
+dashboard/__pycache__/

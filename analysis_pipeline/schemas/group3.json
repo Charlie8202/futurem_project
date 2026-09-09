@@ -1,0 +1,30 @@
+{
+  "name": "group3",
+  "kind": "xlsx",
+  "sheet": null,
+  "header_rows": [1, 2, 3],
+  "data_start_row": 4,
+  "min_columns": 23,
+  "description": "성형 검사실적. 소지비중·성형시점 온습도·평가. 생산 LotNo. + 자재코드(shape) 기준.",
+  "roles": {
+    "req_no":        { "header": "의뢰번호",         "expected_index": 1 },
+    "material":      { "header": "자재코드",         "expected_index": 3 },
+    "req_time":      { "header": "의뢰일시",         "expected_index": 4 },
+    "molder":        { "header": "성형기",           "expected_index": 5 },
+    "lot":           { "header": "생산 LotNo.",      "expected_index": 6 },
+    "updown":        { "header": "상하 구분",        "expected_index": 7 },
+    "recipe_code":   { "header": "배합 코드",        "expected_index": 8 },
+    "round":         { "header": "차수",             "expected_index": 9 },
+    "unit_weight":   { "header": "단중",             "expected_index": 10 },
+    "green_volume":  { "header": "소지부피",         "expected_index": 11 },
+    "green_density": { "header": "소지비중",         "expected_index": 12 },
+    "temp":          { "header": "온도(℃)",          "expected_index": 13 },
+    "mix_temp":      { "header": "혼련물 온도(℃)",   "expected_index": 14 },
+    "humidity":      { "header": "습도(%)",          "expected_index": 15 },
+    "inspect_type":  { "header": "검사유형",         "expected_index": 16 },
+    "evaluation":    { "header": "평가",             "expected_index": 17 },
+    "product_class": { "header": "제품구분",         "expected_index": 18 },
+    "sample_time":   { "header": "채취일시",         "expected_index": 19 },
+    "inspect_time":  { "header": "검사일시",         "expected_index": 20 }
+  }
+}

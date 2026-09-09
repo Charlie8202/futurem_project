@@ -1,0 +1,59 @@
+"""config.json 로드와 경로 해석."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+PIPELINE_DIR = Path(__file__).resolve().parent.parent
+SCHEMA_DIR = PIPELINE_DIR / "schemas"
+
+DEFAULTS = {
+    "output_root": "outputs",
+    "weather_station": None,
+    "period": {"start": None, "end": None},
+    "product_filter": {"recipe": [], "shape": [], "lots": []},
+    "dataset_grain": "lot_shape",
+    "source_hashes_file": "SOURCE_HASHES.sha256",
+}
+
+
+def _merge(base: dict, override: dict) -> dict:
+    out = dict(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = _merge(out[key], value)
+        else:
+            out[key] = value
+    return out
+
+
+def load_config(path="analysis_pipeline/config.json") -> dict:
+    path = Path(path)
+    if not path.is_absolute():
+        # 우선 그대로, 없으면 파이프라인 폴더 기준
+        if not path.exists():
+            path = PIPELINE_DIR / Path(path).name
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    cfg = _merge(DEFAULTS, raw)
+    cfg["_config_path"] = str(path)
+    cfg["project_dir"] = str(Path(cfg["project_dir"]).resolve())
+    if "sources" not in cfg or not isinstance(cfg["sources"], dict):
+        raise ValueError("config.json 에 sources 객체가 필요합니다.")
+    return cfg
+
+
+def project_path(cfg: dict, *parts) -> Path:
+    return Path(cfg["project_dir"]).joinpath(*parts)
+
+
+def source_files(cfg: dict, key: str) -> list[Path]:
+    pattern = cfg["sources"].get(key)
+    if not pattern:
+        raise KeyError(f"config.sources.{key} 가 정의되지 않았습니다.")
+    return sorted(Path(cfg["project_dir"]).glob(pattern))
+
+
+def load_schema(name: str) -> dict:
+    data = json.loads((SCHEMA_DIR / f"{name}.json").read_text(encoding="utf-8"))
+    data.setdefault("name", name)
+    return data

@@ -1,0 +1,230 @@
+"""Group 4 후공정 검사 → 로트 + 표준shape 단위 특성.
+
+- 최종 물성: 부피비중, 기공률, 압축강도(CCS), 열간곡강도
+- 소지비중(Max), 건조시간, 성형조건
+- 화학성분(MgO, SiO2 등): 보조지표
+- 평가(합격/불합격), 재검사: 검사 기록 건수·비율
+- 채취일자: 최초·최종
+집계 키: 생산 LotNo. + 표준shape (자재코드 M-25FR_<shape>).
+주의: 이 데이터에는 성형 시점 공장 온도·습도가 기록돼 있지 않다(전 행 결측). 통합 단계에서 기상청 값 사용.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from collections import Counter, defaultdict
+from datetime import datetime
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from analysis_pipeline.core import config as core_config  # noqa: E402
+from analysis_pipeline.core import sources as core_sources  # noqa: E402
+
+LOT_PATTERN = re.compile(r"^\d{6}P\d{4}$")
+SHAPE_PATTERN = re.compile(r"^M-25FR_(.+)$")
+
+MEASURE_ROLES = {
+    "부피비중": "bulk_density",
+    "기공률": "porosity",
+    "압축강도": "ccs",
+    "열간곡강도": "hmor",
+    "소지비중Max": "green_density_max",
+    "건조시간": "dry_time",
+    "성형조건": "mold_condition",
+}
+CHEM_ROLES = {
+    "MgO": "chem_MgO", "F.C": "chem_FC", "T.C": "chem_TC", "Cr2O3": "chem_Cr2O3",
+    "Al2O3": "chem_Al2O3", "SiO2": "chem_SiO2", "CaO": "chem_CaO",
+    "Fe2O3": "chem_Fe2O3", "Ig-loss": "chem_IgLoss",
+}
+
+
+def text(v):
+    return "" if v is None else str(v).strip()
+
+
+def number(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def as_dt(v):
+    if isinstance(v, datetime):
+        return v
+    if v in (None, ""):
+        return None
+    try:
+        return datetime.fromisoformat(str(v))
+    except ValueError:
+        return None
+
+
+def fmt(v):
+    return v.strftime("%Y-%m-%d %H:%M:%S") if v else ""
+
+
+def stat_block(values):
+    arr = np.asarray([v for v in values if v is not None], dtype=float)
+    if arr.size == 0:
+        return [0, None, None, None, None, None, None]
+    return [
+        int(arr.size), float(arr.mean()),
+        float(arr.std(ddof=1)) if arr.size > 1 else 0.0,
+        float(arr.min()), float(np.median(arr)),
+        float(np.percentile(arr, 95)), float(arr.max()),
+    ]
+
+
+def load_group4(cfg):
+    schema = core_config.load_schema("group4")
+    tables = core_sources.load_source(core_config.source_files(cfg, "group4"), schema, log=lambda m: None)
+    col = {}
+    records = []
+    invalid = Counter()
+    for table in tables:
+        tcol = {role: table.index(role) for role in schema["roles"] if table.has_role(role)}
+        if not col:
+            col = dict(tcol)
+        for excel_row, row in table.iter_rows():
+            lot = text(row[tcol["lot"]])
+            if not LOT_PATTERN.fullmatch(lot):
+                invalid["로트형식"] += 1
+                continue
+            material = text(row[tcol["material"]])
+            m = SHAPE_PATTERN.match(material)
+            shape = m.group(1) if m else ""
+            if not shape:
+                invalid["shape없음"] += 1
+            rec = {
+                "file": table.file, "excel_row": excel_row, "lot": lot,
+                "material": material, "shape": shape,
+                "evaluation": text(row[tcol["evaluation"]]),
+                "retest": text(row[tcol["retest"]]),
+                "round": number(row[tcol.get("round", -1)]) if "round" in tcol else None,
+                "recipe_name": text(row[tcol["recipe_name"]]) if "recipe_name" in tcol else "",
+                "sample_date": as_dt(row[tcol["sample_date"]]) if "sample_date" in tcol else None,
+                "req_time": as_dt(row[tcol["req_time"]]) if "req_time" in tcol else None,
+                "temp": number(row[tcol["temp"]]) if "temp" in tcol else None,
+                "humidity": number(row[tcol["humidity"]]) if "humidity" in tcol else None,
+                "mix_temp": number(row[tcol["mix_temp"]]) if "mix_temp" in tcol else None,
+            }
+            for role in list(MEASURE_ROLES.values()) + list(CHEM_ROLES.values()):
+                rec[role] = number(row[tcol[role]]) if role in tcol else None
+            records.append(rec)
+    return records, invalid
+
+
+def aggregate(records):
+    groups = defaultdict(list)
+    for rec in records:
+        groups[(rec["lot"], rec["shape"])].append(rec)
+
+    summary, measures, chem = [], [], []
+    env_recorded = 0
+    for (lot, shape), group in sorted(groups.items()):
+        group.sort(key=lambda r: (r["sample_date"] or datetime.min, r["excel_row"]))
+        evals = Counter(r["evaluation"] for r in group)
+        pass_n, fail_n = evals.get("합격", 0), evals.get("불합격", 0)
+        retest_n = sum(1 for r in group if r["retest"])
+        env_recorded += sum(1 for r in group if r["temp"] is not None or r["humidity"] is not None)
+        bd = stat_block([r["bulk_density"] for r in group])
+        po = stat_block([r["porosity"] for r in group])
+        cc = stat_block([r["ccs"] for r in group])
+        hm = stat_block([r["hmor"] for r in group])
+        gdm = stat_block([r["green_density_max"] for r in group])
+        dt = stat_block([r["dry_time"] for r in group])
+        mc = stat_block([r["mold_condition"] for r in group])
+        samples = [r["sample_date"] for r in group if r["sample_date"]]
+        rounds = [r["round"] for r in group if r["round"] is not None]
+        summary.append([
+            lot, shape,
+            " | ".join(sorted({r["material"] for r in group})),
+            " | ".join(sorted({r["recipe_name"] for r in group if r["recipe_name"]})),
+            len(group), pass_n, fail_n,
+            round(fail_n / len(group), 6) if group else None, retest_n,
+            " | ".join(f"{k}:{c}" for k, c in sorted(evals.items())),
+            int(max(rounds)) if rounds else 0,
+            bd[0], bd[1], bd[2], bd[3], bd[6],
+            po[0], po[1], po[2], po[3], po[6],
+            cc[0], cc[1], cc[2], cc[3], cc[6],
+            hm[1], gdm[1], dt[1], mc[1],
+            fmt(min(samples)) if samples else "", fmt(max(samples)) if samples else "",
+        ])
+        for label, role in MEASURE_ROLES.items():
+            measures.append([lot, shape, label] + stat_block([r[role] for r in group]))
+        for label, role in CHEM_ROLES.items():
+            block = stat_block([r[role] for r in group])
+            if block[0]:
+                chem.append([lot, shape, label] + block)
+    return summary, measures, chem, env_recorded
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Group 4 후공정 검사 로트·shape 특성")
+    parser.add_argument("--config", default="analysis_pipeline/config.json")
+    parser.add_argument("--project-dir")
+    parser.add_argument("--output-json", required=True)
+    args = parser.parse_args()
+
+    if args.config and Path(args.config).exists():
+        cfg = core_config.load_config(args.config)
+        if args.project_dir:
+            cfg["project_dir"] = str(Path(args.project_dir).resolve())
+    else:
+        cfg = {"project_dir": str(Path(args.project_dir).resolve()),
+               "sources": {"group4": "4_*.xlsx"}}
+
+    records, invalid = load_group4(cfg)
+    summary, measures, chem, env_recorded = aggregate(records)
+
+    data = {
+        "summary_headers": [
+            "로트번호", "표준shape", "G4자재코드", "G4배합명",
+            "G4검사행수", "합격건수", "불합격건수", "불합격비율", "재검사건수", "평가_건수", "최대차수",
+            "부피비중_유효행수", "부피비중_평균", "부피비중_표준편차", "부피비중_최소", "부피비중_최대",
+            "기공률_유효행수", "기공률_평균", "기공률_표준편차", "기공률_최소", "기공률_최대",
+            "압축강도_유효행수", "압축강도_평균", "압축강도_표준편차", "압축강도_최소", "압축강도_최대",
+            "열간곡강도_평균", "소지비중Max_평균", "건조시간_평균", "성형조건_평균",
+            "G4최초채취", "G4최종채취",
+        ],
+        "summary": summary,
+        "measure_headers": ["로트번호", "표준shape", "측정항목", "유효행수", "평균", "표준편차", "최소", "중앙값", "P95", "최대"],
+        "measures": measures,
+        "chem_headers": ["로트번호", "표준shape", "성분", "유효행수", "평균", "표준편차", "최소", "중앙값", "P95", "최대"],
+        "chem": chem,
+        "rule_headers": ["구분", "적용기준"],
+        "rules": [
+            ["집계 키", "생산 LotNo. + 표준shape (자재코드 M-25FR_<shape>)"],
+            ["최종 Target", "부피비중·기공률·압축강도. 원본 값 보존"],
+            ["화학성분", "보조지표. 값이 있는 로트만 별도 시트에 기록"],
+            ["공장 온도·습도", "이 데이터에는 기록 없음(전 행 결측). 통합 단계에서 기상청 값 사용"],
+            ["평가·재검사", "불량률로 해석하지 않고 검사 기록 건수·비율로 표시"],
+        ],
+        "scope": {
+            "valid_rows": len(records),
+            "lot_shape_keys": len(summary),
+            "unique_lots": len({r["lot"] for r in records}),
+            "env_recorded_rows": env_recorded,
+            "chem_keys": len(chem),
+            "invalid": dict(invalid),
+        },
+    }
+    output = Path(args.output_json)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(data, ensure_ascii=False, allow_nan=False), encoding="utf-8")
+    print(json.dumps(data["scope"], ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except core_sources.SchemaError as exc:
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(3)

@@ -1,0 +1,13 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "dashboard",
+      "runtimeExecutable": "C:\\Users\\user\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\python\\python.exe",
+      "runtimeArgs": ["-m", "streamlit", "run", "dashboard/streamlit_app.py",
+                      "--server.port", "8502", "--server.headless", "true",
+                      "--browser.gatherUsageStats", "false"],
+      "port": 8502
+    }
+  ]
+}

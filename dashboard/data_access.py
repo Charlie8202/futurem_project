@@ -1,0 +1,126 @@
+"""통합 Dataset 로드 (Streamlit 대시보드 전용, 읽기 전용)."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pandas as pd
+
+PROJECT = Path(__file__).resolve().parent.parent
+
+NUMERIC_HINT = (
+    "평균", "최소", "최대", "표준편차", "범위", "건수", "행수", "비율",
+    "점수", "합계", "그룹수", "설비수", "0행수", "P95", "중앙값", "종합",
+    "총혼련시간_평균초", "실제소요시간_평균초",
+)
+DATETIME_COLS = ["혼련최초시작", "혼련최종배출", "생산시작", "생산종료", "G3최초채취", "G4최초채취"]
+_DT_SET = set(DATETIME_COLS)
+
+
+def _current_run() -> Path | None:
+    pointer = PROJECT / "outputs" / "current.txt"
+    if pointer.exists():
+        p = Path(pointer.read_text(encoding="utf-8").strip())
+        if p.exists():
+            return p
+    runs = sorted((PROJECT / "outputs").glob("run_*"))
+    return runs[-1] if runs else None
+
+
+def find_dataset() -> Path | None:
+    run = _current_run()
+    if run:
+        cand = run / "dataset" / "analysis_dataset.json"
+        if cand.exists():
+            return cand
+    hits = sorted((PROJECT / "outputs").glob("run_*/dataset/analysis_dataset.json"))
+    return hits[-1] if hits else None
+
+
+def load_manifest() -> dict:
+    run = _current_run()
+    if run and (run / "manifest.json").exists():
+        return json.loads((run / "manifest.json").read_text(encoding="utf-8"))
+    return {}
+
+
+def run_paths() -> dict:
+    """현재 run 의 주요 산출물 경로 (없으면 None)."""
+    run = _current_run()
+    def _p(*parts):
+        p = run.joinpath(*parts) if run else None
+        return str(p) if p and p.exists() else None
+    return {
+        "run_dir": str(run) if run else None,
+        "manifest": _p("manifest.json"),
+        "dataset": _p("dataset", "analysis_dataset.json"),
+        "model_results": _p("models", "model_results.json"),
+        "current_pointer": str(PROJECT / "outputs" / "current.txt"),
+    }
+
+
+def read_source_hashes() -> list[dict]:
+    """SOURCE_HASHES.sha256 파싱 → [{file, sha256}]. 원본 재접근 없음(해시 파일만)."""
+    fp = PROJECT / "SOURCE_HASHES.sha256"
+    if not fp.exists():
+        return []
+    rows = []
+    for line in fp.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        digest, _, name = line.partition(" ")
+        name = name.lstrip("*").strip()
+        if digest and name:
+            rows.append({"file": name, "sha256": digest})
+    return rows
+
+
+def load_model_results() -> dict:
+    run = _current_run()
+    cand = run / "models" / "model_results.json" if run else None
+    if cand and cand.exists():
+        return json.loads(cand.read_text(encoding="utf-8"))
+    hits = sorted((PROJECT / "outputs").glob("run_*/models/model_results.json"))
+    return json.loads(hits[-1].read_text(encoding="utf-8")) if hits else {}
+
+
+def load_dataset() -> tuple[pd.DataFrame, dict]:
+    path = find_dataset()
+    if path is None:
+        raise FileNotFoundError(
+            "통합 Dataset을 찾을 수 없습니다. 먼저 `python run_pipeline.py` 를 실행하세요."
+        )
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    df = pd.DataFrame(raw["dataset"], columns=raw["dataset_headers"])
+
+    numeric_cols = []
+    for col in df.columns:
+        if col not in _DT_SET and any(h in col for h in NUMERIC_HINT):
+            df[col] = pd.to_numeric(df[col], errors="coerce")
+            numeric_cols.append(col)
+    datetime_cols = []
+    for col in DATETIME_COLS:
+        if col in df.columns:
+            df[col] = pd.to_datetime(df[col], errors="coerce")
+            datetime_cols.append(col)
+
+    # 생산시각: 생산시작 > 혼련최초시작 > G3최초채취
+    df["_생산시각"] = df["생산시작"]
+    df["_생산시각"] = df["_생산시각"].fillna(df["혼련최초시작"]).fillna(df["G3최초채취"])
+    df["_월"] = df["_생산시각"].dt.to_period("M").astype(str).replace("NaT", pd.NA)
+
+    meta = {
+        "path": str(path),
+        "scope": raw.get("scope", {}),
+        "rules": raw.get("rules", []),
+        "rule_headers": raw.get("rule_headers", ["구분", "적용기준"]),
+        "uncollected": raw.get("uncollected", []),
+        "uncollected_headers": raw.get("uncollected_headers", ["변수", "분류", "상태", "비고"]),
+        "verification": raw.get("verification", []),
+        "verification_headers": raw.get("verification_headers", ["검증항목", "결과", "상세"]),
+        "headers": raw["dataset_headers"],
+        "numeric_cols": numeric_cols,
+        "datetime_cols": datetime_cols,
+    }
+    return df, meta

@@ -1,0 +1,81 @@
+# 현재 코드 상태
+
+기준 시점: 2026-09-08 (Step 0 재사용 인프라 구축 완료)
+
+## 재사용 파이프라인 (Step 0~1)
+
+| 파일 | 역할 | 상태 |
+|---|---|---|
+| `run_pipeline.py` / `run_pipeline.ps1` | 오케스트레이터. 해시확인→G2→G1→기상연계→검증→Excel→manifest | 완료. 전체 실행 PASS (11단계) |
+| `analysis_pipeline/config.json` | 경로·기간·제품필터·지점 설정 | 완료 |
+| `analysis_pipeline/schemas/{group1..4,weather}.json` | 원본 기대 구조 (이름 기준, 열이동 자동 대응, 이름변경 시 하드 실패) | 완료. 드리프트 메시지 확인 |
+| `analysis_pipeline/core/{config,sources,hashing,manifest}.py` | 공용 로더·해시·이력 | 완료 |
+| `analysis_pipeline/rebaseline_hashes.py` | 원본 갱신 확정 시 SOURCE_HASHES 재작성 | 완료 |
+| `analysis_pipeline/weather/load_weather.py` | 기상 CSV(cp949) 병합 → 시간별 테이블 | 완료. 10,249행, 결측 0 |
+| `analysis_pipeline/weather/attach_weather.py` | 혼련시작·성형 작업일자 정시 매칭 → 로트 단위 집계 | 완료. G1 285행·G2 303행, 매칭율 100% |
+| `analysis_pipeline/weather/verify_weather_link.py` | CSV·Excel 독립 재계산 검증 | 완료. 7항목 PASS |
+| `analysis_pipeline/weather/export_weather.py` | 검토용 xlsx (openpyxl) | 완료 |
+| `analysis_pipeline/group3_feature_pipeline.py` | 성형검사 → 로트+shape (소지비중·온습도·평가) | 완료. 685 로트+shape |
+| `analysis_pipeline/group4_feature_pipeline.py` | 후공정검사 → 로트+shape (물성·화학·평가) | 완료. 287 로트+shape |
+| `analysis_pipeline/build_lot_dataset.py` | 층1 5조각 → 로트+표준shape 통합 Dataset | 완료. 686행 × 81열. period/product_filter 적용 |
+| `analysis_pipeline/verify_lot_dataset.py` | 통합 Dataset 원본 독립 재현 | 완료. 10항목 PASS |
+| `analysis_pipeline/export_dataset.py` | 통합 Dataset 검토용 xlsx | 완료 |
+| `dashboard/streamlit_app.py` | POC 대시보드 (이미지_1) + 라우터. 표시형 메뉴 5개(Lot 조회·데이터 관리·통계 분석·모델 성능·시스템 관리) | 완료. 포트 8502. Dataset + 모델 결과 + manifest 소비. 남은 3개 메뉴는 "준비 중" |
+| `dashboard/data_access.py` | 대시보드 데이터·모델 결과·manifest·해시 로드 | 완료. `run_paths()`·`read_source_hashes()`·`meta["numeric_cols"]` 추가 |
+| `run_dashboard.ps1` / `.claude/launch.json` | 대시보드 실행 | 완료 |
+| `analysis_pipeline/models/train_models.py` | 소지비중·부피비중·기공률·압축강도 회귀 | 완료. CV R² 0.28~0.46 |
+| `analysis_pipeline/models/verify_models.py` | 결정성·구조 검증 | 완료. 8항목 PASS |
+| `analysis_pipeline/SCHEMA.md` | 구조·갱신절차 문서 | 완료 |
+
+절차·시나리오는 [analysis_pipeline/SCHEMA.md](analysis_pipeline/SCHEMA.md).
+
+## 분석 스크립트 (core 로 이관됨)
+
+| 파일 | 역할 | 검증 상태 |
+|---|---|---|
+| `analysis_pipeline/lot_feature_pipeline.py` | Group 2 특성·shape·G3·G4 연결 JSON | core 이관 완료. 시범·전체 303개 재현 PASS, 회귀 diff 0 |
+| `analysis_pipeline/verify_raw_pilot.py` | Group 2 독립 재계산 검증 | core 이관 완료(재계산 로직은 독립 유지). 전체 303개 PASS |
+| `analysis_pipeline/group1_feature_pipeline.py` | Group 1 단일·복수 로트 특성 JSON | core 이관 + 결함 6~8 수정. 전체 276개 PASS, 회귀 diff 0 |
+| `analysis_pipeline/verify_group1_pilot.py` | Group 1 독립 재계산 검증 | core 이관 완료(재계산 로직은 독립). 전체 PASS |
+| `analysis_pipeline/export_workbook.mjs` / `export_group1_workbook.mjs` | 검토용 Excel | 완료. 수식 오류 0 |
+| `analysis_pipeline/finalize_full_analysis.py` | Group 2 후처리(공통242·확장통계) | 하드코딩 상수(92354/303/242/186) 때문에 오케스트레이터에서 제외. Step 2에서 데이터 기반 재구현 예정 |
+| `analysis_pipeline/inspect_group1_invalid.py` | Group 1 구조 진단 | 완료(미이관, 진단용) |
+| `analysis_pipeline/render_*.mjs` | 화면 검사 | 미이관 |
+
+이관 후 스크립트는 `--config` 또는 `--project-dir` 를 받으며, 열 위치는 `schemas/` 에서 이름으로 해석한다.
+
+## Group 1 새 스키마 핵심
+
+- 실행 범위: `--pilot-lots ...` 또는 `--all-lots`
+- 로트 상태: `단일로트`, `복수로트`, `성형LOT미정`, `공란`, `기타형식`
+- 복수 로트 원본 행은 bridge로 각 로트와 연결한다.
+- 공정 통계는 연결된 로트마다 계산한다.
+- 수량·중량은 `전용`과 `공유 미배분`을 구분한다.
+- 원본 상세에는 source row를 한 번만 기록한다.
+- 미연결 원본도 결과에서 보존한다.
+
+## 다음 단계 (사용자 확인된 순서)
+
+- ~~Step 0: 재사용 인프라~~ 완료
+- ~~Step 1: 날씨 연계~~ 완료 (G1·G2 시점, 매칭율 100%, 독립 검증 PASS)
+- ~~Step 2: G3·G4 집계 + 통합 Dataset~~ 완료 (686행 × 81열, 10항목 검증 PASS, 필터 적용)
+- ~~Step 3: Streamlit 대시보드~~ 완료 (이미지_1, 포트 8502)
+- ~~Step 4: 기초 예측 모델~~ 완료 (CV R² 0.28~0.46, 8항목 검증 PASS, 대시보드 변수 중요도·Lot 예측 패널 연결)
+- **Step 5 (다음): 제조조건 최적화** (Control 변수 권장 범위). 모델 신뢰도 낮음 → 데이터·변수 보강 후 진행 여부 판단
+
+## 알려진 미완료 사항
+
+1. Group 1·2·3·4 통합 및 상관분석은 시작하지 않았다.
+2. 복수 로트 공유 혼련 행의 온도·시간·전류 통계는 연결된 각 로트에 그대로 반영된다(규칙대로). 공유 행 1건이 여러 로트의 공정조건 통계에 동시에 들어간다. 수량·총중량만 `공유 미배분`으로 분리. 통합 단계에서 이 이중 반영 처리 방침 결정 필요.
+3. `config.json` 의 `period` / `product_filter` 는 필드만 있고 아직 적용 안 됨 (Step 2).
+4. 빠진 가설변수(혼련물 입도·원료/Binder 온도·건조온도)는 화면에 "미수집" 표기 예정 (Step 3).
+
+## 수정된 결함 (2026-09-08)
+
+6. `--pilot-lots` selection 5개 하드코딩(5개 미만 `IndexError`, 5개 초과 시 앞 5개만 기록) → 넘긴 로트 수에 맞춰 `시범 로트 N` 행을 생성하도록 변경. `--all-lots` 경로는 이전과 동일.
+7. `selection` 라벨이 기본 시범 5개 전제 → `시범 로트 1..N`으로 일반화. 근거 문구는 기본 시범 5개 로트에만 표시, 나머지는 `사용자 지정 시범 로트`.
+8. `import math` 미사용 제거, `aggregate()`의 미사용 인자 `original_headers` 제거, 미참조 상수 `PILOT_DEFAULT` 제거. `--pilot-lots` 중복값은 입력 순서 유지하며 제거.
+
+수정 후 회귀 확인: 시범 5개·전체 276개 결과 JSON은 `selection` 시트를 제외하고 이전과 동일(값 차이 0). 시범 3개/7개 실행도 정상.
+
+다음 작업과 완료 조건은 [HANDOFF.md](HANDOFF.md)를 따른다.

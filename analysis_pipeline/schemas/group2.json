@@ -1,0 +1,35 @@
+{
+  "name": "group2",
+  "kind": "xlsx",
+  "sheet": null,
+  "header_rows": [1, 2],
+  "data_start_row": 3,
+  "min_columns": 27,
+  "description": "성형 모니터링. 주간계획번호(로트) + 설비코드 + 표준shape 기준.",
+  "roles": {
+    "seq":            { "header": "SEQ",                    "expected_index": 0 },
+    "time":           { "header": "작업일자",               "expected_index": 1 },
+    "equipment":      { "header": "설비코드",               "expected_index": 2 },
+    "equipment_name": { "header": "설비명",                 "expected_index": 3 },
+    "lot":            { "header": "주간계획번호",           "expected_index": 4 },
+    "pallet":         { "header": "재료번호 (Pallet No)",   "expected_index": 5 },
+    "code":           { "header": "ERP자재코드",            "expected_index": 6 },
+    "mold_seq":       { "header": "성형 순번",              "expected_index": 7 },
+    "ng":             { "header": "NG구분",                 "expected_index": 26 }
+  },
+  "process_numeric_range": [8, 26],
+  "measure_columns": [
+    "고압출력압__측정값", "진공도", "성형치수", "충진깊이",
+    "차저시간(Sec)__제품 취출", "차저시간(Sec)__Charger 전진", "차저시간(Sec)__Charger 후진",
+    "진공 시간 (Sec)", "가압 시간 (Sec)", "탈형 및 제품 취출 시간 (Sec)", "성형시간 (sec)"
+  ],
+  "setting_columns": [
+    "저압__1", "저압__2", "저압__3", "저압__4", "저압__5", "저압__6", "고압출력압__설정치"
+  ],
+  "assert_headers": [
+    "저압__1", "저압__2", "저압__3", "저압__4", "저압__5", "저압__6",
+    "고압출력압__설정치", "고압출력압__측정값", "진공도", "성형치수", "충진깊이",
+    "차저시간(Sec)__제품 취출", "차저시간(Sec)__Charger 전진", "차저시간(Sec)__Charger 후진",
+    "진공 시간 (Sec)", "가압 시간 (Sec)", "탈형 및 제품 취출 시간 (Sec)", "성형시간 (sec)"
+  ]
+}

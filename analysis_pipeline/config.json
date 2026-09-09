@@ -1,0 +1,16 @@
+{
+  "project_dir": "C:/Users/user/futurem_project",
+  "output_root": "outputs",
+  "weather_station": "138",
+  "sources": {
+    "group1": "1_*.xlsx",
+    "group2": "2_*.xlsx",
+    "group3": "3_*.xlsx",
+    "group4": "4_*.xlsx",
+    "weather": "*_weather_data.csv"
+  },
+  "period": { "start": null, "end": null },
+  "product_filter": { "recipe": [], "shape": [], "lots": [] },
+  "dataset_grain": "lot_shape",
+  "source_hashes_file": "SOURCE_HASHES.sha256"
+}

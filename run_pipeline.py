@@ -1,0 +1,258 @@
+"""F-25FR 분석 재사용 파이프라인 오케스트레이터.
+
+원본(Excel/CSV)이 갱신되면 이 한 줄만 실행하면 된다:
+
+    python run_pipeline.py --config analysis_pipeline/config.json
+
+동작:
+  0. 원본 해시 확인 (변경 시 중단, --allow-source-change 로만 진행)
+  1. Group 2 성형 특성 집계 + 독립 재현 검증
+  2. Group 1 혼련 특성 집계 + 독립 재현 검증
+  3. 검토용 Excel 생성
+  4. 실행 이력(manifest) 기록, outputs/current.txt 갱신
+
+스키마가 바뀌면 각 단계가 "어느 헤더를 못 찾았는지" 정확히 알려주고 중단한다.
+→ analysis_pipeline/schemas/<name>.json 의 해당 항목만 고치면 된다.
+"""
+from __future__ import annotations
+
+import argparse
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from analysis_pipeline.core import config as core_config
+from analysis_pipeline.core import hashing
+from analysis_pipeline.core import manifest as core_manifest
+
+PIPELINE = Path(__file__).resolve().parent / "analysis_pipeline"
+PY = sys.executable
+NODE = PIPELINE / "node_modules" / ".bin" / "node"  # 존재 시 사용
+
+
+def run(cmd: list[str], label: str) -> subprocess.CompletedProcess:
+    print(f"\n=== {label} ===")
+    print("  $", " ".join(str(c) for c in cmd))
+    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8")
+    if result.stdout:
+        print(result.stdout.rstrip())
+    if result.returncode != 0:
+        print(result.stderr.rstrip(), file=sys.stderr)
+    return result
+
+
+def node_exe() -> str:
+    for candidate in (
+        PIPELINE / "node_modules" / ".bin" / "node",
+        Path.home() / ".cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node.exe",
+    ):
+        if Path(candidate).exists():
+            return str(candidate)
+    return "node"
+
+
+def main():
+    parser = argparse.ArgumentParser(description="F-25FR 재사용 파이프라인")
+    parser.add_argument("--config", default="analysis_pipeline/config.json")
+    parser.add_argument("--allow-source-change", action="store_true",
+                        help="원본 해시가 기준선과 달라도 진행 (갱신을 확인한 경우)")
+    parser.add_argument("--skip-export", action="store_true", help="Excel 생성 생략")
+    parser.add_argument("--skip-models", action="store_true", help="예측 모델 학습 생략")
+    parser.add_argument("--run-dir", help="출력 폴더 지정 (기본: outputs/run_<timestamp>)")
+    args = parser.parse_args()
+
+    cfg = core_config.load_config(args.config)
+    project = Path(cfg["project_dir"])
+    output_root = project / cfg["output_root"]
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    run_dir = Path(args.run_dir) if args.run_dir else output_root / f"run_{ts}"
+    (run_dir / "group1").mkdir(parents=True, exist_ok=True)
+    (run_dir / "group2").mkdir(parents=True, exist_ok=True)
+    (run_dir / "weather").mkdir(parents=True, exist_ok=True)
+
+    man = core_manifest.RunManifest(run_dir, cfg)
+
+    # 0. 원본 해시 확인 -----------------------------------------------------
+    source_files = []
+    for key in ("group1", "group2", "group3", "group4", "weather"):
+        if key in cfg["sources"]:
+            source_files.extend(core_config.source_files(cfg, key))
+    ok, report = hashing.check_sources(
+        sorted(set(source_files)), project / cfg["source_hashes_file"],
+        allow_change=args.allow_source_change,
+    )
+    man.record_sources(report)
+    print("=== 원본 해시 확인 ===")
+    print(f"  일치 {len(report['matched'])} · 신규 {len(report['new'])} · 변경 {len(report['changed'])} · 누락 {len(report['missing'])}")
+    for n in report["new"]:
+        print(f"  신규(기준선 없음): {n}")
+    if not ok:
+        for n in report["changed"]:
+            print(f"  변경됨: {n}")
+        for n in report["missing"]:
+            print(f"  누락됨: {n}")
+        man.step("source-hash", "FAIL", "원본이 기준선과 다름")
+        man.save()
+        print("\n중단: 원본이 기준선과 다릅니다. 갱신이 맞으면:")
+        print("  python analysis_pipeline/rebaseline_hashes.py --config", args.config)
+        print("  이후 --allow-source-change 로 재실행")
+        raise SystemExit(2)
+    man.step("source-hash", "PASS", f"{len(report['matched'])}개 일치")
+
+    g2_json = run_dir / "group2" / "group2_lot_features.json"
+    g1_json = run_dir / "group1" / "group1_lot_features.json"
+
+    # 1. Group 2 -----------------------------------------------------------
+    r = run([PY, str(PIPELINE / "lot_feature_pipeline.py"), "--config", args.config,
+             "--output-json", str(g2_json), "--all-lots"], "Group 2 성형 특성 집계")
+    man.step("group2-aggregate", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+    if r.returncode != 0:
+        man.save(); raise SystemExit(1)
+
+    r = run([PY, str(PIPELINE / "verify_raw_pilot.py"), "--config", args.config,
+             "--input-json", str(g2_json)], "Group 2 독립 재현 검증")
+    man.step("group2-verify", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+    if r.returncode != 0:
+        man.save(); raise SystemExit(1)
+
+    # 2. Group 1 ---------------------------------------------------------------
+    r = run([PY, str(PIPELINE / "group1_feature_pipeline.py"), "--config", args.config,
+             "--output-json", str(g1_json), "--group2-json", str(g2_json), "--all-lots"],
+            "Group 1 혼련 특성 집계")
+    man.step("group1-aggregate", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+    if r.returncode != 0:
+        man.save(); raise SystemExit(1)
+
+    r = run([PY, str(PIPELINE / "verify_group1_pilot.py"), "--config", args.config,
+             "--input-json", str(g1_json), "--group2-json", str(g2_json)],
+            "Group 1 독립 재현 검증")
+    man.step("group1-verify", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+    if r.returncode != 0:
+        man.save(); raise SystemExit(1)
+
+    # 3. 날씨 연계 -----------------------------------------------------------
+    wx_json = run_dir / "weather" / "weather_hourly.json"
+    wx_linked = run_dir / "weather" / "weather_linked.json"
+    if "weather" in cfg["sources"] and core_config.source_files(cfg, "weather"):
+        r = run([PY, "-m", "analysis_pipeline.weather.load_weather", "--config", args.config,
+                 "--output-json", str(wx_json)], "기상 시간자료 병합")
+        man.step("weather-load", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+        if r.returncode != 0:
+            man.save(); raise SystemExit(1)
+
+        r = run([PY, "-m", "analysis_pipeline.weather.attach_weather", "--config", args.config,
+                 "--weather-json", str(wx_json), "--group2-json", str(g2_json),
+                 "--output-json", str(wx_linked)], "혼련·성형 시점 기상 연계")
+        man.step("weather-attach", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+        if r.returncode != 0:
+            man.save(); raise SystemExit(1)
+
+        r = run([PY, "-m", "analysis_pipeline.weather.verify_weather_link", "--config", args.config,
+                 "--input-json", str(wx_linked)], "기상 연계 독립 검증")
+        man.step("weather-verify", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+        if r.returncode != 0:
+            man.save(); raise SystemExit(1)
+    else:
+        man.step("weather-load", "SKIP", "config.sources.weather 대상 파일 없음")
+
+    # 4. Group 3·4 집계 ---------------------------------------------------
+    g3_json = run_dir / "group3" / "group3_lot_features.json"
+    g4_json = run_dir / "group4" / "group4_lot_features.json"
+    (run_dir / "group3").mkdir(exist_ok=True)
+    (run_dir / "group4").mkdir(exist_ok=True)
+    r = run([PY, str(PIPELINE / "group3_feature_pipeline.py"), "--config", args.config,
+             "--output-json", str(g3_json)], "Group 3 성형검사 특성 집계")
+    man.step("group3-aggregate", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+    if r.returncode != 0:
+        man.save(); raise SystemExit(1)
+    r = run([PY, str(PIPELINE / "group4_feature_pipeline.py"), "--config", args.config,
+             "--output-json", str(g4_json)], "Group 4 후공정검사 특성 집계")
+    man.step("group4-aggregate", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+    if r.returncode != 0:
+        man.save(); raise SystemExit(1)
+
+    # 5. 통합 Dataset --------------------------------------------------------
+    dataset_json = run_dir / "dataset" / "analysis_dataset.json"
+    (run_dir / "dataset").mkdir(exist_ok=True)
+    if wx_linked.exists():
+        r = run([PY, "-m", "analysis_pipeline.build_lot_dataset", "--config", args.config,
+                 "--group1-json", str(g1_json), "--group2-json", str(g2_json),
+                 "--group3-json", str(g3_json), "--group4-json", str(g4_json),
+                 "--weather-json", str(wx_linked), "--output-json", str(dataset_json)],
+                "통합 Dataset 생성 (로트+표준shape)")
+        man.step("dataset-build", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+        if r.returncode != 0:
+            man.save(); raise SystemExit(1)
+
+        r = run([PY, "-m", "analysis_pipeline.verify_lot_dataset", "--config", args.config,
+                 "--input-json", str(dataset_json), "--group2-json", str(g2_json)],
+                "통합 Dataset 독립 검증")
+        man.step("dataset-verify", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+        if r.returncode != 0:
+            man.save(); raise SystemExit(1)
+
+    # 5b. 예측 모델 -------------------------------------------------------
+    model_json = run_dir / "models" / "model_results.json"
+    have_sklearn = False
+    try:
+        import sklearn  # noqa: F401
+        have_sklearn = True
+    except ImportError:
+        pass
+    if dataset_json.exists() and have_sklearn and not args.skip_models:
+        (run_dir / "models").mkdir(exist_ok=True)
+        r = run([PY, "-m", "analysis_pipeline.models.train_models", "--config", args.config,
+                 "--dataset-json", str(dataset_json), "--output-json", str(model_json),
+                 "--artifact-dir", str(run_dir / "models" / "artifacts")],
+                "기초 예측 모델 학습 (소지비중·부피비중·기공률·압축강도)")
+        man.step("model-train", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+        if r.returncode == 0:
+            r = run([PY, "-m", "analysis_pipeline.models.verify_models",
+                     "--dataset-json", str(dataset_json), "--input-json", str(model_json)],
+                    "예측 모델 검증")
+            man.step("model-verify", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+    elif not have_sklearn:
+        man.step("model-train", "SKIP", "scikit-learn 미설치 (pip install -r dashboard/requirements.txt)")
+
+    # 6. Excel --------------------------------------------------------------
+    if not args.skip_export:
+        node = node_exe()
+        r = run([node, str(PIPELINE / "export_workbook.mjs"),
+                 f"--input-json={g2_json}", f"--output-xlsx={run_dir / 'group2' / 'Group2_로트특성.xlsx'}"],
+                "Group 2 Excel")
+        man.step("group2-export", "PASS" if r.returncode == 0 else "FAIL", "")
+        r = run([node, str(PIPELINE / "export_group1_workbook.mjs"),
+                 f"--input-json={g1_json}", f"--output-xlsx={run_dir / 'group1' / 'Group1_혼련특성.xlsx'}"],
+                "Group 1 Excel")
+        man.step("group1-export", "PASS" if r.returncode == 0 else "FAIL", "")
+
+        if wx_linked.exists():
+            r = run([PY, "-m", "analysis_pipeline.weather.export_weather",
+                     f"--input-json={wx_linked}", f"--output-xlsx={run_dir / 'weather' / 'Weather_연계.xlsx'}"],
+                    "기상 연계 Excel")
+            man.step("weather-export", "PASS" if r.returncode == 0 else "FAIL", "")
+
+        if dataset_json.exists():
+            r = run([PY, str(PIPELINE / "export_dataset.py"),
+                     f"--input-json={dataset_json}", f"--output-xlsx={run_dir / 'dataset' / '통합_Dataset.xlsx'}"],
+                    "통합 Dataset Excel")
+            man.step("dataset-export", "PASS" if r.returncode == 0 else "FAIL", "")
+
+        # 디버그용 셀 덤프(.inspect.ndjson)는 크고 산출물이 아니므로 제거
+        for stale in run_dir.rglob("*.inspect.ndjson"):
+            stale.unlink()
+
+    # 4. 마무리 -------------------------------------------------------------
+    man.save()
+    core_manifest.update_current_pointer(output_root, run_dir)
+    print(f"\n완료. 결과: {run_dir}")
+    print(f"manifest: {run_dir / 'manifest.json'}")
+    print("전체 검증:", "PASS" if man.ok else "FAIL 항목 있음 (manifest 확인)")
+    raise SystemExit(0 if man.ok else 1)
+
+
+if __name__ == "__main__":
+    main()

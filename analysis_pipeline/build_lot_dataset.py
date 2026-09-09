@@ -1,0 +1,480 @@
+"""층 1(G1·G2·G3·G4·기상) 로트 집계 결과 → 로트+표준shape 통합 Dataset (층 2).
+
+- 키: 로트번호 + 표준shape (universe = G2·G3·G4 키의 합집합)
+- G1(혼련)은 로트 단위로 합쳐 그 로트의 각 shape 행에 반영
+- 공장 온·습도: G3 기록값(MEASURED) 우선, 없으면 기상청 성형시점 값(ESTIMATED)
+- Traceability 상태 / data_source / 데이터 품질 점수
+- config.period / config.product_filter 적용
+
+사용:
+  python -m analysis_pipeline.build_lot_dataset --config analysis_pipeline/config.json \
+      --group1-json ... --group2-json ... --group3-json ... --group4-json ... \
+      --weather-json ... --common-lots-xlsx <선택> --output-json ...
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections import Counter
+from datetime import datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from analysis_pipeline.core import config as core_config  # noqa: E402
+from analysis_pipeline.core import sources as core_sources  # noqa: E402
+
+UNCOLLECTED = ["혼련물입도", "원료투입온도", "Binder온도", "건조온도"]
+
+
+def as_dt(v):
+    if v in (None, ""):
+        return None
+    if isinstance(v, datetime):
+        return v
+    try:
+        return datetime.fromisoformat(str(v))
+    except ValueError:
+        return None
+
+
+def idx(headers):
+    return {name: i for i, name in enumerate(headers)}
+
+
+def wmean(pairs):
+    """[(값, 가중치)] → 가중평균. 값 None 은 제외. 전부 None 이면 None."""
+    num = den = 0.0
+    for value, weight in pairs:
+        if value is None or weight in (None, 0):
+            continue
+        num += float(value) * float(weight)
+        den += float(weight)
+    return num / den if den else None
+
+
+def load_json(path):
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+# ---------------------------------------------------------------------------
+# 층 1 → 로트/로트+shape 딕셔너리
+# ---------------------------------------------------------------------------
+
+def g1_by_lot(g1):
+    h = idx(g1["summary_headers"])
+    out = {}
+    for row in g1["summary"]:
+        lot = row[h["로트번호"]]
+        rows = row[h["원본행수"]]
+        entry = out.setdefault(lot, {"설비수": 0, "원본행수": 0, "전용수량": 0.0,
+                                     "_temp": [], "_mix": [], "_motor": [],
+                                     "start": None, "end": None})
+        entry["설비수"] = max(entry["설비수"], row[h["로트내혼련설비수"]])
+        entry["원본행수"] += rows
+        entry["전용수량"] += row[h["전용수량합계"]] or 0.0
+        entry["_temp"].append((row[h["혼련물온도_평균"]], rows))
+        entry["_mix"].append((row[h["총혼련시간_평균초"]], rows))
+        entry["_motor"].append((row[h["Mixer모터전류_평균"]], rows))
+        s, e = as_dt(row[h["최초혼련시작"]]), as_dt(row[h["최종배출"]])
+        if s and (entry["start"] is None or s < entry["start"]):
+            entry["start"] = s
+        if e and (entry["end"] is None or e > entry["end"]):
+            entry["end"] = e
+    for entry in out.values():
+        entry["혼련물온도_평균"] = wmean(entry.pop("_temp"))
+        entry["총혼련시간_평균초"] = wmean(entry.pop("_mix"))
+        entry["Mixer모터전류_평균"] = wmean(entry.pop("_motor"))
+    return out
+
+
+def g2_by_lot_shape(g2):
+    h = idx(g2["summary_headers"])
+    out = {}
+    for row in g2["summary"]:
+        key = (row[h["로트번호"]], row[h["표준shape"]])
+        n = row[h["G2_전체행수"]]
+        vn = row[h["G2_통계사용행수"]]
+        e = out.setdefault(key, {
+            "설비코드": set(), "원본코드": set(), "전체행수": 0, "통계행수": 0, "전체0행수": 0,
+            "NG수": 0, "재질": set(), "start": None, "end": None,
+            "_hp": [], "_vac": [], "_dim": [], "_fill": [], "_ftime": [],
+        })
+        e["설비코드"].add(str(row[h["설비코드"]]))
+        e["원본코드"].add(row[h["G2_원본코드"]])
+        e["재질"].add(row[h["표준제품명"]])
+        e["전체행수"] += n
+        e["통계행수"] += vn
+        e["전체0행수"] += row[h["전체0행수"]]
+        e["NG수"] += row[h["NG구분기록수"]]
+        s, en = as_dt(row[h["생산시작"]]), as_dt(row[h["생산종료"]])
+        if s and (e["start"] is None or s < e["start"]):
+            e["start"] = s
+        if en and (e["end"] is None or en > e["end"]):
+            e["end"] = en
+        e["_hp"].append((row[h["고압측정_평균"]], vn))
+        e["_vac"].append((row[h["진공도_평균"]], vn))
+        e["_dim"].append((row[h["성형치수_평균"]], vn))
+        e["_fill"].append((row[h["충진깊이_평균"]], vn))
+        e["_ftime"].append((row[h["성형시간_평균"]], vn))
+    for e in out.values():
+        e["고압측정_평균"] = wmean(e.pop("_hp"))
+        e["진공도_평균"] = wmean(e.pop("_vac"))
+        e["성형치수_평균"] = wmean(e.pop("_dim"))
+        e["충진깊이_평균"] = wmean(e.pop("_fill"))
+        e["성형시간_평균"] = wmean(e.pop("_ftime"))
+        e["NG비율"] = round(e["NG수"] / e["전체행수"], 6) if e["전체행수"] else None
+    return out
+
+
+def g3_by_lot_shape(g3):
+    h = idx(g3["summary_headers"])
+    return {(r[h["로트번호"]], r[h["표준shape"]]): {h_name: r[i] for h_name, i in h.items()}
+            for r in g3["summary"]}
+
+
+def g4_by_lot_shape(g4):
+    h = idx(g4["summary_headers"])
+    return {(r[h["로트번호"]], r[h["표준shape"]]): {h_name: r[i] for h_name, i in h.items()}
+            for r in g4["summary"]}
+
+
+def weather_g1_by_lot(wx):
+    h = idx(wx["g1_weather_headers"])
+    out = {}
+    for row in wx["g1_weather"]:
+        lot = row[h["로트번호"]]
+        w = row[h["매칭혼련행수"]]
+        e = out.setdefault(lot, {"_t": [], "_h": []})
+        e["_t"].append((row[h["temp_평균"]], w))
+        e["_h"].append((row[h["humidity_평균"]], w))
+    for e in out.values():
+        e["기온_평균"] = wmean(e.pop("_t"))
+        e["습도_평균"] = wmean(e.pop("_h"))
+    return out
+
+
+def weather_g2_by_lot_shape(wx):
+    h = idx(wx["g2_weather_headers"])
+    out = {}
+    for row in wx["g2_weather"]:
+        key = (row[h["로트번호"]], row[h["표준shape"]])
+        w = row[h["매칭성형샷수"]]
+        e = out.setdefault(key, {"_t": [], "_h": [], "_tr": [], "_hr": [], "_p": [], "_d": []})
+        e["_t"].append((row[h["temp_평균"]], w))
+        e["_h"].append((row[h["humidity_평균"]], w))
+        e["_tr"].append((row[h["temp_범위"]], w))
+        e["_hr"].append((row[h["humidity_범위"]], w))
+        e["_p"].append((row[h["precip_평균"]], w))
+        e["_d"].append((row[h["dew_point_평균"]], w))
+    for e in out.values():
+        e["기온_평균"] = wmean(e.pop("_t"))
+        e["습도_평균"] = wmean(e.pop("_h"))
+        e["기온_범위"] = wmean(e.pop("_tr"))
+        e["습도_범위"] = wmean(e.pop("_hr"))
+        e["강수_평균"] = wmean(e.pop("_p"))
+        e["이슬점_평균"] = wmean(e.pop("_d"))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 품질 점수
+# ---------------------------------------------------------------------------
+
+def quality_scores(row_get, links_count, has):
+    trace = links_count / 4 * 100
+
+    key_fields = ["혼련물온도_평균", "총혼련시간_평균초", "고압측정_평균", "성형시간_평균",
+                  "소지비중_평균", "부피비중_평균", "기공률_평균", "압축강도_평균",
+                  "공장온도_종합", "공장습도_종합"]
+    present = sum(1 for f in key_fields if row_get(f) is not None)
+    completeness = present / len(key_fields) * 100
+
+    consistency = 100.0
+    mix_end = as_dt(row_get("혼련최종배출"))
+    prod_start = as_dt(row_get("생산시작"))
+    prod_end = as_dt(row_get("생산종료"))
+    g3_take = as_dt(row_get("G3최초채취"))
+    if mix_end and prod_end and mix_end > prod_end:
+        consistency -= 15
+    if prod_start and g3_take and g3_take < prod_start:
+        consistency -= 15
+    gd = row_get("소지비중_평균")
+    gdm = row_get("소지비중Max_평균")
+    if gd is not None and gdm is not None and abs(gd - gdm) > 0.15:
+        consistency -= 10
+    consistency = max(0.0, consistency)
+
+    def delay_score(take, end):
+        if not take or not end:
+            return None
+        d = (take - end).days
+        if d < 0:
+            return 40.0
+        if d <= 14:
+            return 100.0
+        if d <= 30:
+            return 70.0
+        return 40.0
+
+    g4_take = as_dt(row_get("G4최초채취"))
+    ds = [s for s in (delay_score(g3_take, prod_end), delay_score(g4_take, prod_end)) if s is not None]
+    timeliness = sum(ds) / len(ds) if ds else 50.0
+
+    overall = round((trace + completeness + consistency + timeliness) / 4, 1)
+    return {
+        "데이터품질점수": overall,
+        "품질_Traceability": round(trace, 1),
+        "품질_Completeness": round(completeness, 1),
+        "품질_Consistency": round(consistency, 1),
+        "품질_Timeliness": round(timeliness, 1),
+    }
+
+
+# ---------------------------------------------------------------------------
+# 조립
+# ---------------------------------------------------------------------------
+
+DATASET_HEADERS = [
+    "로트번호", "표준shape", "재질", "배합",
+    "G1연결", "G2연결", "G3연결", "G4연결", "연결그룹수", "연결상태", "4그룹완비",
+    "데이터품질점수", "품질_Traceability", "품질_Completeness", "품질_Consistency", "품질_Timeliness",
+    # 혼련
+    "G1혼련설비수", "G1원본행수", "혼련물온도_평균", "총혼련시간_평균초", "Mixer모터전류_평균",
+    "혼련전용수량합계", "혼련최초시작", "혼련최종배출",
+    # 성형
+    "G2전체행수", "G2통계사용행수", "전체0행수", "생산시작", "생산종료",
+    "고압측정_평균", "진공도_평균", "성형치수_평균", "충진깊이_평균", "성형시간_평균",
+    "NG구분기록수", "NG구분기록률", "G2설비코드", "G2원본코드",
+    # 중간품질
+    "G3검사행수", "G3합격건수", "G3불합격건수", "G3불합격비율",
+    "소지비중_평균", "소지비중_표준편차", "소지비중_최소", "소지비중_최대", "소지부피_평균", "G3최초채취",
+    # 최종품질
+    "G4검사행수", "G4합격건수", "G4불합격건수", "G4불합격비율", "G4재검사건수",
+    "부피비중_평균", "부피비중_최소", "부피비중_최대",
+    "기공률_평균", "기공률_최소", "기공률_최대",
+    "압축강도_평균", "압축강도_최소", "압축강도_최대",
+    "열간곡강도_평균", "소지비중Max_평균", "건조시간_평균", "G4최초채취",
+    # 환경
+    "공장온도_측정_평균", "공장습도_측정_평균", "공장온도_측정행수",
+    "성형_기온_평균", "성형_기온_범위", "성형_습도_평균", "성형_습도_범위", "성형_강수_평균", "성형_이슬점_평균",
+    "혼련_기온_평균", "혼련_습도_평균",
+    "공장온도_종합", "공장습도_종합", "온습도_출처",
+    # 미수집
+    "미수집변수",
+]
+
+
+def build(cfg, g1, g2, g3, g4, wx):
+    G1 = g1_by_lot(g1)
+    G2 = g2_by_lot_shape(g2)
+    G3 = g3_by_lot_shape(g3)
+    G4 = g4_by_lot_shape(g4)
+    W1 = weather_g1_by_lot(wx)
+    W2 = weather_g2_by_lot_shape(wx)
+
+    keys = sorted(set(G2) | set(G3) | set(G4))
+    rows = []
+    for (lot, shape) in keys:
+        g1e = G1.get(lot)
+        g2e = G2.get((lot, shape))
+        g3e = G3.get((lot, shape))
+        g4e = G4.get((lot, shape))
+        w1e = W1.get(lot)
+        w2e = W2.get((lot, shape))
+
+        has_g1, has_g2, has_g3, has_g4 = bool(g1e), bool(g2e), bool(g3e), bool(g4e)
+        links = has_g1 + has_g2 + has_g3 + has_g4
+        state = ("COMPLETE" if links == 4 else
+                 "PARTIAL" if links >= 2 else
+                 "MINIMAL")
+
+        temp_meas = g3e["공장온도_평균"] if g3e else None
+        hum_meas = g3e["공장습도_평균"] if g3e else None
+        temp_est = w2e["기온_평균"] if w2e else None
+        hum_est = w2e["습도_평균"] if w2e else None
+        temp_final = temp_meas if temp_meas is not None else temp_est
+        hum_final = hum_meas if hum_meas is not None else hum_est
+        src = ("MEASURED" if temp_meas is not None else
+               "ESTIMATED" if temp_est is not None else "MISSING")
+
+        record = {
+            "로트번호": lot, "표준shape": shape,
+            "재질": " | ".join(sorted(g2e["재질"])) if g2e else "M-25FR",
+            "배합": (g3e["G3배합코드"] if g3e else "") or (g4e["G4배합명"] if g4e else ""),
+            "G1연결": "Y" if has_g1 else "N", "G2연결": "Y" if has_g2 else "N",
+            "G3연결": "Y" if has_g3 else "N", "G4연결": "Y" if has_g4 else "N",
+            "연결그룹수": links, "연결상태": state,
+            "4그룹완비": "Y" if links == 4 else "N",
+            "G1혼련설비수": g1e["설비수"] if g1e else None,
+            "G1원본행수": g1e["원본행수"] if g1e else None,
+            "혼련물온도_평균": g1e["혼련물온도_평균"] if g1e else None,
+            "총혼련시간_평균초": g1e["총혼련시간_평균초"] if g1e else None,
+            "Mixer모터전류_평균": g1e["Mixer모터전류_평균"] if g1e else None,
+            "혼련전용수량합계": g1e["전용수량"] if g1e else None,
+            "혼련최초시작": g1e["start"].strftime("%Y-%m-%d %H:%M:%S") if g1e and g1e["start"] else "",
+            "혼련최종배출": g1e["end"].strftime("%Y-%m-%d %H:%M:%S") if g1e and g1e["end"] else "",
+            "G2전체행수": g2e["전체행수"] if g2e else None,
+            "G2통계사용행수": g2e["통계행수"] if g2e else None,
+            "전체0행수": g2e["전체0행수"] if g2e else None,
+            "생산시작": g2e["start"].strftime("%Y-%m-%d %H:%M:%S") if g2e and g2e["start"] else "",
+            "생산종료": g2e["end"].strftime("%Y-%m-%d %H:%M:%S") if g2e and g2e["end"] else "",
+            "고압측정_평균": g2e["고압측정_평균"] if g2e else None,
+            "진공도_평균": g2e["진공도_평균"] if g2e else None,
+            "성형치수_평균": g2e["성형치수_평균"] if g2e else None,
+            "충진깊이_평균": g2e["충진깊이_평균"] if g2e else None,
+            "성형시간_평균": g2e["성형시간_평균"] if g2e else None,
+            "NG구분기록수": g2e["NG수"] if g2e else None,
+            "NG구분기록률": g2e["NG비율"] if g2e else None,
+            "G2설비코드": " | ".join(sorted(g2e["설비코드"])) if g2e else "",
+            "G2원본코드": " | ".join(sorted(g2e["원본코드"])) if g2e else "",
+            "G3검사행수": g3e["G3검사행수"] if g3e else None,
+            "G3합격건수": g3e["합격건수"] if g3e else None,
+            "G3불합격건수": g3e["불합격건수"] if g3e else None,
+            "G3불합격비율": g3e["불합격비율"] if g3e else None,
+            "소지비중_평균": g3e["소지비중_평균"] if g3e else None,
+            "소지비중_표준편차": g3e["소지비중_표준편차"] if g3e else None,
+            "소지비중_최소": g3e["소지비중_최소"] if g3e else None,
+            "소지비중_최대": g3e["소지비중_최대"] if g3e else None,
+            "소지부피_평균": g3e["소지부피_평균"] if g3e else None,
+            "G3최초채취": g3e["G3최초채취"] if g3e else "",
+            "G4검사행수": g4e["G4검사행수"] if g4e else None,
+            "G4합격건수": g4e["합격건수"] if g4e else None,
+            "G4불합격건수": g4e["불합격건수"] if g4e else None,
+            "G4불합격비율": g4e["불합격비율"] if g4e else None,
+            "G4재검사건수": g4e["재검사건수"] if g4e else None,
+            "부피비중_평균": g4e["부피비중_평균"] if g4e else None,
+            "부피비중_최소": g4e["부피비중_최소"] if g4e else None,
+            "부피비중_최대": g4e["부피비중_최대"] if g4e else None,
+            "기공률_평균": g4e["기공률_평균"] if g4e else None,
+            "기공률_최소": g4e["기공률_최소"] if g4e else None,
+            "기공률_최대": g4e["기공률_최대"] if g4e else None,
+            "압축강도_평균": g4e["압축강도_평균"] if g4e else None,
+            "압축강도_최소": g4e["압축강도_최소"] if g4e else None,
+            "압축강도_최대": g4e["압축강도_최대"] if g4e else None,
+            "열간곡강도_평균": g4e["열간곡강도_평균"] if g4e else None,
+            "소지비중Max_평균": g4e["소지비중Max_평균"] if g4e else None,
+            "건조시간_평균": g4e["건조시간_평균"] if g4e else None,
+            "G4최초채취": g4e["G4최초채취"] if g4e else "",
+            "공장온도_측정_평균": temp_meas, "공장습도_측정_평균": hum_meas,
+            "공장온도_측정행수": g3e["공장온도_유효행수"] if g3e else None,
+            "성형_기온_평균": temp_est, "성형_기온_범위": w2e["기온_범위"] if w2e else None,
+            "성형_습도_평균": hum_est, "성형_습도_범위": w2e["습도_범위"] if w2e else None,
+            "성형_강수_평균": w2e["강수_평균"] if w2e else None,
+            "성형_이슬점_평균": w2e["이슬점_평균"] if w2e else None,
+            "혼련_기온_평균": w1e["기온_평균"] if w1e else None,
+            "혼련_습도_평균": w1e["습도_평균"] if w1e else None,
+            "공장온도_종합": temp_final, "공장습도_종합": hum_final, "온습도_출처": src,
+            "미수집변수": " | ".join(UNCOLLECTED),
+        }
+        record.update(quality_scores(record.get, links, None))
+        rows.append(record)
+    return rows
+
+
+# ---------------------------------------------------------------------------
+# 필터
+# ---------------------------------------------------------------------------
+
+def apply_filters(rows, cfg):
+    period = cfg.get("period") or {}
+    start = as_dt(period.get("start"))
+    end = as_dt(period.get("end"))
+    pf = cfg.get("product_filter") or {}
+    shapes = set(pf.get("shape") or [])
+    recipes = set(pf.get("recipe") or [])
+    lots = set(pf.get("lots") or [])
+
+    def prod_time(r):
+        return (as_dt(r["생산시작"]) or as_dt(r["혼련최초시작"]) or as_dt(r["G3최초채취"]))
+
+    kept, dropped = [], 0
+    for r in rows:
+        if lots and r["로트번호"] not in lots:
+            dropped += 1
+            continue
+        if shapes and r["표준shape"] not in shapes:
+            dropped += 1
+            continue
+        if recipes and r["배합"] not in recipes:
+            dropped += 1
+            continue
+        if start or end:
+            t = prod_time(r)
+            if t is None or (start and t < start) or (end and t > end):
+                dropped += 1
+                continue
+        kept.append(r)
+    return kept, dropped
+
+
+def main():
+    parser = argparse.ArgumentParser(description="로트+표준shape 통합 Dataset 생성")
+    parser.add_argument("--config", default="analysis_pipeline/config.json")
+    parser.add_argument("--group1-json", required=True)
+    parser.add_argument("--group2-json", required=True)
+    parser.add_argument("--group3-json", required=True)
+    parser.add_argument("--group4-json", required=True)
+    parser.add_argument("--weather-json", required=True)
+    parser.add_argument("--output-json", required=True)
+    args = parser.parse_args()
+
+    cfg = core_config.load_config(args.config)
+
+    rows = build(cfg, load_json(args.group1_json), load_json(args.group2_json),
+                 load_json(args.group3_json), load_json(args.group4_json),
+                 load_json(args.weather_json))
+    kept, dropped = apply_filters(rows, cfg)
+
+    state_counts = Counter(r["연결상태"] for r in kept)
+    src_counts = Counter(r["온습도_출처"] for r in kept)
+
+    data = {
+        "dataset_headers": DATASET_HEADERS,
+        "dataset": [[r[h] for h in DATASET_HEADERS] for r in kept],
+        "uncollected_headers": ["변수", "분류", "상태", "비고"],
+        "uncollected": [
+            ["혼련물 입도(PSD)", "State", "미수집", "기획서 핵심변수, 원본에 없음"],
+            ["원료 투입온도", "Disturbance", "미수집", "가설변수, 즉시 수집 대상"],
+            ["Binder 온도", "Disturbance", "미수집", "가설변수, 즉시 수집 대상"],
+            ["건조온도", "Control", "미수집", "건조시간만 G4에 존재"],
+        ],
+        "rule_headers": ["구분", "적용기준"],
+        "rules": [
+            ["집계 키", "로트번호 + 표준shape (G2·G3·G4 키의 합집합)"],
+            ["4그룹완비", "G1·G2·G3·G4 가 모두 연결된 (로트,shape) = Y (연결상태 COMPLETE 와 동일)"],
+            ["혼련(G1)", "로트 단위로 합산(다설비는 원본행수 가중평균) 후 각 shape 행에 반영"],
+            ["공장 온·습도", "G3 기록값(MEASURED) 우선, 없으면 기상청 성형시점 값(ESTIMATED), 둘 다 없으면 MISSING"],
+            ["연결상태", "COMPLETE=G1·G2·G3·G4 모두, PARTIAL=2~3개, MINIMAL=1개"],
+            ["데이터품질점수", "Traceability·Completeness·Consistency·Timeliness 4축 평균(0~100)"],
+            ["Traceability", "연결된 그룹 수 / 4"],
+            ["Completeness", "핵심 10개 지표 중 값이 있는 비율"],
+            ["Consistency", "혼련>성형종료(-15), 검사<생산시작(-15), 소지비중 G3·G4 차이>0.15(-10)"],
+            ["Timeliness", "생산종료→검사채취 지연: ≤14일 100, ≤30일 70, 그 외 40, 음수 40"],
+            ["필터", "config.period(생산시작 기준), config.product_filter(shape·recipe·lots)"],
+            ["미수집 변수", "화면·Dictionary에 항목만 유지, 값은 공란"],
+        ],
+        "scope": {
+            "universe_keys": len(rows),
+            "kept": len(kept), "filtered_out": dropped,
+            "period": cfg.get("period"), "product_filter": cfg.get("product_filter"),
+            "연결상태": dict(state_counts),
+            "온습도출처": dict(src_counts),
+            "4그룹완비_Y": sum(1 for r in kept if r["4그룹완비"] == "Y"),
+            "소지비중_있음": sum(1 for r in kept if r["소지비중_평균"] is not None),
+            "최종품질_있음": sum(1 for r in kept if r["부피비중_평균"] is not None),
+        },
+    }
+    output = Path(args.output_json)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(data, ensure_ascii=False, allow_nan=False), encoding="utf-8")
+    print(json.dumps(data["scope"], ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except core_sources.SchemaError as exc:
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(3)
