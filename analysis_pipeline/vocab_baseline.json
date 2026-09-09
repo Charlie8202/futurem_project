@@ -3,13 +3,15 @@
     "group1": "OK",
     "group2": "OK",
     "group3": "OK",
-    "group4": "OK"
+    "group4": "OK",
+    "knead_psd": "OK"
   },
   "rows": {
     "group1": 9433,
     "group2": 259414,
     "group3": 19471,
-    "group4": 1505
+    "group4": 1505,
+    "knead_psd": 4513
   },
   "vocab": {
     "group1": {
@@ -177,6 +179,57 @@
         "불합격",
         "합격"
       ]
+    },
+    "knead_psd": {
+      "설비": [
+        "B6 혼련 #1 LAEIS",
+        "B6 혼련 #2 LAEIS",
+        "B6 혼련 #3 LAEIS",
+        "B7 혼련 #1 Mixer Erichi",
+        "B7 혼련 #2 Mixer Erichi",
+        "B7 혼련 #3 Mixer Erichi",
+        "B7 혼련 #4 Mixer Erichi",
+        "Cp",
+        "Cpk",
+        "Cpl",
+        "Cpu",
+        "시료수",
+        "최대값",
+        "최소값",
+        "평균",
+        "표준편차"
+      ],
+      "배합": [
+        "10",
+        "11",
+        "12",
+        "13",
+        "13A",
+        "14",
+        "2",
+        "2A",
+        "2B",
+        "2B1",
+        "2C",
+        "2T",
+        "4",
+        "4A",
+        "4B",
+        "4C",
+        "5",
+        "5A",
+        "6",
+        "7",
+        "9"
+      ],
+      "검사유형": [
+        "TEST",
+        "일반검사"
+      ],
+      "평가": [
+        "불합격",
+        "합격"
+      ]
     }
   },
   "shape": {
@@ -294,7 +347,7 @@
   },
   "meta": {
     "captured": "2026-09-09",
-    "note": "기간 확장 후 (2023-08~2026-08, run_20260909_175520)",
+    "note": "혼련물 입도 연계 후 (run_20260909_191306)",
     "config": "analysis_pipeline/config.json"
   }
 }

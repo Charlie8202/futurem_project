@@ -143,6 +143,35 @@ def read_g1_lot(cfg):
     return out
 
 
+def read_knead_psd_lot(cfg):
+    """혼련물 입도 로트 단위 독립 재계산: 1.00mm+·0.075mm- 평균, 연결 검사행수."""
+    if "knead_psd" not in cfg.get("sources", {}):
+        return None
+    schema = core_config.load_schema("knead_psd")
+    tables = core_sources.load_source(core_config.source_files(cfg, "knead_psd"), schema, log=lambda m: None)
+    per = defaultdict(lambda: {"p100": [], "p0075": [], "rows": 0})
+    for t in tables:
+        cm, cl = t.index("material"), t.index("lot")
+        c100, c0075 = t.index("psd_100p"), t.index("psd_0075m")
+        for _er, row in t.iter_rows():
+            if txt(row[cm]) != "MM-25FR":
+                continue
+            lot = txt(row[cl])
+            if not LOT.fullmatch(lot):
+                continue
+            per[lot]["rows"] += 1
+            per[lot]["p100"].append(num(row[c100]))
+            per[lot]["p0075"].append(num(row[c0075]))
+    out = {}
+    for lot, e in per.items():
+        out[lot] = {
+            "혼련입도_1.00mm이상_평균": mean(e["p100"]),
+            "혼련입도_0.075mm이하_평균": mean(e["p0075"]),
+            "검사행수": e["rows"],
+        }
+    return out
+
+
 def read_weather(cfg):
     station = str(cfg.get("weather_station") or "").strip()
     by_hour = {}
@@ -248,6 +277,32 @@ def main():
             bad.append(key)
     checks.append(["혼련물온도_평균 재현 (G1 로트 단위)", "PASS" if not bad else "FAIL",
                    "G1연결 행 전부 일치" if not bad else f"불일치 {bad[:3]}"])
+
+    # 5b. 혼련물 입도 재현 (로트 단위, 소스 있을 때만)
+    kp = read_knead_psd_lot(cfg)
+    if kp is not None and "혼련입도_1.00mm이상_평균" in H:
+        bad = []
+        raw_sum = sum(e["검사행수"] for e in kp.values())
+        for key, r in rows.items():
+            if r[H["혼련입도연결"]] != "Y":
+                continue
+            lot = key[0]
+            k = kp.get(lot)
+            if not k:
+                bad.append((key, "재계산 없음"))
+                continue
+            if not close(k["혼련입도_1.00mm이상_평균"], r[H["혼련입도_1.00mm이상_평균"]]) \
+               or not close(k["혼련입도_0.075mm이하_평균"], r[H["혼련입도_0.075mm이하_평균"]]):
+                bad.append((key, "입도 평균 불일치"))
+        # 각 로트 검사행이 shape 수만큼 복제되므로, 한 로트의 모든 shape 행이 같은 검사행수를 갖는지로 곱 방지 확인
+        by_lot = defaultdict(set)
+        for key, r in rows.items():
+            if r[H["혼련입도연결"]] == "Y":
+                by_lot[key[0]].add(r[H["혼련입도_검사행수"]])
+        mult_ok = all(len(v) == 1 for v in by_lot.values())  # 한 로트의 모든 shape 행이 같은 검사행수
+        checks.append(["혼련물 입도 재현 (로트 단위)", "PASS" if not bad and mult_ok else "FAIL",
+                       f"연결로트 {len(by_lot)}, 원본검사행 {raw_sum}; "
+                       + ("전부 일치, shape 복제 일관" if not bad and mult_ok else f"불일치 {bad[:3]}")])
 
     # 6. 성형시점 기상 재현 (기상 CSV + G2 샷 시각)
     wx_by_key = defaultdict(list)

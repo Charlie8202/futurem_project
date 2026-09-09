@@ -1,0 +1,237 @@
+"""혼련물 입도(PSD) 검사실적 → 생산 LotNo 단위 특성.
+
+- 5개 관리점(누적 %): 3.35mm+, 2.80mm+, 1.00mm+, 0.300mm-, 0.075mm- → 유효행수·평균·표준편차
+- 평가(합격/불합격): 검사 기록 건수·비율 (불량률 아님)
+- 검사유형(일반검사/TEST): 건수·대표·혼재
+- 배합코드: 대표(최빈)·혼재 / 설비: B6·B7·혼재
+- 채취일자: 최초·최종
+집계 키: 생산 LotNo. (혼련물 검사이므로 shape 없음. 통합 단계에서 로트의 각 표준shape 행에 복제.)
+생산 LotNo. 가 없는 행(입력 누락)은 '미연결_입도기록' 으로 보존하되 집계·조인에서 제외한다.
+재질코드 != MM-25FR (시트 하단 SPC 요약행) 은 무효로 버린다.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from collections import Counter, defaultdict
+from datetime import datetime
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from analysis_pipeline.core import config as core_config  # noqa: E402
+from analysis_pipeline.core import sources as core_sources  # noqa: E402
+
+LOT_PATTERN = re.compile(r"^\d{6}P\d{4}$")
+PRODUCT = "MM-25FR"
+
+# role → 출력 컬럼 접두어
+PSD_POINTS = [
+    ("psd_335p", "혼련입도_3.35mm이상"),
+    ("psd_280p", "혼련입도_2.80mm이상"),
+    ("psd_100p", "혼련입도_1.00mm이상"),
+    ("psd_0300m", "혼련입도_0.300mm이하"),
+    ("psd_0075m", "혼련입도_0.075mm이하"),
+]
+
+
+def text(v):
+    return "" if v is None else str(v).strip()
+
+
+def number(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def as_dt(v):
+    if isinstance(v, datetime):
+        return v
+    if v in (None, ""):
+        return None
+    try:
+        return datetime.fromisoformat(str(v))
+    except ValueError:
+        return None
+
+
+def fmt(v):
+    return v.strftime("%Y-%m-%d %H:%M:%S") if v else ""
+
+
+def stat3(values):
+    """[유효행수, 평균, 표준편차]"""
+    arr = np.asarray([v for v in values if v is not None], dtype=float)
+    if arr.size == 0:
+        return [0, None, None]
+    return [int(arr.size), float(arr.mean()), float(arr.std(ddof=1)) if arr.size > 1 else 0.0]
+
+
+def _line(equipment: str) -> str:
+    e = str(equipment)
+    if "B6" in e:
+        return "B6"
+    if "B7" in e:
+        return "B7"
+    return "기타"
+
+
+def load_records(cfg):
+    schema = core_config.load_schema("knead_psd")
+    tables = core_sources.load_source(core_config.source_files(cfg, "knead_psd"), schema, log=lambda m: None)
+    col = {}
+    linked, unlinked = [], []
+    invalid = Counter()
+    for table in tables:
+        if not col:
+            for role in schema["roles"]:
+                if table.has_role(role):
+                    col[role] = table.index(role)
+        for excel_row, row in table.iter_rows():
+            if text(row[col["material"]]) != PRODUCT:
+                invalid["재질코드"] += 1  # 시트 하단 SPC 요약행 등
+                continue
+            rec = {
+                "file": table.file, "excel_row": excel_row,
+                "lot": text(row[col["lot"]]),
+                "recipe_code": text(row[col["recipe_code"]]),
+                "equipment": text(row[col["equipment"]]),
+                "inspect_type": text(row[col["inspect_type"]]),
+                "evaluation": text(row[col["evaluation"]]),
+                "round": number(row[col["round"]]),
+                "sample_date": as_dt(row[col["sample_date"]]),
+                "req_time": as_dt(row[col["req_time"]]),
+            }
+            for role, _ in PSD_POINTS:
+                rec[role] = number(row[col[role]])
+            if LOT_PATTERN.fullmatch(rec["lot"]):
+                linked.append(rec)
+            else:
+                unlinked.append(rec)
+    return linked, unlinked, invalid
+
+
+def aggregate(linked):
+    groups = defaultdict(list)
+    for rec in linked:
+        groups[rec["lot"]].append(rec)
+
+    summary, measures = [], []
+    for lot, group in sorted(groups.items()):
+        group.sort(key=lambda r: (r["sample_date"] or datetime.min, r["excel_row"]))
+        evals = Counter(r["evaluation"] for r in group)
+        pass_n = evals.get("합격", 0)
+        fail_n = evals.get("불합격", 0)
+        types = Counter(r["inspect_type"] for r in group if r["inspect_type"])
+        gen_n = types.get("일반검사", 0)
+        test_n = types.get("TEST", 0)
+        type_tag = "혼재" if gen_n and test_n else ("일반검사" if gen_n else ("TEST" if test_n else ""))
+        recipes = Counter(r["recipe_code"] for r in group if r["recipe_code"])
+        rep_recipe = recipes.most_common(1)[0][0] if recipes else ""
+        recipe_mix = "Y" if len(recipes) > 1 else "N"
+        lines = {_line(r["equipment"]) for r in group}
+        line_tag = "혼재" if len(lines) > 1 else (next(iter(lines)) if lines else "")
+        samples = [r["sample_date"] for r in group if r["sample_date"]]
+
+        blocks = {}
+        row = [lot, len(group), pass_n, fail_n,
+               round(fail_n / len(group), 6) if group else None,
+               " | ".join(f"{k}:{c}" for k, c in sorted(evals.items())),
+               gen_n, test_n, type_tag,
+               rep_recipe, recipe_mix,
+               " | ".join(sorted({r["recipe_code"] for r in group if r["recipe_code"]})),
+               line_tag,
+               " | ".join(sorted({r["equipment"] for r in group if r["equipment"]}))]
+        for role, prefix in PSD_POINTS:
+            b = stat3([r[role] for r in group])
+            blocks[prefix] = b
+            row += b  # 유효행수, 평균, 표준편차
+        row += [fmt(min(samples)) if samples else "", fmt(max(samples)) if samples else ""]
+        summary.append(row)
+
+        for role, prefix in PSD_POINTS:
+            b = blocks[prefix]
+            measures.append([lot, prefix, b[0], b[1], b[2]])
+    return summary, measures
+
+
+def _summary_headers():
+    h = ["로트번호", "혼련입도_검사행수", "합격건수", "불합격건수", "불합격비율", "평가_건수",
+         "일반검사건수", "TEST건수", "혼련입도_검사유형",
+         "혼련입도_대표배합", "혼련입도_배합혼재", "혼련입도_배합코드전체",
+         "혼련입도_설비라인", "혼련입도_설비전체"]
+    for _, prefix in PSD_POINTS:
+        h += [f"{prefix}_유효행수", f"{prefix}_평균", f"{prefix}_표준편차"]
+    h += ["혼련입도_최초채취", "혼련입도_최종채취"]
+    return h
+
+
+def main():
+    parser = argparse.ArgumentParser(description="혼련물 입도(PSD) 로트 특성")
+    parser.add_argument("--config", default="analysis_pipeline/config.json")
+    parser.add_argument("--project-dir")
+    parser.add_argument("--output-json", required=True)
+    args = parser.parse_args()
+
+    if args.config and Path(args.config).exists():
+        cfg = core_config.load_config(args.config)
+        if args.project_dir:
+            cfg["project_dir"] = str(Path(args.project_dir).resolve())
+    else:
+        cfg = {"project_dir": str(Path(args.project_dir).resolve()),
+               "sources": {"knead_psd": "1b_혼련_입도.xlsx"}}
+
+    linked, unlinked, invalid = load_records(cfg)
+    summary, measures = aggregate(linked)
+
+    unlinked_rows = [
+        [r["recipe_code"], r["equipment"], r["inspect_type"], r["evaluation"],
+         fmt(r["sample_date"]),
+         r["psd_335p"], r["psd_280p"], r["psd_100p"], r["psd_0300m"], r["psd_0075m"]]
+        for r in sorted(unlinked, key=lambda x: (x["sample_date"] or datetime.min, x["excel_row"]))
+    ]
+
+    data = {
+        "summary_headers": _summary_headers(),
+        "summary": summary,
+        "measure_headers": ["로트번호", "관리점", "유효행수", "평균", "표준편차"],
+        "measures": measures,
+        "unlinked_headers": ["배합코드", "설비명", "검사유형", "평가", "채취일자",
+                             "3.35mm+", "2.80mm+", "1.00mm+", "0.300mm-", "0.075mm-"],
+        "unlinked": unlinked_rows,
+        "rule_headers": ["구분", "적용기준"],
+        "rules": [
+            ["집계 키", "생산 LotNo. (혼련물 검사, shape 없음 → 통합 시 로트의 각 표준shape 행에 복제)"],
+            ["관리점", "5개 누적 체분석(3.35mm+·2.80mm+·1.00mm+·0.300mm-·0.075mm-). 원본 값 보존, 평균·표준편차"],
+            ["검사유형", "일반검사·TEST 모두 집계, 검사유형 컬럼으로 구분(일반검사/TEST/혼재)"],
+            ["평가", "불량률 아님. 검사 기록 건수·비율(합격/불합격)"],
+            ["배합·설비", "로트당 다중이면 대표(최빈)+혼재 플래그, 전체 목록도 보존"],
+            ["생산 LotNo. 없는 행", "미연결_입도기록 으로 보존, 집계·조인 제외 (입력 누락. MES 복구 시 재실행으로 편입)"],
+            ["재질코드 != MM-25FR", "시트 하단 SPC 요약행 등 → 무효, 버림"],
+        ],
+        "scope": {
+            "linked_rows": len(linked),
+            "unlinked_rows": len(unlinked),
+            "invalid": dict(invalid),
+            "lot_keys": len(summary),
+            "unique_lots": len({r["lot"] for r in linked}),
+        },
+    }
+    output = Path(args.output_json)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(data, ensure_ascii=False, allow_nan=False), encoding="utf-8")
+    print(json.dumps(data["scope"], ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except core_sources.SchemaError as exc:
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(3)

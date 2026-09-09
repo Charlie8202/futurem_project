@@ -1,0 +1,26 @@
+{
+  "name": "knead_psd",
+  "kind": "xlsx",
+  "sheet": null,
+  "header_rows": [1, 2],
+  "data_start_row": 3,
+  "min_columns": 27,
+  "description": "혼련 관리절목 검사실적 — 혼련물(불소성) 입도(체분석). 생산 LotNo. 로 로트에 직접 연결. 5개 관리점(3.35mm+/2.80mm+/1.00mm+/0.300mm-/0.075mm-, 누적 %).",
+  "roles": {
+    "material":     { "header": "재질코드",            "expected_index": 1 },
+    "req_time":     { "header": "의뢰일시",            "expected_index": 2 },
+    "equipment":    { "header": "설비명",              "expected_index": 3 },
+    "recipe_code":  { "header": "배합 코드",           "expected_index": 5 },
+    "round":        { "header": "검사 차수",           "expected_index": 6 },
+    "lot":          { "header": "생산 LotNo.",        "expected_index": 7 },
+    "psd_335p":     { "header": "입도(%)__3.35+",     "expected_index": 14 },
+    "psd_280p":     { "header": "입도(%)__2.80+",     "expected_index": 15 },
+    "psd_100p":     { "header": "입도(%)__1.00+",     "expected_index": 19 },
+    "psd_0300m":    { "header": "입도(%)__0.300-",    "expected_index": 22 },
+    "psd_0075m":    { "header": "입도(%)__0.075-",    "expected_index": 25 },
+    "inspect_type": { "header": "검사유형",            "expected_index": 27 },
+    "evaluation":   { "header": "평가",                "expected_index": 28 },
+    "sample_date":  { "header": "채취일자",            "expected_index": 32 }
+  },
+  "assert_headers": ["재질코드", "설비명", "생산 LotNo.", "검사유형", "평가"]
+}

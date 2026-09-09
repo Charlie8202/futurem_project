@@ -25,7 +25,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from analysis_pipeline.core import config as core_config  # noqa: E402
 from analysis_pipeline.core import sources as core_sources  # noqa: E402
 
-UNCOLLECTED = ["혼련물입도", "원료투입온도", "Binder온도", "건조온도"]
+UNCOLLECTED = ["원료투입온도", "Binder온도", "건조온도"]
+
+# 혼련물 입도 5개 관리점 → Dataset 컬럼 접두어 (knead_psd_feature_pipeline 과 일치)
+PSD_PREFIXES = [
+    "혼련입도_3.35mm이상", "혼련입도_2.80mm이상", "혼련입도_1.00mm이상",
+    "혼련입도_0.300mm이하", "혼련입도_0.075mm이하",
+]
 
 
 def as_dt(v):
@@ -86,6 +92,15 @@ def g1_by_lot(g1):
         entry["혼련물온도_평균"] = wmean(entry.pop("_temp"))
         entry["총혼련시간_평균초"] = wmean(entry.pop("_mix"))
         entry["Mixer모터전류_평균"] = wmean(entry.pop("_motor"))
+    return out
+
+
+def knead_psd_by_lot(kp):
+    """혼련물 입도 로트 특성 (이미 로트 단위, 한 로트 한 행)."""
+    h = idx(kp["summary_headers"])
+    out = {}
+    for row in kp["summary"]:
+        out[row[h["로트번호"]]] = {name: row[i] for name, i in h.items()}
     return out
 
 
@@ -261,18 +276,27 @@ DATASET_HEADERS = [
     "성형_기온_평균", "성형_기온_범위", "성형_습도_평균", "성형_습도_범위", "성형_강수_평균", "성형_이슬점_평균",
     "혼련_기온_평균", "혼련_습도_평균",
     "공장온도_종합", "공장습도_종합", "온습도_출처",
+    # 혼련물 입도 (PSD) — 생산 LotNo 로 로트에 직접 연결, 각 shape 행에 복제
+    "혼련입도연결", "혼련입도_검사행수", "혼련입도_불합격건수", "혼련입도_불합격비율",
+    "혼련입도_검사유형", "혼련입도_대표배합", "혼련입도_배합혼재", "혼련입도_설비라인",
+    "혼련입도_3.35mm이상_평균", "혼련입도_3.35mm이상_표준편차",
+    "혼련입도_2.80mm이상_평균", "혼련입도_2.80mm이상_표준편차",
+    "혼련입도_1.00mm이상_평균", "혼련입도_1.00mm이상_표준편차",
+    "혼련입도_0.300mm이하_평균", "혼련입도_0.300mm이하_표준편차",
+    "혼련입도_0.075mm이하_평균", "혼련입도_0.075mm이하_표준편차",
     # 미수집
     "미수집변수",
 ]
 
 
-def build(cfg, g1, g2, g3, g4, wx):
+def build(cfg, g1, g2, g3, g4, wx, kp=None):
     G1 = g1_by_lot(g1)
     G2 = g2_by_lot_shape(g2)
     G3 = g3_by_lot_shape(g3)
     G4 = g4_by_lot_shape(g4)
     W1 = weather_g1_by_lot(wx)
     W2 = weather_g2_by_lot_shape(wx)
+    KP = knead_psd_by_lot(kp) if kp else {}
 
     keys = sorted(set(G2) | set(G3) | set(G4))
     rows = []
@@ -283,6 +307,7 @@ def build(cfg, g1, g2, g3, g4, wx):
         g4e = G4.get((lot, shape))
         w1e = W1.get(lot)
         w2e = W2.get((lot, shape))
+        kpe = KP.get(lot)
 
         has_g1, has_g2, has_g3, has_g4 = bool(g1e), bool(g2e), bool(g3e), bool(g4e)
         links = has_g1 + has_g2 + has_g3 + has_g4
@@ -366,6 +391,18 @@ def build(cfg, g1, g2, g3, g4, wx):
             "혼련_기온_평균": w1e["기온_평균"] if w1e else None,
             "혼련_습도_평균": w1e["습도_평균"] if w1e else None,
             "공장온도_종합": temp_final, "공장습도_종합": hum_final, "온습도_출처": src,
+            "혼련입도연결": "Y" if kpe else "N",
+            "혼련입도_검사행수": kpe["혼련입도_검사행수"] if kpe else None,
+            "혼련입도_불합격건수": kpe["불합격건수"] if kpe else None,
+            "혼련입도_불합격비율": kpe["불합격비율"] if kpe else None,
+            "혼련입도_검사유형": kpe["혼련입도_검사유형"] if kpe else "",
+            "혼련입도_대표배합": kpe["혼련입도_대표배합"] if kpe else "",
+            "혼련입도_배합혼재": kpe["혼련입도_배합혼재"] if kpe else "",
+            "혼련입도_설비라인": kpe["혼련입도_설비라인"] if kpe else "",
+            **{
+                f"{p}_{stat}": (kpe[f"{p}_{stat}"] if kpe else None)
+                for p in PSD_PREFIXES for stat in ("평균", "표준편차")
+            },
             "미수집변수": " | ".join(UNCOLLECTED),
         }
         record.update(quality_scores(record.get, links, None))
@@ -417,14 +454,16 @@ def main():
     parser.add_argument("--group3-json", required=True)
     parser.add_argument("--group4-json", required=True)
     parser.add_argument("--weather-json", required=True)
+    parser.add_argument("--knead-psd-json", help="혼련물 입도 로트 특성 (선택)")
     parser.add_argument("--output-json", required=True)
     args = parser.parse_args()
 
     cfg = core_config.load_config(args.config)
 
+    kp = load_json(args.knead_psd_json) if args.knead_psd_json and Path(args.knead_psd_json).exists() else None
     rows = build(cfg, load_json(args.group1_json), load_json(args.group2_json),
                  load_json(args.group3_json), load_json(args.group4_json),
-                 load_json(args.weather_json))
+                 load_json(args.weather_json), kp)
     kept, dropped = apply_filters(rows, cfg)
 
     state_counts = Counter(r["연결상태"] for r in kept)
@@ -435,10 +474,9 @@ def main():
         "dataset": [[r[h] for h in DATASET_HEADERS] for r in kept],
         "uncollected_headers": ["변수", "분류", "상태", "비고"],
         "uncollected": [
-            ["혼련물 입도(PSD)", "State", "미수집", "기획서 핵심변수, 원본에 없음"],
             ["원료 투입온도", "Disturbance", "미수집", "가설변수, 즉시 수집 대상"],
             ["Binder 온도", "Disturbance", "미수집", "가설변수, 즉시 수집 대상"],
-            ["건조온도", "Control", "미수집", "건조시간만 G4에 존재"],
+            ["건조온도", "Control", "미수집", "건조시간만 G4에 존재 (3b_건조_로온도.xlsx 연계 예정)"],
         ],
         "rule_headers": ["구분", "적용기준"],
         "rules": [
@@ -446,7 +484,8 @@ def main():
             ["4그룹완비", "G1·G2·G3·G4 가 모두 연결된 (로트,shape) = Y (연결상태 COMPLETE 와 동일)"],
             ["혼련(G1)", "로트 단위로 합산(다설비는 원본행수 가중평균) 후 각 shape 행에 반영"],
             ["공장 온·습도", "G3 기록값(MEASURED) 우선, 없으면 기상청 성형시점 값(ESTIMATED), 둘 다 없으면 MISSING"],
-            ["연결상태", "COMPLETE=G1·G2·G3·G4 모두, PARTIAL=2~3개, MINIMAL=1개"],
+            ["연결상태", "COMPLETE=G1·G2·G3·G4 모두, PARTIAL=2~3개, MINIMAL=1개 (혼련입도는 별도 플래그, 연결상태 산정 제외)"],
+            ["혼련물 입도", "생산 LotNo 로 로트에 직접 연결 → 각 표준shape 행에 복제. 5개 관리점 평균·표준편차. 일반검사+TEST(검사유형 구분). LotNo 없는 검사는 미연결 보존"],
             ["데이터품질점수", "Traceability·Completeness·Consistency·Timeliness 4축 평균(0~100)"],
             ["Traceability", "연결된 그룹 수 / 4"],
             ["Completeness", "핵심 10개 지표 중 값이 있는 비율"],
@@ -464,6 +503,7 @@ def main():
             "4그룹완비_Y": sum(1 for r in kept if r["4그룹완비"] == "Y"),
             "소지비중_있음": sum(1 for r in kept if r["소지비중_평균"] is not None),
             "최종품질_있음": sum(1 for r in kept if r["부피비중_평균"] is not None),
+            "혼련입도_연결": sum(1 for r in kept if r["혼련입도연결"] == "Y"),
         },
     }
     output = Path(args.output_json)

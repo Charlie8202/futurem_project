@@ -7,10 +7,18 @@
     "group2": "2_성형_B*.xlsx",
     "group3": "3_성형_B*.xlsx",
     "group4": "4_검사_B*.xlsx",
-    "weather": "*_weather_data.csv"
+    "weather": "*_weather_data.csv",
+    "knead_psd": "1b_혼련_입도.xlsx"
   },
-  "period": { "start": null, "end": null },
-  "product_filter": { "recipe": [], "shape": [], "lots": [] },
+  "period": {
+    "start": null,
+    "end": null
+  },
+  "product_filter": {
+    "recipe": [],
+    "shape": [],
+    "lots": []
+  },
   "dataset_grain": "lot_shape",
   "source_hashes_file": "SOURCE_HASHES.sha256"
 }

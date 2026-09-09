@@ -77,7 +77,7 @@ def main():
 
     # 0. 원본 해시 확인 -----------------------------------------------------
     source_files = []
-    for key in ("group1", "group2", "group3", "group4", "weather"):
+    for key in ("group1", "group2", "group3", "group4", "weather", "knead_psd"):
         if key in cfg["sources"]:
             source_files.extend(core_config.source_files(cfg, key))
     ok, report = hashing.check_sources(
@@ -174,15 +174,38 @@ def main():
     if r.returncode != 0:
         man.save(); raise SystemExit(1)
 
+    # 4b. 혼련물 입도(PSD) 집계 — 소스가 있을 때만 -----------------------------
+    kp_json = run_dir / "knead_psd" / "knead_psd_lot_features.json"
+    try:
+        kp_files = core_config.source_files(cfg, "knead_psd")
+    except KeyError:
+        kp_files = []
+    if kp_files:
+        (run_dir / "knead_psd").mkdir(exist_ok=True)
+        r = run([PY, str(PIPELINE / "knead_psd_feature_pipeline.py"), "--config", args.config,
+                 "--output-json", str(kp_json)], "혼련물 입도(PSD) 로트 특성 집계")
+        man.step("knead-psd-aggregate", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+        if r.returncode != 0:
+            man.save(); raise SystemExit(1)
+        r = run([PY, str(PIPELINE / "verify_knead_psd.py"), "--config", args.config,
+                 "--input-json", str(kp_json)], "혼련물 입도 독립 재현 검증")
+        man.step("knead-psd-verify", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+        if r.returncode != 0:
+            man.save(); raise SystemExit(1)
+    else:
+        man.step("knead-psd-aggregate", "SKIP", "config.sources.knead_psd 대상 파일 없음")
+
     # 5. 통합 Dataset --------------------------------------------------------
     dataset_json = run_dir / "dataset" / "analysis_dataset.json"
     (run_dir / "dataset").mkdir(exist_ok=True)
     if wx_linked.exists():
-        r = run([PY, "-m", "analysis_pipeline.build_lot_dataset", "--config", args.config,
-                 "--group1-json", str(g1_json), "--group2-json", str(g2_json),
-                 "--group3-json", str(g3_json), "--group4-json", str(g4_json),
-                 "--weather-json", str(wx_linked), "--output-json", str(dataset_json)],
-                "통합 Dataset 생성 (로트+표준shape)")
+        build_cmd = [PY, "-m", "analysis_pipeline.build_lot_dataset", "--config", args.config,
+                     "--group1-json", str(g1_json), "--group2-json", str(g2_json),
+                     "--group3-json", str(g3_json), "--group4-json", str(g4_json),
+                     "--weather-json", str(wx_linked), "--output-json", str(dataset_json)]
+        if kp_json.exists():
+            build_cmd += ["--knead-psd-json", str(kp_json)]
+        r = run(build_cmd, "통합 Dataset 생성 (로트+표준shape)")
         man.step("dataset-build", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
         if r.returncode != 0:
             man.save(); raise SystemExit(1)
@@ -236,6 +259,12 @@ def main():
                      f"--input-json={wx_linked}", f"--output-xlsx={run_dir / 'weather' / 'Weather_연계.xlsx'}"],
                     "기상 연계 Excel")
             man.step("weather-export", "PASS" if r.returncode == 0 else "FAIL", "")
+
+        if kp_json.exists():
+            r = run([PY, str(PIPELINE / "export_knead_psd.py"),
+                     f"--input-json={kp_json}", f"--output-xlsx={run_dir / 'knead_psd' / '혼련물입도.xlsx'}"],
+                    "혼련물 입도 Excel")
+            man.step("knead-psd-export", "PASS" if r.returncode == 0 else "FAIL", "")
 
         if dataset_json.exists():
             r = run([PY, str(PIPELINE / "export_dataset.py"),

@@ -37,6 +37,8 @@ CATEGORICAL = {
     "group2": [("설비명", "equipment_name"), ("설비코드", "equipment"), ("자재코드", "code")],
     "group3": [("배합", "recipe_code"), ("평가", "evaluation")],
     "group4": [("배합", "recipe_name"), ("평가", "evaluation")],
+    "knead_psd": [("설비", "equipment"), ("배합", "recipe_code"),
+                  ("검사유형", "inspect_type"), ("평가", "evaluation")],
 }
 
 
@@ -59,7 +61,9 @@ def build_snapshot(cfg: dict) -> dict:
     snap = {"schema": {}, "rows": {}, "vocab": {}, "shape": {}, "weather": {}, "production": {}}
 
     # --- 그룹별 로드 + 범주값 ---
-    for key in ("group1", "group2", "group3", "group4"):
+    for key in ("group1", "group2", "group3", "group4", "knead_psd"):
+        if key not in cfg.get("sources", {}):
+            continue  # 선택 소스 (미설정이면 건너뜀)
         schema = core_config.load_schema(key)
         files = core_config.source_files(cfg, key)
         try:
@@ -188,7 +192,7 @@ def diff(cur: dict, base: dict | None) -> list[str]:
         out.append(f"[기준선] {b_meta.get('note', '?')} ({b_meta.get('captured', '?')}) 와 대조")
 
     # 행수
-    for key in ("group1", "group2", "group3", "group4"):
+    for key in ("group1", "group2", "group3", "group4", "knead_psd"):
         cn = cur["rows"].get(key)
         bn = (base or {}).get("rows", {}).get(key)
         if cn is None:
@@ -200,7 +204,7 @@ def diff(cur: dict, base: dict | None) -> list[str]:
             out.append(f"[행수] {key}: {bn:,} → {cn:,} ({d:+,}, ×{cn / bn:.2f})" if bn else f"[행수] {key}: {cn:,}")
 
     # 범주값 신규/삭제
-    for key in ("group1", "group2", "group3", "group4"):
+    for key in ("group1", "group2", "group3", "group4", "knead_psd"):
         for lbl, cvals in (cur["vocab"].get(key) or {}).items():
             if cvals is None:
                 continue
