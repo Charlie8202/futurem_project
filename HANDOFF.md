@@ -13,37 +13,44 @@
 
 ## 현재 작업 위치
 
-**Step 0(재사용 인프라) · 1(날씨) · 2(통합 Dataset) · 3(대시보드) · 4(예측 모델) 완료.**
-**대시보드 표시형 화면 5개 추가 완료** (2026-09-09, Lot 조회·데이터 관리·통계 분석·모델 성능·시스템 관리). 기존 검증 데이터만 표시, 새 분석 로직 없음. 남은 3개 메뉴(품질 예측 대화형·불량 원인 분석·최적 조건 추천)는 데이터 보강 후. 품질 Trend 차트에 지표 선택 + 정규화(0~1) 토글 추가.
+**Step 0~4 + 대시보드 표시형 화면 5개 완료. 기간 확장(2023-08~2026-08) 완료 (E0~E6, 2026-09-09).**
 
-- 데이터 재실행: `python run_pipeline.py --config analysis_pipeline/config.json` (해시확인→G2→G1→기상→G3·G4→통합Dataset→예측모델→검증→Excel, **manifest 18단계 전부 PASS**, 약 5분)
+### 기간 확장 (E 시리즈, 2026-09-09)
+- 원본 7개 Excel 을 2023-08-01~2026-08-31 전체로 재조회·덮어쓰기, 날씨 CSV 5개(연속). `expansion_check.py` 로 사전 점검 → `run_pipeline.py` 18단계 전부 PASS.
+- **통합 Dataset 686 → 1,783행** (COMPLETE 243 → **590**). 표준shape 117→134, 배합 31→52.
+- **모델 재학습**: n 254→600 / 243→590. 홀드아웃 R² 개선 — 소지비중 0.11 → **+0.25**(양수), 부피비중 −0.70 → −0.24, 압축강도 −0.31 → −0.21, 기공률 −0.06 → −0.09. CV R² 는 소폭 하락(정직해짐). 부피비중·기공률·압축강도 홀드아웃은 여전히 ≤0 → Step 5 전면 최적화는 아직.
+- 확장으로 드러난 버그 4건 수정: `group1_feature_pipeline.py`(null 시각), `verify_group1_pilot.py`(고정 수치→불변식), `verify_weather_link.py`(매칭율 100%→miss_hour==0), `run_pipeline.py`(node 힙 6GB + codex-runtime python).
+- **run_pipeline.py 는 codex-runtime python 으로 실행해야 함** (sklearn 위치): `C:\Users\user\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe run_pipeline.py ...`. bash 의 `python` 은 sklearn 없음 → model-train SKIP.
+- 신규 파일명 규칙: `0_원료_CFMG.xlsx`, `1b_혼련_입도.xlsx`, `3b_건조_로온도.xlsx` (공정 순서 접미어, glob 회피). config glob: `N_<공정>_B*.xlsx`.
+
+**대시보드 표시형 화면 5개** (Lot 조회·데이터 관리·통계 분석·모델 성능·시스템 관리). 남은 3개 메뉴(품질 예측 대화형·불량 원인 분석·최적 조건 추천)는 데이터 보강 후. 품질 Trend 차트에 지표 선택 + 정규화(0~1) 토글.
+
+- 데이터 재실행: `<codex-runtime-python> run_pipeline.py --config analysis_pipeline/config.json --allow-source-change` (해시확인→G2→G1→기상→G3·G4→통합Dataset→예측모델→검증→Excel, **manifest 18단계 전부 PASS**, 확장 데이터 기준 약 20분)
+- 원본 갱신 전 사전 점검: `python analysis_pipeline/expansion_check.py --config analysis_pipeline/config.json` (스키마 드리프트·행수 델타·신규 범주값·shape·날씨 커버리지). 수용 후 `--write-baseline --note "..."`
 - 대시보드: `.\run_dashboard.ps1` → http://localhost:8502 (streamlit·altair·scikit-learn 설치됨. `dashboard/requirements.txt`)
 - config + `schemas/{group1..4,weather}.json` 로 원본 위치·구조를 관리. 열 이동 자동 대응, 이름 변경 시 하드 실패(수정 위치 안내).
 - 이관 회귀: 재실행 결과가 이관 전 검증본과 값 차이 0.
 - 날씨: 포항 138 시간자료 → 혼련·성형 시점, 매칭율 100%, 독립 검증 PASS.
-- **통합 Dataset**: `outputs/run_*/dataset/analysis_dataset.json` — **로트+표준shape 686행 × 81열**. 층 1(G1·G2·G3·G4·기상) 5조각을 조인. 연결상태·data_source·데이터품질점수. `config.period`/`product_filter` 적용. 10항목 독립 검증 PASS.
+- **통합 Dataset**: `outputs/run_*/dataset/analysis_dataset.json` — **로트+표준shape 1,783행 × 81열** (기간 확장 후). 층 1(G1·G2·G3·G4·기상) 5조각을 조인. 연결상태·data_source·데이터품질점수. `config.period`/`product_filter` 적용. 10항목 독립 검증 PASS.
 - **대시보드**: 포트 8502. `이미지_1` 전 섹션 + 변수 중요도·Lot별 품질 예측 패널이 모델 결과에 연결됨. 라우터 구조(`dashboard/streamlit_app.py` 의 `RENDERERS`), 표시형 메뉴 5개 동작. `data_access.py` 에 `run_paths()`·`read_source_hashes()`·`meta["numeric_cols"]` 추가, `NUMERIC_HINT` 에 "종합" 포함(공장온도/습도_종합 수치화 → 상관 Heatmap 에 포함됨). `manifest.json` 도 읽음(시스템 관리 화면).
   - 메뉴별 render 함수: `render_dashboard/lot_query/data_mgmt/stats/model_perf/system`. 나머지 3개는 `PLACEHOLDER` dict 안내문.
   - Lot 조회 상세 컬럼 그룹은 `LOT_GROUPS` (헤더 이름 그대로). 통계 분석은 기술통계만(요약·히스토그램·산점도·상관·그룹비교).
   - 미리보기 서버는 세션에 묶임 — 사용자가 계속 띄우려면 별도 터미널에서 `.\run_dashboard.ps1`.
-- **예측 모델**: `outputs/run_*/models/model_results.json` + `artifacts/*.joblib`. CV R² 소지비중 0.46 / 기공률 0.38 / 압축강도 0.29 / 부피비중 0.28. 홀드아웃(시간) R² 낮음/음수. 8항목 검증(결정성 재현 포함) PASS.
+- **예측 모델** (기간 확장 후): `outputs/run_*/models/model_results.json` + `artifacts/*.joblib`. CV R² 소지비중 0.33 / 기공률 0.35 / 압축강도 0.29 / 부피비중 0.22. 홀드아웃 R² 소지비중 **+0.25** / 기공률 −0.09 / 압축강도 −0.21 / 부피비중 −0.24. n=590~600. 8항목 검증(결정성 재현 포함) PASS.
 - 회귀 기준선(이관 전): `outputs/group1_full_analysis_20260908/`, `outputs/full_lot_analysis_20260908/` 등.
 - 새 실행 결과: `outputs/run_<타임스탬프>/` (`group1..4/`, `weather/`, `dataset/`, `models/`) + `manifest.json`, `outputs/current.txt`.
 
 ## 다음 작업
 
-우선순위 논의 결과(2026-09-09): **표시형 화면 5개(완료) → 데이터 보강 → 분석형 화면 3개 → Step 5** 순.
+우선순위: **표시형 화면 5개(완료) → 기간 확장(완료) → P·C·D 데이터 보강 → 분석형 화면 3개 → Step 5**.
 
-- **데이터 보강 (다음 우선)** — 원본 확보에 현업 리드타임 필요. 확보되면 아래 순서로:
-  1. 기간 확장 등 원본 갱신: **Excel 은 전체 기간을 한 번에 재조회해 같은 파일명으로 덮어쓰기**(증분 추가 파일 금지). 날씨 CSV 만 증분 append 유지. 절차: `rebaseline_hashes.py` → `run_pipeline.py --allow-source-change`. 파일 위치는 프로젝트 루트, 이름은 접두어 규칙(`1_`~`4_`, `*_weather_data.csv`) 유지.
-  2. **건조 공정 추가** (G3↔G4 사이): 건조로 = 고정 설비, 6개 포인트, 1시간 간격 온도 로그 → **로트번호 없는 시간축 로그**(날씨와 동일 구조). 로트의 건조 투입~배출 구간으로 매칭. 6번째 Layer-1 테이블로, `weather/` 코드 복제. **확인 대기**: 로트별 건조 투입/배출 시각 기록 유무, batch/연속로 여부, 포인트=공간위치 여부, G4 기존 `건조시간` 과의 관계.
-  3. **원료 품질 추가** (G1 앞): 원료 로트(입고 배치) 단위 → 차원 테이블 + 생산로트↔원료로트 다리(투입 이력) 필요. **확인 대기**: 투입 이력 유무, 원료 종류·시험항목, 원료 로트번호 체계, 투입량 기록, 성적서 단위.
-  → 건조온도·원료 변수는 미수집 가설변수 4개 중 2~3개를 채움. 모델 정확도 개선 여지 큼.
-- **분석형 화면 3개** (데이터 보강 후): 품질 예측(대화형)·불량 원인 분석·최적 조건 추천. 모두 **로컬 Python/sklearn 계산**, 외부 API 미사용.
-- **Step 5 — 제조조건 최적화**: Control 변수 권장 범위(학습 데이터 범위 내). 현재 홀드아웃 R² 음수 → **정직한 대안**으로 "과거 우수 로트의 조건 범위(경험적 분포)"를 먼저 제시 가능(모델 정확도 불필요, 243 COMPLETE 행으로 지금도 가능, "AI 최적점" 아님을 명시). 완전한 최적화는 데이터 보강 + 홀드아웃 R² 실무 수준 도달 후.
-- 대안: 여기서 POC 1차 마무리(문서화), 데이터가 쌓인 뒤 `run_pipeline.py` 재실행으로 갱신.
+- **P. 혼련물 입도 (다음)** — `1b_혼련_입도.xlsx` 검토 완료. **생산 LotNo 직접 연결**(77% 채워짐, 1,440 로트, 2023-08~2026-08). 5개 관리점(3.35+/2.80+/1.00+/0.300-/0.075-, 누적). 기획서 State 변수 1순위 "혼련물 입도(PSD)" 해소. **결정 대기**: 5관리점 vs 4구간 파생, TEST 검사유형(절반) 포함 여부, B6 설비행, LotNo 없는 23%, 평가(합격/불합격) 컬럼화. → 객관식 질문 예정.
+- **C. CFMG 원료 품질** — `0_원료_CFMG.xlsx` 검토 완료. 투입 이력 없음 → **혼련 시각 이전 창 `[t−90일, t−30일)` (직전 1개월 제외, 그 전 2개월 평균)** ESTIMATED. BOM 가중(5-3:0.15, 3-1:0.30, 1-:0.30, M:0.03, 흑연 0.19는 결측). **대표값 1세트**, PSD 제외, 화학+물리만. 흑연·바인더·산화방지제 품질 미공유 → 미수집 유지. 최종안 확인 완료, 착수 전 재확인.
+- **D. 건조 공정** (G3↔G4) — `3b_건조_로온도.xlsx`. 건조로 6포인트 1시간 로그 → 로트번호 없는 시간축(날씨 구조). 로트 건조구간으로 매칭. **확인 대기**: 로트별 투입/배출 시각, batch/연속로, 포인트=공간위치, G4 기존 `건조시간` 관계.
+- **분석형 화면 3개** (P·C·D 후): 품질 예측(대화형)·불량 원인 분석·최적 조건 추천. 전부 로컬 Python/sklearn, 외부 API 미사용.
+- **Step 5 — 최적 조건**: 홀드아웃 R² 아직 부피비중·기공률·압축강도 ≤0 → "과거 우수 로트 조건 범위(경험적)" 제한 버전 먼저. 전면 최적화는 P·C·D 후 재평가.
 
-각 Step 종료 시 보고·확인. 스키마·데이터 모델 확장(건조·원료)은 착수 전 사용자 확인.
+각 Step 종료 시 보고·확인. 스키마·데이터 모델 확장(입도·원료·건조)은 착수 전 사용자 확인.
 
 ## 재사용 원칙 (사용자 확정)
 

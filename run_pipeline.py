@@ -220,11 +220,13 @@ def main():
     # 6. Excel --------------------------------------------------------------
     if not args.skip_export:
         node = node_exe()
-        r = run([node, str(PIPELINE / "export_workbook.mjs"),
+        # 데이터 확장 시 mjs 워크북 빌더가 기본 힙(~4GB)을 초과할 수 있어 힙을 키운다.
+        node_heap = "--max-old-space-size=6144"
+        r = run([node, node_heap, str(PIPELINE / "export_workbook.mjs"),
                  f"--input-json={g2_json}", f"--output-xlsx={run_dir / 'group2' / 'Group2_로트특성.xlsx'}"],
                 "Group 2 Excel")
         man.step("group2-export", "PASS" if r.returncode == 0 else "FAIL", "")
-        r = run([node, str(PIPELINE / "export_group1_workbook.mjs"),
+        r = run([node, node_heap, str(PIPELINE / "export_group1_workbook.mjs"),
                  f"--input-json={g1_json}", f"--output-xlsx={run_dir / 'group1' / 'Group1_혼련특성.xlsx'}"],
                 "Group 1 Excel")
         man.step("group1-export", "PASS" if r.returncode == 0 else "FAIL", "")

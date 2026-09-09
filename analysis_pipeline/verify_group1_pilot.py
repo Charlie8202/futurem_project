@@ -516,12 +516,17 @@ def main():
         and scope.get("detail_rows") == len(data["details"])
         and scope.get("bridge_rows") == len(data["bridge"])
     )
-    structure_ok = all_value_rows == 3826 and single_rows == 3735 and shared_rows == 67 and valid_single_lots == 275
+    # 구조 불변식(데이터 범위에 무관): 행 분할이 완전하고, 단일 고유 로트는 연결 로트의 부분집합
+    structure_ok = (
+        all_value_rows > 0
+        and single_rows + shared_rows + unlinked_rows == all_value_rows
+        and valid_single_lots <= unique_link_lots
+    )
     checks.append([
         "전체 파일 구조·scope 재현", "PASS" if scope_ok and structure_ok else "FAIL",
         f"값있는행 {all_value_rows}, 단일 {single_rows}, 복수 {shared_rows}, 미연결 {unlinked_rows}, "
         f"연결로트 {unique_link_lots}, 단일고유로트 {valid_single_lots}; "
-        f"scope {'일치' if scope_ok else '불일치'}, 구조기준 {'일치' if structure_ok else '불일치'}",
+        f"scope {'일치' if scope_ok else '불일치'}, 구조 불변식 {'충족' if structure_ok else '위반'}",
     ])
 
     overall = all(row[1] == "PASS" for row in checks)

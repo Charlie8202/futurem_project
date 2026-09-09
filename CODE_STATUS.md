@@ -6,7 +6,8 @@
 
 | 파일 | 역할 | 상태 |
 |---|---|---|
-| `run_pipeline.py` / `run_pipeline.ps1` | 오케스트레이터. 해시확인→G2→G1→기상연계→검증→Excel→manifest | 완료. 전체 실행 PASS (11단계) |
+| `run_pipeline.py` / `run_pipeline.ps1` | 오케스트레이터. 해시확인→G2→G1→기상연계→G3·G4→통합Dataset→모델→검증→Excel→manifest | 완료. 18단계 PASS. **codex-runtime python 으로 실행**(sklearn), node mjs export 힙 6GB |
+| `analysis_pipeline/expansion_check.py` + `vocab_baseline.json` | 원본 갱신 사전점검(스키마 드리프트·행수·신규 범주값·shape·날씨 커버리지). `--write-baseline` 로 기준선 갱신 | 완료. 기간 확장 E3 에서 사용 |
 | `analysis_pipeline/config.json` | 경로·기간·제품필터·지점 설정 | 완료 |
 | `analysis_pipeline/schemas/{group1..4,weather}.json` | 원본 기대 구조 (이름 기준, 열이동 자동 대응, 이름변경 시 하드 실패) | 완료. 드리프트 메시지 확인 |
 | `analysis_pipeline/core/{config,sources,hashing,manifest}.py` | 공용 로더·해시·이력 | 완료 |
@@ -17,13 +18,13 @@
 | `analysis_pipeline/weather/export_weather.py` | 검토용 xlsx (openpyxl) | 완료 |
 | `analysis_pipeline/group3_feature_pipeline.py` | 성형검사 → 로트+shape (소지비중·온습도·평가) | 완료. 685 로트+shape |
 | `analysis_pipeline/group4_feature_pipeline.py` | 후공정검사 → 로트+shape (물성·화학·평가) | 완료. 287 로트+shape |
-| `analysis_pipeline/build_lot_dataset.py` | 층1 5조각 → 로트+표준shape 통합 Dataset | 완료. 686행 × 81열. period/product_filter 적용 |
+| `analysis_pipeline/build_lot_dataset.py` | 층1 5조각 → 로트+표준shape 통합 Dataset | 완료. **1,783행 × 81열** (기간 확장). period/product_filter 적용 |
 | `analysis_pipeline/verify_lot_dataset.py` | 통합 Dataset 원본 독립 재현 | 완료. 10항목 PASS |
 | `analysis_pipeline/export_dataset.py` | 통합 Dataset 검토용 xlsx | 완료 |
 | `dashboard/streamlit_app.py` | POC 대시보드 (이미지_1) + 라우터. 표시형 메뉴 5개(Lot 조회·데이터 관리·통계 분석·모델 성능·시스템 관리) | 완료. 포트 8502. Dataset + 모델 결과 + manifest 소비. 남은 3개 메뉴는 "준비 중" |
 | `dashboard/data_access.py` | 대시보드 데이터·모델 결과·manifest·해시 로드 | 완료. `run_paths()`·`read_source_hashes()`·`meta["numeric_cols"]` 추가 |
 | `run_dashboard.ps1` / `.claude/launch.json` | 대시보드 실행 | 완료 |
-| `analysis_pipeline/models/train_models.py` | 소지비중·부피비중·기공률·압축강도 회귀 | 완료. CV R² 0.28~0.46 |
+| `analysis_pipeline/models/train_models.py` | 소지비중·부피비중·기공률·압축강도 회귀 | 완료. 기간 확장 후 n=590~600, CV R² 0.22~0.35, 홀드아웃 R² 소지비중 +0.25 / 나머지 −0.1~−0.24 |
 | `analysis_pipeline/models/verify_models.py` | 결정성·구조 검증 | 완료. 8항목 PASS |
 | `analysis_pipeline/SCHEMA.md` | 구조·갱신절차 문서 | 완료 |
 

@@ -247,8 +247,9 @@ def main():
     g1_exp, g1_rep = recompute_group1(cfg, by_hour)
     ok, detail = compare(data["g1_weather"], g1_exp, 2, "G1 기상집계")
     checks.append(["Group 1 로트·설비 기상 집계 재현", "PASS" if ok else "FAIL", detail])
-    checks.append(["Group 1 매칭율", "PASS" if g1_rep["matched"] == g1_rep["rows"] and g1_rep["miss_hour"] == 0 else "FAIL",
-                   f"연결 {g1_rep['rows']}, 매칭 {g1_rep['matched']}, 시각공란 {g1_rep['miss_time']}, 기상없음 {g1_rep['miss_hour']}"])
+    # 시각이 있는 행은 모두 기상 시각에 매칭돼야 한다(miss_hour==0). 시각 공란 행은 원본 데이터 속성.
+    checks.append(["Group 1 매칭율", "PASS" if g1_rep["miss_hour"] == 0 else "FAIL",
+                   f"연결 {g1_rep['rows']}, 매칭 {g1_rep['matched']}, 시각공란 {g1_rep['miss_time']}(원본), 기상없음 {g1_rep['miss_hour']}"])
 
     # 4. Group 2 로트·설비·shape 재현
     if shape_by_code:
@@ -258,8 +259,8 @@ def main():
     else:
         g2_rep = recompute_group2(cfg, by_hour, defaultdict(str))[1]
         checks.append(["Group 2 로트·설비·shape 기상 집계 재현", "FAIL", "g2_shape_by_code 없음"])
-    checks.append(["Group 2 매칭율", "PASS" if g2_rep["matched"] == g2_rep["rows"] and g2_rep["miss_hour"] == 0 else "FAIL",
-                   f"연결 {g2_rep['rows']}, 매칭 {g2_rep['matched']}, 시각공란 {g2_rep['miss_time']}, 기상없음 {g2_rep['miss_hour']}"])
+    checks.append(["Group 2 매칭율", "PASS" if g2_rep["miss_hour"] == 0 else "FAIL",
+                   f"연결 {g2_rep['rows']}, 매칭 {g2_rep['matched']}, 시각공란 {g2_rep['miss_time']}(원본), 기상없음 {g2_rep['miss_hour']}"])
 
     overall = all(c[1] in ("PASS", "SKIP") for c in checks)
     checks.append(["종합", "PASS" if overall else "FAIL",

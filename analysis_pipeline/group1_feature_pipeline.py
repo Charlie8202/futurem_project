@@ -170,7 +170,10 @@ def aggregate(records, lots, g2_by_lot, columns, stat_columns):
         starts = [record["start"] for record in records_in_group if record["start"]]
         ends = [record["end"] for record in records_in_group if record["end"]]
         cycle_seconds = [(record["end"] - record["start"]).total_seconds() for record in records_in_group if record["start"] and record["end"]]
-        inversions = sum(record["start"] and record["end"] and record["end"] < record["start"] for record in records_in_group)
+        inversions = sum(
+            1 for record in records_in_group
+            if record["start"] and record["end"] and record["end"] < record["start"]
+        )
         missing_times = sum(not record["start"] or not record["end"] for record in records_in_group)
         dedicated_quantity = [number(row[c_qty]) for row, shared in zip(values, shared_flags) if not shared and number(row[c_qty]) is not None]
         dedicated_weight = [number(row[c_weight]) for row, shared in zip(values, shared_flags) if not shared and number(row[c_weight]) is not None]

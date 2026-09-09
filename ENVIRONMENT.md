@@ -40,16 +40,20 @@ Excel 출력 스크립트는 이 경로의 `@oai/artifact-tool`을 사용한다.
 
 ## 재사용 파이프라인 실행
 
+**반드시 codex-runtime python 으로 실행** (sklearn 이 이 환경에만 설치됨. 다른 python 은 model-train 단계 SKIP):
+
 ```powershell
-python run_pipeline.py --config analysis_pipeline\config.json
+& 'C:\Users\user\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe' run_pipeline.py --config analysis_pipeline\config.json --allow-source-change
 ```
 
-원본 해시 확인 → Group 2·1 집계·검증 → Excel → `outputs\run_<타임스탬프>\`. 상세는 [analysis_pipeline/SCHEMA.md](analysis_pipeline/SCHEMA.md).
+해시 확인 → G2·G1 집계·검증 → 기상 연계 → G3·G4 → 통합 Dataset → 예측 모델 → 검증 → Excel → `outputs\run_<타임스탬프>\`. 18단계, 확장 데이터 기준 약 20분. 상세는 [analysis_pipeline/SCHEMA.md](analysis_pipeline/SCHEMA.md).
 
-원본이 정상 갱신되면:
+원본이 정상 갱신되면 (순서):
 ```powershell
-python analysis_pipeline\rebaseline_hashes.py --config analysis_pipeline\config.json
-python run_pipeline.py --config analysis_pipeline\config.json --allow-source-change
+& '...\python.exe' analysis_pipeline\expansion_check.py --config analysis_pipeline\config.json   # 사전 점검
+& '...\python.exe' analysis_pipeline\rebaseline_hashes.py --config analysis_pipeline\config.json
+& '...\python.exe' run_pipeline.py --config analysis_pipeline\config.json --allow-source-change
+& '...\python.exe' analysis_pipeline\expansion_check.py --config analysis_pipeline\config.json --write-baseline --note "..."   # 수용 후
 ```
 
 ## 원본 해시 확인 (수동)
