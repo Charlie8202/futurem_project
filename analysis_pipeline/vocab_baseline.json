@@ -5,7 +5,8 @@
     "group3": "OK",
     "group4": "OK",
     "knead_psd": "OK",
-    "material_cfmg": "OK"
+    "material_cfmg": "OK",
+    "dry_furnace": "OK"
   },
   "rows": {
     "group1": 9433,
@@ -13,7 +14,8 @@
     "group3": 19471,
     "group4": 1505,
     "knead_psd": 4513,
-    "material_cfmg": 7065
+    "material_cfmg": 7065,
+    "dry_furnace": 26988
   },
   "vocab": {
     "group1": {
@@ -254,6 +256,11 @@
       "합부": [
         "합격(자체검사)"
       ]
+    },
+    "dry_furnace": {
+      "설비": [
+        "B7 건조 건조로"
+      ]
     }
   },
   "shape": {
@@ -371,7 +378,7 @@
   },
   "meta": {
     "captured": "2026-09-09",
-    "note": "CFMG 원료 품질 연계 후 (run_20260909_195122)",
+    "note": "건조로+제품화학+품질규격 후 (run_20260909_222031)",
     "config": "analysis_pipeline/config.json"
   }
 }

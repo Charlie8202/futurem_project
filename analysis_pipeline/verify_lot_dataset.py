@@ -227,6 +227,52 @@ def material_composite_ref(per, t):
     return out
 
 
+def read_dry_furnace(cfg):
+    """건조로 {정시: [TI01..06]} 독립 재구성."""
+    if "dry_furnace" not in cfg.get("sources", {}):
+        return None
+    import openpyxl
+    out = {}
+    for fp in core_config.source_files(cfg, "dry_furnace"):
+        wb = openpyxl.load_workbook(fp, read_only=True, data_only=True)
+        for i, row in enumerate(wb.active.iter_rows(values_only=True)):
+            if i < 1:
+                continue
+            d, t = str(row[1])[:10], str(row[3]).strip()
+            if len(t) == 4:
+                t = "0" + t
+            try:
+                when = datetime.strptime(f"{d} {t[:5]}", "%Y-%m-%d %H:%M")
+            except ValueError:
+                continue
+            out[when] = [num(row[c]) for c in (4, 5, 6, 7, 8, 9)]
+    return out
+
+
+def dry_ref(by_hour, t_in):
+    from datetime import timedelta
+    if t_in is None:
+        return None
+    start = t_in.replace(minute=0, second=0, microsecond=0)
+    zone_vals = [[] for _ in range(6)]
+    matched = 0
+    for k in range(24):
+        rec = by_hour.get(start + timedelta(hours=k))
+        if rec is None:
+            continue
+        matched += 1
+        for zi in range(6):
+            if rec[zi] is not None:
+                zone_vals[zi].append(rec[zi])
+    if matched == 0:
+        return {"창시간수": 0}
+    zm = [(sum(v) / len(v) if v else None) for v in zone_vals]
+    present = [x for x in zm if x is not None]
+    return {"창시간수": matched, "존": zm,
+            "피크": max(present) if present else None,
+            "전체": (sum(present) / len(present)) if present else None}
+
+
 def read_weather(cfg):
     station = str(cfg.get("weather_station") or "").strip()
     by_hour = {}
@@ -319,6 +365,22 @@ def main():
         for role, col in (("bulk_density", "부피비중_평균"), ("porosity", "기공률_평균"), ("ccs", "압축강도_평균")):
             if not close(mean(g4[key][role]), r[H[col]]):
                 bad.append((key, col))
+    # 4b. 제품 화학성분 재현 (G4 원본 성분 ↔ Dataset)
+    if "제품_MgO_평균" in H:
+        chem_map = [("chem_MgO", "제품_MgO_평균"), ("chem_TC", "제품_TC_평균"),
+                    ("chem_Al2O3", "제품_Al2O3_평균"), ("chem_SiO2", "제품_SiO2_평균"),
+                    ("chem_CaO", "제품_CaO_평균"), ("chem_Fe2O3", "제품_Fe2O3_평균")]
+        g4chem, _ = read_group_lotshape(cfg, "group4", [r for r, _ in chem_map])
+        cbad = []
+        for key, r in rows.items():
+            vals = g4chem.get(key, {})
+            for role, col in chem_map:
+                exp = mean(vals.get(role, []))
+                if not close(exp, r[H[col]]):
+                    cbad.append((key, col))
+        checks.append(["제품 화학성분 재현 (G4)", "PASS" if not cbad else "FAIL",
+                       "성분 6종(MgO·T.C·Al2O3·SiO2·CaO·Fe2O3) 전부 일치" if not cbad else f"불일치 {cbad[:3]}"])
+
     checks.append(["부피비중·기공률·압축강도 평균 재현 (G4)", "PASS" if not bad else "FAIL",
                    "G4연결 행 전부 일치" if not bad else f"불일치 {bad[:3]}"])
 
@@ -378,6 +440,30 @@ def main():
                     bad.append((key, f"{col} {r[H[col]]} != {ref.get(a)}"))
             checked += 1
         checks.append(["원료(CFMG) 대표값 재현 (시간창 표본)", "PASS" if not bad else "FAIL",
+                       f"표본 {checked}개 검증; " + ("전부 일치" if not bad else f"불일치 {bad[:3]}")])
+
+    # 5d. 건조로 온도 재현 (시간창 표본, 소스 있을 때만)
+    dby = read_dry_furnace(cfg)
+    if dby is not None and "건조로_전체_평균" in H:
+        bad, checked = [], 0
+        for key, r in list(rows.items()):
+            if r[H["건조로연결"]] != "Y" or checked >= 60:
+                continue
+            t = ptime(r[H["생산종료"]]) or ptime(r[H["G3최초채취"]])
+            ref = dry_ref(dby, t)
+            if not ref:
+                bad.append((key, "재계산 없음"))
+                continue
+            if ref["창시간수"] != r[H["건조로_창시간수"]]:
+                bad.append((key, f"창시간수 {ref['창시간수']} != {r[H['건조로_창시간수']]}"))
+            for zi, zcol in enumerate(["건조로_TI01_평균", "건조로_TI02_평균", "건조로_TI03_평균",
+                                       "건조로_TI04_평균", "건조로_TI05_평균", "건조로_TI06_평균"]):
+                if not close(ref["존"][zi], r[H[zcol]]):
+                    bad.append((key, f"{zcol} {r[H[zcol]]} != {ref['존'][zi]}"))
+            if not close(ref["피크"], r[H["건조로_피크_평균"]]) or not close(ref["전체"], r[H["건조로_전체_평균"]]):
+                bad.append((key, "피크/전체 불일치"))
+            checked += 1
+        checks.append(["건조로 온도 재현 (시간창 표본)", "PASS" if not bad else "FAIL",
                        f"표본 {checked}개 검증; " + ("전부 일치" if not bad else f"불일치 {bad[:3]}")])
 
     # 6. 성형시점 기상 재현 (기상 CSV + G2 샷 시각)

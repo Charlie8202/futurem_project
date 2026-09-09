@@ -25,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from analysis_pipeline.core import config as core_config  # noqa: E402
 from analysis_pipeline.core import sources as core_sources  # noqa: E402
 
-UNCOLLECTED = ["원료투입온도", "Binder온도", "건조온도", "흑연·바인더·산화방지제품질"]
+UNCOLLECTED = ["원료투입온도", "Binder온도", "흑연·바인더·산화방지제품질"]
 
 # 혼련물 입도 5개 관리점 → Dataset 컬럼 접두어 (knead_psd_feature_pipeline 과 일치)
 PSD_PREFIXES = [
@@ -40,6 +40,10 @@ MAT_BOM = {"5-3": 0.15, "3-1": 0.30, "1-": 0.30, "M": 0.03}
 MAT_CHEM = ["MgO", "SiO2", "CaO", "Fe2O3", "Al2O3", "IgLoss"]
 MAT_PHYS = ["부피비중", "기공율", "흡수율"]
 MAT_ATTRS = MAT_CHEM + MAT_PHYS
+
+# 건조로 — 성형종료 기준 [t, t+24h] 창, 6개 존
+DRY_HOURS = 24
+DRY_ZONES = ["TI01", "TI02", "TI03", "TI04", "TI05", "TI06"]
 
 
 def as_dt(v):
@@ -128,6 +132,47 @@ def material_cfmg_by_grade(mc):
     return per
 
 
+def dry_furnace_by_hour(dr):
+    """건조로 시간별 테이블 → {datetime(정시): {존:온도}}."""
+    h = idx(dr["hourly_headers"])
+    out = {}
+    for row in dr["hourly"]:
+        t = as_dt(row[h["일시"]])
+        if t is None:
+            continue
+        out[t.replace(minute=0, second=0, microsecond=0)] = {z: row[h[z]] for z in DRY_ZONES}
+    return out
+
+
+def dry_composite(by_hour, t_in):
+    """건조 창 [t_in, t_in+24h] 에서 존별 평균 6개 + 피크 + 전체평균."""
+    if t_in is None:
+        return None
+    from datetime import timedelta
+    start = t_in.replace(minute=0, second=0, microsecond=0)
+    hours = [start + timedelta(hours=k) for k in range(DRY_HOURS)]
+    zone_vals = {z: [] for z in DRY_ZONES}
+    matched = 0
+    for hh in hours:
+        rec = by_hour.get(hh)
+        if rec is None:
+            continue
+        matched += 1
+        for z in DRY_ZONES:
+            if rec[z] is not None:
+                zone_vals[z].append(rec[z])
+    if matched == 0:
+        return {"창시간수": 0}
+    zone_mean = {z: (sum(v) / len(v) if v else None) for z, v in zone_vals.items()}
+    present = [m for m in zone_mean.values() if m is not None]
+    out = {"창시간수": matched}
+    for z in DRY_ZONES:
+        out[z] = zone_mean[z]
+    out["피크"] = max(present) if present else None
+    out["전체"] = (sum(present) / len(present)) if present else None
+    return out
+
+
 def material_composite(by_grade, t):
     """혼련 시각 t 의 [t-90일, t-30일) 창에서 등급별 평균 → BOM 가중 대표값."""
     if t is None:
@@ -206,6 +251,31 @@ def g3_by_lot_shape(g3):
     h = idx(g3["summary_headers"])
     return {(r[h["로트번호"]], r[h["표준shape"]]): {h_name: r[i] for h_name, i in h.items()}
             for r in g3["summary"]}
+
+
+PRODUCT_CHEM = [("MgO", "MgO"), ("T.C", "TC"), ("Al2O3", "Al2O3"),
+                ("SiO2", "SiO2"), ("CaO", "CaO"), ("Fe2O3", "Fe2O3")]  # 실측 데이터 있는 6개
+
+
+def g4_chem_by_lot_shape(g4):
+    """G4 성분 블록 → {(로트,shape): {제품_컬럼명: 평균}}. 실측 있는 6개 성분."""
+    ch = g4.get("chem")
+    if not ch:
+        return {}
+    h = idx(g4["chem_headers"])
+    want = {src: col for src, col in PRODUCT_CHEM}
+    out: dict = {}
+    for row in ch:
+        comp = row[h["성분"]]
+        if comp not in want:
+            continue
+        key = (row[h["로트번호"]], row[h["표준shape"]])
+        e = out.setdefault(key, {"_n": 0})
+        mean = row[h["평균"]]
+        if mean is not None:
+            e[f"제품_{want[comp]}_평균"] = mean
+            e["_n"] = max(e["_n"], row[h["유효행수"]] or 0)
+    return out
 
 
 def g4_by_lot_shape(g4):
@@ -330,6 +400,9 @@ DATASET_HEADERS = [
     "기공률_평균", "기공률_최소", "기공률_최대",
     "압축강도_평균", "압축강도_최소", "압축강도_최대",
     "열간곡강도_평균", "소지비중Max_평균", "건조시간_평균", "G4최초채취",
+    # 제품 화학성분 (G4 성분 블록, 실측 있는 6개) — 배합 실적 이상 시 규격 이탈
+    "제품화학_유효행수", "제품_MgO_평균", "제품_TC_평균", "제품_Al2O3_평균",
+    "제품_SiO2_평균", "제품_CaO_평균", "제품_Fe2O3_평균",
     # 환경
     "공장온도_측정_평균", "공장습도_측정_평균", "공장온도_측정행수",
     "성형_기온_평균", "성형_기온_범위", "성형_습도_평균", "성형_습도_범위", "성형_강수_평균", "성형_이슬점_평균",
@@ -348,20 +421,27 @@ DATASET_HEADERS = [
     "원료_MgO_가중", "원료_SiO2_가중", "원료_CaO_가중", "원료_Fe2O3_가중",
     "원료_Al2O3_가중", "원료_IgLoss_가중",
     "원료_부피비중_가중", "원료_기공율_가중", "원료_흡수율_가중",
+    # 건조로 온도 — 성형종료 기준 [t, t+24h] 창, 6개 존 + 피크 + 전체
+    "건조로연결", "건조로_투입기준", "건조로_창시간수",
+    "건조로_TI01_평균", "건조로_TI02_평균", "건조로_TI03_평균",
+    "건조로_TI04_평균", "건조로_TI05_평균", "건조로_TI06_평균",
+    "건조로_피크_평균", "건조로_전체_평균",
     # 미수집
     "미수집변수",
 ]
 
 
-def build(cfg, g1, g2, g3, g4, wx, kp=None, mc=None):
+def build(cfg, g1, g2, g3, g4, wx, kp=None, mc=None, dr=None):
     G1 = g1_by_lot(g1)
     G2 = g2_by_lot_shape(g2)
     G3 = g3_by_lot_shape(g3)
     G4 = g4_by_lot_shape(g4)
+    G4C = g4_chem_by_lot_shape(g4)
     W1 = weather_g1_by_lot(wx)
     W2 = weather_g2_by_lot_shape(wx)
     KP = knead_psd_by_lot(kp) if kp else {}
     MC = material_cfmg_by_grade(mc) if mc else None
+    DR = dry_furnace_by_hour(dr) if dr else None
     mat_cache: dict = {}
 
     keys = sorted(set(G2) | set(G3) | set(G4))
@@ -448,6 +528,13 @@ def build(cfg, g1, g2, g3, g4, wx, kp=None, mc=None):
             "소지비중Max_평균": g4e["소지비중Max_평균"] if g4e else None,
             "건조시간_평균": g4e["건조시간_평균"] if g4e else None,
             "G4최초채취": g4e["G4최초채취"] if g4e else "",
+            "제품화학_유효행수": (G4C.get((lot, shape), {}).get("_n") or None),
+            "제품_MgO_평균": G4C.get((lot, shape), {}).get("제품_MgO_평균"),
+            "제품_TC_평균": G4C.get((lot, shape), {}).get("제품_TC_평균"),
+            "제품_Al2O3_평균": G4C.get((lot, shape), {}).get("제품_Al2O3_평균"),
+            "제품_SiO2_평균": G4C.get((lot, shape), {}).get("제품_SiO2_평균"),
+            "제품_CaO_평균": G4C.get((lot, shape), {}).get("제품_CaO_평균"),
+            "제품_Fe2O3_평균": G4C.get((lot, shape), {}).get("제품_Fe2O3_평균"),
             "공장온도_측정_평균": temp_meas, "공장습도_측정_평균": hum_meas,
             "공장온도_측정행수": g3e["공장온도_유효행수"] if g3e else None,
             "성형_기온_평균": temp_est, "성형_기온_범위": w2e["기온_범위"] if w2e else None,
@@ -491,6 +578,26 @@ def build(cfg, g1, g2, g3, g4, wx, kp=None, mc=None):
             record["원료_창내등급수"] = record["원료_창내로트수"] = record["원료_공급사수"] = None
             for a in MAT_ATTRS:
                 record[f"원료_{a}_가중"] = None
+
+        # 건조로 온도 — 성형종료(없으면 G3최초채취) 기준 [t, t+24h] 창
+        if DR is not None:
+            t_dry = as_dt(record["생산종료"]) or as_dt(record["G3최초채취"])
+            record["건조로_투입기준"] = ("성형종료" if as_dt(record["생산종료"])
+                                     else ("G3채취근사" if as_dt(record["G3최초채취"]) else ""))
+            dc = dry_composite(DR, t_dry)
+            record["건조로연결"] = "Y" if (dc and dc.get("창시간수", 0) >= 1) else "N"
+            record["건조로_창시간수"] = dc.get("창시간수") if dc else None
+            for z in DRY_ZONES:
+                record[f"건조로_{z}_평균"] = dc.get(z) if dc else None
+            record["건조로_피크_평균"] = dc.get("피크") if dc else None
+            record["건조로_전체_평균"] = dc.get("전체") if dc else None
+        else:
+            record["건조로연결"] = "N"
+            record["건조로_투입기준"] = ""
+            record["건조로_창시간수"] = None
+            for z in DRY_ZONES:
+                record[f"건조로_{z}_평균"] = None
+            record["건조로_피크_평균"] = record["건조로_전체_평균"] = None
 
         record.update(quality_scores(record.get, links, None))
         rows.append(record)
@@ -543,16 +650,20 @@ def main():
     parser.add_argument("--weather-json", required=True)
     parser.add_argument("--knead-psd-json", help="혼련물 입도 로트 특성 (선택)")
     parser.add_argument("--material-cfmg-json", help="CFMG 원료 로트 성적 (선택)")
+    parser.add_argument("--dry-furnace-json", help="건조로 시간별 온도 (선택)")
     parser.add_argument("--output-json", required=True)
     args = parser.parse_args()
 
     cfg = core_config.load_config(args.config)
 
-    kp = load_json(args.knead_psd_json) if args.knead_psd_json and Path(args.knead_psd_json).exists() else None
-    mc = load_json(args.material_cfmg_json) if args.material_cfmg_json and Path(args.material_cfmg_json).exists() else None
+    def _opt(p):
+        return load_json(p) if p and Path(p).exists() else None
+    kp = _opt(args.knead_psd_json)
+    mc = _opt(args.material_cfmg_json)
+    dr = _opt(args.dry_furnace_json)
     rows = build(cfg, load_json(args.group1_json), load_json(args.group2_json),
                  load_json(args.group3_json), load_json(args.group4_json),
-                 load_json(args.weather_json), kp, mc)
+                 load_json(args.weather_json), kp, mc, dr)
     kept, dropped = apply_filters(rows, cfg)
 
     state_counts = Counter(r["연결상태"] for r in kept)
@@ -565,7 +676,6 @@ def main():
         "uncollected": [
             ["원료 투입온도", "Disturbance", "미수집", "가설변수, 즉시 수집 대상"],
             ["Binder 온도", "Disturbance", "미수집", "가설변수, 즉시 수집 대상"],
-            ["건조온도", "Control", "미수집", "건조시간만 G4에 존재 (3b_건조_로온도.xlsx 연계 예정)"],
             ["흑연·바인더·산화방지제 품질", "State", "미수집", "CFMG(전융마그네시아) 성적만 확보, 나머지 원료 미공유"],
         ],
         "rule_headers": ["구분", "적용기준"],
@@ -577,6 +687,8 @@ def main():
             ["연결상태", "COMPLETE=G1·G2·G3·G4 모두, PARTIAL=2~3개, MINIMAL=1개 (혼련입도는 별도 플래그, 연결상태 산정 제외)"],
             ["혼련물 입도", "생산 LotNo 로 로트에 직접 연결 → 각 표준shape 행에 복제. 5개 관리점 평균·표준편차. 일반검사+TEST(검사유형 구분). LotNo 없는 검사는 미연결 보존"],
             ["원료(CFMG)", "투입 이력 없음 → 혼련 시각 t(없으면 생산시작·G3채취) 의 [t-90일, t-30일) 창에서 등급별 평균 → Σ(BOM비율×등급평균). 비율 5-3:0.15·3-1:0.30·1-:0.30·M:0.03, 흑연 0.19는 미정규화(합0.78). 대표값은 '배합 기여분'이지 원료 순도 아님(예: MgO≈76)"],
+            ["건조로 온도", "로트+shape 의 [생산종료(없으면 G3최초채취), +24h] 창에서 존별 평균 6개(TI-01~06) + 피크(존 평균 최댓값) + 전체평균. 연속(터널)식이라 여러 로트가 시각 공유. 불소성 제품이라 소성 공정 없음 — 건조가 성형 후 유일한 열처리"],
+            ["제품 화학성분", "G4 성분 블록의 로트+shape 평균. 실측 있는 6개(MgO·T.C·Al2O3·SiO2·CaO·Fe2O3)만. 규격(MgO≥68.8·T.C≥16.2·Al2O3 3~9·SiO2≤1.2)은 quality_specs.json 참조. 계획 배합 대비 실제 원료 투입 오차 점검용"],
             ["데이터품질점수", "Traceability·Completeness·Consistency·Timeliness 4축 평균(0~100)"],
             ["Traceability", "연결된 그룹 수 / 4"],
             ["Completeness", "핵심 10개 지표 중 값이 있는 비율"],
@@ -596,6 +708,8 @@ def main():
             "최종품질_있음": sum(1 for r in kept if r["부피비중_평균"] is not None),
             "혼련입도_연결": sum(1 for r in kept if r["혼련입도연결"] == "Y"),
             "원료_연결": sum(1 for r in kept if r["원료연결"] == "Y"),
+            "건조로_연결": sum(1 for r in kept if r["건조로연결"] == "Y"),
+            "제품화학_있음": sum(1 for r in kept if r["제품_MgO_평균"] is not None),
         },
     }
     output = Path(args.output_json)

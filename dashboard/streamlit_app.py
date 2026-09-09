@@ -18,6 +18,7 @@ from data_access import (
     load_dataset,
     load_manifest,
     load_model_results,
+    load_quality_specs,
     read_source_hashes,
     run_paths,
 )
@@ -55,6 +56,20 @@ LOT_GROUPS = {
         "건조시간_평균", "G4검사행수", "G4합격건수", "G4불합격건수",
         "G4불합격비율", "G4재검사건수",
     ],
+    "제품 화학성분 (G4)": [
+        "제품화학_유효행수", "제품_MgO_평균", "제품_TC_평균", "제품_Al2O3_평균",
+        "제품_SiO2_평균", "제품_CaO_평균", "제품_Fe2O3_평균",
+    ],
+    "혼련물 입도 (PSD)": [
+        "혼련입도연결", "혼련입도_검사유형", "혼련입도_대표배합", "혼련입도_설비라인",
+        "혼련입도_3.35mm이상_평균", "혼련입도_2.80mm이상_평균", "혼련입도_1.00mm이상_평균",
+        "혼련입도_0.300mm이하_평균", "혼련입도_0.075mm이하_평균", "혼련입도_불합격비율",
+    ],
+    "원료 (CFMG) · 건조로": [
+        "원료연결", "원료_창내등급수", "원료_MgO_가중", "원료_SiO2_가중", "원료_Fe2O3_가중",
+        "원료_부피비중_가중", "건조로연결", "건조로_투입기준", "건조로_창시간수",
+        "건조로_피크_평균", "건조로_전체_평균",
+    ],
     "공장 환경 / 기상": [
         "온습도_출처", "공장온도_종합", "공장습도_종합", "공장온도_측정_평균",
         "공장습도_측정_평균", "공장온도_측정행수", "성형_기온_평균", "성형_기온_범위",
@@ -83,9 +98,39 @@ def _models():
     return load_model_results()
 
 
+@st.cache_data
+def _specs():
+    return load_quality_specs()
+
+
 df, meta = _load()
 manifest = _manifest()
 models = _models()
+SPEC_DOC = _specs()
+SPECS = SPEC_DOC.get("specs", {})
+
+
+def spec_verdict(value, spec):
+    """값 하나를 규격에 대조 → 적합 / 이탈 / 미상."""
+    if value is None or pd.isna(value) or not spec:
+        return "미상"
+    lo, hi = spec.get("min"), spec.get("max")
+    if lo is not None and value < lo:
+        return "이탈"
+    if hi is not None and value > hi:
+        return "이탈"
+    return "적합"
+
+
+def spec_label(spec):
+    lo, hi = spec.get("min"), spec.get("max")
+    if lo is not None and hi is not None:
+        return f"{lo:g} ~ {hi:g}"
+    if lo is not None:
+        return f"≥ {lo:g}"
+    if hi is not None:
+        return f"≤ {hi:g}"
+    return "—"
 NUMERIC = set(meta.get("numeric_cols", []))
 DT = set(meta.get("datetime_cols", []))
 
@@ -133,13 +178,11 @@ with st.sidebar:
     sel_states = st.multiselect("Lot 상태", STATE_LABELS, default=STATE_LABELS)
     min_quality = st.slider("데이터 품질 점수 (최소)", 0, 100, 0, step=5)
 
-    with st.expander("품질 목표 (예시 — 규격 확정 후 조정)"):
-        t_bulk = st.number_input("부피비중 목표 (≥)", value=3.00, step=0.05, format="%.2f")
-        t_poro = st.number_input("기공률 목표 (≤)", value=5.00, step=0.1, format="%.2f")
-        t_ccs = st.number_input("압축강도 목표 (≥, 원본단위)", value=350.0, step=10.0, format="%.0f")
-    TARGETS_LIVE = {
-        "부피비중_평균": (">=", t_bulk), "기공률_평균": ("<=", t_poro), "압축강도_평균": (">=", t_ccs),
-    }
+    with st.expander(f"품질 규격 ({len(SPECS)}개 확정 · quality_specs.json)"):
+        for field, sp in SPECS.items():
+            st.caption(f"**{field.replace('_평균', '')}** {spec_label(sp)} {sp.get('unit', '')}  ·  {sp.get('kind', '')}")
+        if SPEC_DOC.get("pending"):
+            st.caption("_미확정:_ " + " / ".join(SPEC_DOC["pending"]))
 
     st.divider()
     steps = manifest.get("steps", [])
@@ -166,14 +209,32 @@ def _mean(col):
     return f[col].dropna().mean() if col in f else None
 
 
+def _spec_pass_ratio(frame):
+    """규격이 있는 지표를 모두 만족하는 로트 비율 (값이 있는 지표만 대상)."""
+    cols = [c for c in SPECS if c in frame.columns]
+    if not cols:
+        return None, 0
+    judged = frame[frame[cols].notna().any(axis=1)]
+    if judged.empty:
+        return None, 0
+    def all_ok(r):
+        vs = [spec_verdict(r[c], SPECS[c]) for c in cols if pd.notna(r[c])]
+        return vs and all(v == "적합" for v in vs)
+    ok = judged.apply(all_ok, axis=1).sum()
+    return ok / len(judged) * 100, len(judged)
+
+
 def kpi_row():
-    k1, k2, k3, k4 = st.columns(4)
+    k1, k2, k3, k4, k5 = st.columns(5)
     n = len(f)
     complete_ratio = (f["연결상태"] == "COMPLETE").mean() * 100 if n else 0
     k1.metric("분석 데이터 건수", f"{n:,} Lot·shape")
     k2.metric("COMPLETE 비율", f"{complete_ratio:.1f} %")
     k3.metric("평균 데이터 품질 점수", f"{_fmt(f['데이터품질점수'].mean(), 1)} / 100")
-    k4.metric("모델 버전", models.get("model_version", "미구축"))
+    sr, sn = _spec_pass_ratio(f)
+    k4.metric("규격 전항목 적합 비율", f"{sr:.1f} %" if sr is not None else "—",
+              help=f"규격 지표 모두 만족 / 판정 대상 {sn:,} Lot·shape")
+    k5.metric("모델 버전", models.get("model_version", "미구축"))
 
 
 # ================================================================ 대시보드
@@ -187,14 +248,11 @@ def render_dashboard():
     with c_left:
         st.markdown("#### 주요 품질 지표 &nbsp; <small>(기간 평균)</small>", unsafe_allow_html=True)
         m1, m2, m3, m4 = st.columns(4)
-        specs = [
-            (m1, "부피비중", "부피비중_평균", "g/cm³", "목표 3.00 이상"),
-            (m2, "기공률", "기공률_평균", "%", "목표 5.00 이하"),
-            (m3, "압축강도(CCS)", "압축강도_평균", "원본단위", "규격 확정 후"),
-            (m4, "소지비중", "소지비중_평균", "g/cm³", "참고 지표"),
-        ]
-        for col, label, field, unit, note in specs:
-            col.metric(label, f"{_fmt(_mean(field))}", help=f"{unit} · {note}")
+        for col, label, field in [(m1, "부피비중", "부피비중_평균"), (m2, "기공률", "기공률_평균"),
+                                  (m3, "압축강도", "압축강도_평균"), (m4, "소지비중", "소지비중_평균")]:
+            sp = SPECS.get(field, {})
+            col.metric(label, f"{_fmt(_mean(field))}",
+                       help=f"규격 {spec_label(sp)} {sp.get('unit', '')}" if sp else "규격 미확정")
         trend = (f.dropna(subset=["_월"])
                  .groupby("_월")[["부피비중_평균", "기공률_평균", "소지비중_평균"]].mean()
                  .reset_index().melt("_월", var_name="지표", value_name="값").dropna())
@@ -209,29 +267,34 @@ def render_dashboard():
             )
 
     with c_right:
-        st.markdown("#### 품질 목표 대비 현황 &nbsp; <small>(목표선 100%)</small>", unsafe_allow_html=True)
+        st.markdown("#### 규격 대비 판정 &nbsp; <small>(로트별 값 → 적합률)</small>", unsafe_allow_html=True)
         rows = []
-        for field, (op, target) in TARGETS_LIVE.items():
-            val = _mean(field)
-            if val is None or pd.isna(val) or not target:
+        for field, sp in SPECS.items():
+            if field not in f.columns:
                 continue
-            pct = (val / target * 100) if op == ">=" else (target / val * 100)
-            rows.append({"지표": field.replace("_평균", ""), "달성률(%)": pct,
-                         "실측": round(val, 2), "목표": f"{op} {target:g}",
-                         "판정": "적합" if pct >= 100 else "미달"})
+            vals = f[field].dropna()
+            if vals.empty:
+                continue
+            verdicts = vals.map(lambda v: spec_verdict(v, sp))
+            n = len(verdicts)
+            ok = int((verdicts == "적합").sum())
+            rows.append({"지표": field.replace("_평균", "").replace("혼련입도_", "입도 "),
+                         "규격": spec_label(sp), "평균": round(vals.mean(), 2),
+                         "판정대상": n, "적합": ok, "적합률(%)": round(ok / n * 100, 1)})
         if rows:
-            bt = pd.DataFrame(rows)
-            base = alt.Chart(bt).encode(y=alt.Y("지표:N", title=None, sort="-x"))
-            bars = base.mark_bar().encode(
-                x=alt.X("달성률(%):Q"),
-                color=alt.Color("판정:N", scale=alt.Scale(domain=["적합", "미달"], range=["#4472C4", "#E06666"]), legend=None),
-                tooltip=["지표", "실측", "목표", alt.Tooltip("달성률(%):Q", format=".0f"), "판정"],
+            bt = pd.DataFrame(rows).sort_values("적합률(%)")
+            bars = alt.Chart(bt).mark_bar().encode(
+                x=alt.X("적합률(%):Q", scale=alt.Scale(domain=[0, 100])),
+                y=alt.Y("지표:N", title=None, sort="-x"),
+                color=alt.Color("적합률(%):Q", scale=alt.Scale(scheme="redyellowgreen", domain=[0, 100]), legend=None),
+                tooltip=["지표", "규격", "평균", "판정대상", "적합", "적합률(%)"],
             )
-            rule = alt.Chart(pd.DataFrame({"x": [100]})).mark_rule(strokeDash=[4, 4], color="#888").encode(x="x:Q")
-            st.altair_chart((bars + rule).properties(height=150), use_container_width=True)
-            st.dataframe(bt[["지표", "실측", "목표", "판정"]], hide_index=True, use_container_width=True)
+            st.altair_chart(bars.properties(height=max(120, 20 * len(bt))), use_container_width=True)
+            st.dataframe(bt[["지표", "규격", "평균", "적합률(%)", "판정대상"]],
+                        hide_index=True, use_container_width=True)
+            st.caption("적합률 = (규격 내 로트 수 / 값이 있는 로트 수). 규격 미확정 지표는 제외.")
         else:
-            st.caption("표시할 목표 지표 데이터가 없습니다 (필터 확인).")
+            st.caption("규격 대비 판정할 데이터가 없습니다 (필터 확인).")
 
     st.divider()
     t_col, h_col, i_col = st.columns([3, 3, 2])
@@ -416,6 +479,21 @@ def render_lot_query():
     g1, g2, g3, g4 = (str(row[c]) for c in ["G1연결", "G2연결", "G3연결", "G4연결"])
     st.caption(f"그룹 연결 — G1 {g1} · G2 {g2} · G3 {g3} · G4 {g4}  |  "
                f"온·습도 출처: {row['온습도_출처']}  ·  미수집 변수: {row['미수집변수']}")
+
+    # 규격 판정
+    sv = []
+    for field, sp in SPECS.items():
+        if field not in df.columns:
+            continue
+        v = row.get(field)
+        sv.append({"지표": field.replace("_평균", ""), "규격": spec_label(sp),
+                   "실측": _fmt_cell(field, v), "판정": spec_verdict(v, sp)})
+    if sv:
+        st.markdown("#### 규격 판정")
+        svd = pd.DataFrame(sv)
+        n_iss = int((svd["판정"] == "이탈").sum())
+        st.caption(f"이탈 {n_iss}건 / 판정 {int((svd['판정'] != '미상').sum())}건 (규격 {len(sv)}개 대조)")
+        st.dataframe(svd, hide_index=True, use_container_width=True)
 
     for title, cols in LOT_GROUPS.items():
         present = [c for c in cols if c in df.columns]

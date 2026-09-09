@@ -6,7 +6,7 @@
 
 | 파일 | 역할 | 상태 |
 |---|---|---|
-| `run_pipeline.py` / `run_pipeline.ps1` | 오케스트레이터. 해시확인→G2→G1→기상→G3·G4→입도→원료→통합Dataset→모델→검증→Excel→manifest | 완료. 24단계 PASS. **codex-runtime python 으로 실행**(sklearn), node mjs export 힙 6GB |
+| `run_pipeline.py` / `run_pipeline.ps1` | 해시확인→G1~G4→기상→입도→원료→건조로→통합Dataset(130열)→모델→검증→Excel | 완료. 27단계 PASS. **codex-runtime python 으로 실행**(sklearn), node mjs export 힙 6GB |
 | `analysis_pipeline/expansion_check.py` + `vocab_baseline.json` | 원본 갱신 사전점검(스키마 드리프트·행수·신규 범주값·shape·날씨 커버리지). `--write-baseline` 로 기준선 갱신 | 완료. 기간 확장 E3 에서 사용 |
 | `analysis_pipeline/knead_psd_feature_pipeline.py` + `schemas/knead_psd.json` + `verify_knead_psd.py` + `export_knead_psd.py` | 혼련물 입도(PSD) → 생산LotNo 단위 5관리점 특성. LotNo 없는 행 미연결 보존 | 완료. 검증 4항목 PASS. 혼련입도 연결 1,438/1,783 |
 | `analysis_pipeline/material_cfmg_feature_pipeline.py` + `schemas/material_cfmg.json` + `verify_material_cfmg.py` + `export_material_cfmg.py` | CFMG 원료 품질 → 원료 로트+등급 성적. 혼련 시각 이전 [t-90,t-30) 창 BOM 가중 대표값(build_lot_dataset) | 완료. 검증 4항목 PASS. 원료 연결 1,703/1,783 (96%). 통합 Dataset 112열 |
@@ -20,8 +20,8 @@
 | `analysis_pipeline/weather/export_weather.py` | 검토용 xlsx (openpyxl) | 완료 |
 | `analysis_pipeline/group3_feature_pipeline.py` | 성형검사 → 로트+shape (소지비중·온습도·평가) | 완료. 685 로트+shape |
 | `analysis_pipeline/group4_feature_pipeline.py` | 후공정검사 → 로트+shape (물성·화학·평가) | 완료. 287 로트+shape |
-| `analysis_pipeline/build_lot_dataset.py` | 층1 7조각(G1~G4·기상·혼련입도·원료) → 로트+표준shape 통합 Dataset | 완료. **1,783행 × 112열** (+원료). period/product_filter 적용 |
-| `analysis_pipeline/verify_lot_dataset.py` | 통합 Dataset 원본 독립 재현 | 완료. 12항목 PASS (입도·원료 재현 포함) |
+| `analysis_pipeline/build_lot_dataset.py` | 층1 8조각(G1~G4·기상·입도·원료·건조로) + 제품화학 → 통합 Dataset | 완료. **1,783행 × 130열**. period/product_filter 적용 |
+| `analysis_pipeline/verify_lot_dataset.py` | 통합 Dataset 원본 독립 재현 | 완료. 14항목 PASS (입도·원료·건조로·제품화학 재현 포함) |
 | `analysis_pipeline/export_dataset.py` | 통합 Dataset 검토용 xlsx | 완료 |
 | `dashboard/streamlit_app.py` | POC 대시보드 (이미지_1) + 라우터. 표시형 메뉴 5개(Lot 조회·데이터 관리·통계 분석·모델 성능·시스템 관리) | 완료. 포트 8502. Dataset + 모델 결과 + manifest 소비. 남은 3개 메뉴는 "준비 중" |
 | `dashboard/data_access.py` | 대시보드 데이터·모델 결과·manifest·해시 로드 | 완료. `run_paths()`·`read_source_hashes()`·`meta["numeric_cols"]` 추가 |
@@ -82,3 +82,12 @@
 수정 후 회귀 확인: 시범 5개·전체 276개 결과 JSON은 `selection` 시트를 제외하고 이전과 동일(값 차이 0). 시범 3개/7개 실행도 정상.
 
 다음 작업과 완료 조건은 [HANDOFF.md](HANDOFF.md)를 따른다.
+
+## 데이터 연계 파일 (E~D, 2026-09-09)
+
+| 파일 | 소스 | 산출 | 검증 |
+|---|---|---|---|
+| `knead_psd_feature_pipeline.py` + `schemas/knead_psd.json` | `1b_혼련_입도.xlsx` | 생산LotNo 단위 5관리점, 미연결 보존 | `verify_knead_psd.py` 4항목 |
+| `material_cfmg_feature_pipeline.py` + `schemas/material_cfmg.json` | `0_원료_CFMG.xlsx` | 원료 로트+등급 성적, [t-90,t-30) BOM 가중 | `verify_material_cfmg.py` 4항목 |
+| `dry_furnace_feature_pipeline.py` + `schemas/dry_furnace.json` | `3b_건조_로온도.xlsx` | 시간별 6존, [생산종료,+24h] 창 존별평균 | `verify_dry_furnace.py` 4항목 |
+| `quality_specs.json` | (수기 규격) | 확정 12개 + pending 5개 | 대시보드가 읽어 적합/이탈 판정 |

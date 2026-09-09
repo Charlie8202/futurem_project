@@ -77,7 +77,8 @@ def main():
 
     # 0. 원본 해시 확인 -----------------------------------------------------
     source_files = []
-    for key in ("group1", "group2", "group3", "group4", "weather", "knead_psd", "material_cfmg"):
+    for key in ("group1", "group2", "group3", "group4", "weather",
+                "knead_psd", "material_cfmg", "dry_furnace"):
         if key in cfg["sources"]:
             source_files.extend(core_config.source_files(cfg, key))
     ok, report = hashing.check_sources(
@@ -216,6 +217,27 @@ def main():
     else:
         man.step("material-cfmg-aggregate", "SKIP", "config.sources.material_cfmg 대상 파일 없음")
 
+    # 4d. 건조로 온도 로그 집계 — 소스가 있을 때만 --------------------------------
+    dr_json = run_dir / "dry_furnace" / "dry_furnace_hourly.json"
+    try:
+        dr_files = core_config.source_files(cfg, "dry_furnace")
+    except KeyError:
+        dr_files = []
+    if dr_files:
+        (run_dir / "dry_furnace").mkdir(exist_ok=True)
+        r = run([PY, str(PIPELINE / "dry_furnace_feature_pipeline.py"), "--config", args.config,
+                 "--output-json", str(dr_json)], "건조로 온도 로그 시간별 집계")
+        man.step("dry-furnace-aggregate", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+        if r.returncode != 0:
+            man.save(); raise SystemExit(1)
+        r = run([PY, str(PIPELINE / "verify_dry_furnace.py"), "--config", args.config,
+                 "--input-json", str(dr_json)], "건조로 온도 독립 재현 검증")
+        man.step("dry-furnace-verify", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+        if r.returncode != 0:
+            man.save(); raise SystemExit(1)
+    else:
+        man.step("dry-furnace-aggregate", "SKIP", "config.sources.dry_furnace 대상 파일 없음")
+
     # 5. 통합 Dataset --------------------------------------------------------
     dataset_json = run_dir / "dataset" / "analysis_dataset.json"
     (run_dir / "dataset").mkdir(exist_ok=True)
@@ -228,6 +250,8 @@ def main():
             build_cmd += ["--knead-psd-json", str(kp_json)]
         if mc_json.exists():
             build_cmd += ["--material-cfmg-json", str(mc_json)]
+        if dr_json.exists():
+            build_cmd += ["--dry-furnace-json", str(dr_json)]
         r = run(build_cmd, "통합 Dataset 생성 (로트+표준shape)")
         man.step("dataset-build", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
         if r.returncode != 0:
@@ -294,6 +318,12 @@ def main():
                      f"--input-json={mc_json}", f"--output-xlsx={run_dir / 'material_cfmg' / 'CFMG원료성적.xlsx'}"],
                     "CFMG 원료 성적 Excel")
             man.step("material-cfmg-export", "PASS" if r.returncode == 0 else "FAIL", "")
+
+        if dr_json.exists():
+            r = run([PY, str(PIPELINE / "export_dry_furnace.py"),
+                     f"--input-json={dr_json}", f"--output-xlsx={run_dir / 'dry_furnace' / '건조로온도.xlsx'}"],
+                    "건조로 온도 Excel")
+            man.step("dry-furnace-export", "PASS" if r.returncode == 0 else "FAIL", "")
 
         if dataset_json.exists():
             r = run([PY, str(PIPELINE / "export_dataset.py"),

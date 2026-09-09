@@ -39,11 +39,15 @@ NUMERIC_BASE = [
 CATEGORICAL = ["배합"]
 DATE_COL = "생산시작"
 
+# 건조는 소지비중 측정(성형 직후) 이후 공정 → 소지비중 예측에 넣으면 시간 누출. Model B 전용.
+DRY_EXTRA = ["건조로_피크_평균", "건조로_전체_평균"]
+MODEL_B = NUMERIC_BASE + ["소지비중_평균"] + DRY_EXTRA
+
 MODEL_SPECS = {
     "소지비중_평균": {"numeric": NUMERIC_BASE, "label": "Model A · 소지비중"},
-    "부피비중_평균": {"numeric": NUMERIC_BASE + ["소지비중_평균"], "label": "Model B · 부피비중"},
-    "기공률_평균": {"numeric": NUMERIC_BASE + ["소지비중_평균"], "label": "Model B · 기공률"},
-    "압축강도_평균": {"numeric": NUMERIC_BASE + ["소지비중_평균"], "label": "Model B · 압축강도"},
+    "부피비중_평균": {"numeric": MODEL_B, "label": "Model B · 부피비중"},
+    "기공률_평균": {"numeric": MODEL_B, "label": "Model B · 기공률"},
+    "압축강도_평균": {"numeric": MODEL_B, "label": "Model B · 압축강도"},
 }
 
 

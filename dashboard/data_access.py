@@ -44,6 +44,14 @@ def load_manifest() -> dict:
     return {}
 
 
+def load_quality_specs() -> dict:
+    """analysis_pipeline/quality_specs.json — 확정 규격(min/max) + 미확정 목록."""
+    fp = PROJECT / "analysis_pipeline" / "quality_specs.json"
+    if fp.exists():
+        return json.loads(fp.read_text(encoding="utf-8"))
+    return {"specs": {}, "pending": []}
+
+
 def run_paths() -> dict:
     """현재 run 의 주요 산출물 경로 (없으면 None)."""
     run = _current_run()
