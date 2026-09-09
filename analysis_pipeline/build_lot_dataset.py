@@ -25,13 +25,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from analysis_pipeline.core import config as core_config  # noqa: E402
 from analysis_pipeline.core import sources as core_sources  # noqa: E402
 
-UNCOLLECTED = ["원료투입온도", "Binder온도", "건조온도"]
+UNCOLLECTED = ["원료투입온도", "Binder온도", "건조온도", "흑연·바인더·산화방지제품질"]
 
 # 혼련물 입도 5개 관리점 → Dataset 컬럼 접두어 (knead_psd_feature_pipeline 과 일치)
 PSD_PREFIXES = [
     "혼련입도_3.35mm이상", "혼련입도_2.80mm이상", "혼련입도_1.00mm이상",
     "혼련입도_0.300mm이하", "혼련입도_0.075mm이하",
 ]
+
+# 원료(CFMG) 대표값 — 혼련 시각 이전 창 [t-90일, t-30일), BOM 가중(미정규화)
+MAT_WINDOW_BACK = 90
+MAT_WINDOW_GAP = 30
+MAT_BOM = {"5-3": 0.15, "3-1": 0.30, "1-": 0.30, "M": 0.03}
+MAT_CHEM = ["MgO", "SiO2", "CaO", "Fe2O3", "Al2O3", "IgLoss"]
+MAT_PHYS = ["부피비중", "기공율", "흡수율"]
+MAT_ATTRS = MAT_CHEM + MAT_PHYS
 
 
 def as_dt(v):
@@ -101,6 +109,57 @@ def knead_psd_by_lot(kp):
     out = {}
     for row in kp["summary"]:
         out[row[h["로트번호"]]] = {name: row[i] for name, i in h.items()}
+    return out
+
+
+def material_cfmg_by_grade(mc):
+    """등급별 (채취일, {속성:값}) 리스트를 채취일 오름차순으로."""
+    h = idx(mc["lot_quality_headers"])
+    per = {g: [] for g in MAT_BOM}
+    for row in mc["lot_quality"]:
+        g = row[h["BOM등급"]]
+        d = as_dt(row[h["채취일"]])
+        if g not in per or d is None:
+            continue
+        per[g].append((d, {a: row[h[a]] for a in MAT_ATTRS if a in h},
+                       row[h["공급사"]] if "공급사" in h else ""))
+    for g in per:
+        per[g].sort(key=lambda x: x[0])
+    return per
+
+
+def material_composite(by_grade, t):
+    """혼련 시각 t 의 [t-90일, t-30일) 창에서 등급별 평균 → BOM 가중 대표값."""
+    if t is None:
+        return None
+    from datetime import timedelta
+    lo, hi = t - timedelta(days=MAT_WINDOW_BACK), t - timedelta(days=MAT_WINDOW_GAP)
+    grade_means, n_lots, suppliers = {}, 0, set()
+    for g, series in by_grade.items():
+        win = [(attrs, sup) for (d, attrs, sup) in series if lo <= d < hi]
+        if not win:
+            continue
+        n_lots += len(win)
+        for _a, sup in win:
+            if sup:
+                for s in str(sup).split(" | "):
+                    suppliers.add(s.strip())
+        gm = {}
+        for a in MAT_ATTRS:
+            vals = [attrs[a] for attrs, _ in win if attrs.get(a) is not None]
+            if vals:
+                gm[a] = sum(vals) / len(vals)
+        grade_means[g] = gm
+    if not grade_means:
+        return {"창내등급수": 0, "창내로트수": 0, "공급사수": 0}
+    out = {"창내등급수": len(grade_means), "창내로트수": n_lots, "공급사수": len(suppliers)}
+    for a in MAT_ATTRS:
+        acc, wsum = 0.0, 0.0
+        for g, gm in grade_means.items():
+            if a in gm:
+                acc += MAT_BOM[g] * gm[a]
+                wsum += MAT_BOM[g]
+        out[a] = acc if wsum > 0 else None  # 미정규화: 흑연·결측 등급 몫은 빠짐
     return out
 
 
@@ -284,12 +343,17 @@ DATASET_HEADERS = [
     "혼련입도_1.00mm이상_평균", "혼련입도_1.00mm이상_표준편차",
     "혼련입도_0.300mm이하_평균", "혼련입도_0.300mm이하_표준편차",
     "혼련입도_0.075mm이하_평균", "혼련입도_0.075mm이하_표준편차",
+    # 원료(CFMG) 대표값 — 혼련 시각 이전 [t-90일, t-30일) BOM 가중(미정규화)
+    "원료연결", "원료_창내등급수", "원료_창내로트수", "원료_공급사수",
+    "원료_MgO_가중", "원료_SiO2_가중", "원료_CaO_가중", "원료_Fe2O3_가중",
+    "원료_Al2O3_가중", "원료_IgLoss_가중",
+    "원료_부피비중_가중", "원료_기공율_가중", "원료_흡수율_가중",
     # 미수집
     "미수집변수",
 ]
 
 
-def build(cfg, g1, g2, g3, g4, wx, kp=None):
+def build(cfg, g1, g2, g3, g4, wx, kp=None, mc=None):
     G1 = g1_by_lot(g1)
     G2 = g2_by_lot_shape(g2)
     G3 = g3_by_lot_shape(g3)
@@ -297,6 +361,8 @@ def build(cfg, g1, g2, g3, g4, wx, kp=None):
     W1 = weather_g1_by_lot(wx)
     W2 = weather_g2_by_lot_shape(wx)
     KP = knead_psd_by_lot(kp) if kp else {}
+    MC = material_cfmg_by_grade(mc) if mc else None
+    mat_cache: dict = {}
 
     keys = sorted(set(G2) | set(G3) | set(G4))
     rows = []
@@ -405,6 +471,27 @@ def build(cfg, g1, g2, g3, g4, wx, kp=None):
             },
             "미수집변수": " | ".join(UNCOLLECTED),
         }
+
+        # 원료(CFMG) 대표값 — 혼련 시각(없으면 생산시작·G3채취) 기준 시간창
+        if MC is not None:
+            t_mat = (as_dt(record["혼련최초시작"]) or as_dt(record["생산시작"])
+                     or as_dt(record["G3최초채취"]))
+            key = t_mat.date() if t_mat else None
+            if key not in mat_cache:
+                mat_cache[key] = material_composite(MC, t_mat)
+            mat = mat_cache[key]
+            record["원료연결"] = "Y" if (mat and mat.get("창내등급수", 0) >= 1) else "N"
+            record["원료_창내등급수"] = mat.get("창내등급수") if mat else None
+            record["원료_창내로트수"] = mat.get("창내로트수") if mat else None
+            record["원료_공급사수"] = mat.get("공급사수") if mat else None
+            for a in MAT_ATTRS:
+                record[f"원료_{a}_가중"] = mat.get(a) if mat else None
+        else:
+            record["원료연결"] = "N"
+            record["원료_창내등급수"] = record["원료_창내로트수"] = record["원료_공급사수"] = None
+            for a in MAT_ATTRS:
+                record[f"원료_{a}_가중"] = None
+
         record.update(quality_scores(record.get, links, None))
         rows.append(record)
     return rows
@@ -455,15 +542,17 @@ def main():
     parser.add_argument("--group4-json", required=True)
     parser.add_argument("--weather-json", required=True)
     parser.add_argument("--knead-psd-json", help="혼련물 입도 로트 특성 (선택)")
+    parser.add_argument("--material-cfmg-json", help="CFMG 원료 로트 성적 (선택)")
     parser.add_argument("--output-json", required=True)
     args = parser.parse_args()
 
     cfg = core_config.load_config(args.config)
 
     kp = load_json(args.knead_psd_json) if args.knead_psd_json and Path(args.knead_psd_json).exists() else None
+    mc = load_json(args.material_cfmg_json) if args.material_cfmg_json and Path(args.material_cfmg_json).exists() else None
     rows = build(cfg, load_json(args.group1_json), load_json(args.group2_json),
                  load_json(args.group3_json), load_json(args.group4_json),
-                 load_json(args.weather_json), kp)
+                 load_json(args.weather_json), kp, mc)
     kept, dropped = apply_filters(rows, cfg)
 
     state_counts = Counter(r["연결상태"] for r in kept)
@@ -477,6 +566,7 @@ def main():
             ["원료 투입온도", "Disturbance", "미수집", "가설변수, 즉시 수집 대상"],
             ["Binder 온도", "Disturbance", "미수집", "가설변수, 즉시 수집 대상"],
             ["건조온도", "Control", "미수집", "건조시간만 G4에 존재 (3b_건조_로온도.xlsx 연계 예정)"],
+            ["흑연·바인더·산화방지제 품질", "State", "미수집", "CFMG(전융마그네시아) 성적만 확보, 나머지 원료 미공유"],
         ],
         "rule_headers": ["구분", "적용기준"],
         "rules": [
@@ -486,6 +576,7 @@ def main():
             ["공장 온·습도", "G3 기록값(MEASURED) 우선, 없으면 기상청 성형시점 값(ESTIMATED), 둘 다 없으면 MISSING"],
             ["연결상태", "COMPLETE=G1·G2·G3·G4 모두, PARTIAL=2~3개, MINIMAL=1개 (혼련입도는 별도 플래그, 연결상태 산정 제외)"],
             ["혼련물 입도", "생산 LotNo 로 로트에 직접 연결 → 각 표준shape 행에 복제. 5개 관리점 평균·표준편차. 일반검사+TEST(검사유형 구분). LotNo 없는 검사는 미연결 보존"],
+            ["원료(CFMG)", "투입 이력 없음 → 혼련 시각 t(없으면 생산시작·G3채취) 의 [t-90일, t-30일) 창에서 등급별 평균 → Σ(BOM비율×등급평균). 비율 5-3:0.15·3-1:0.30·1-:0.30·M:0.03, 흑연 0.19는 미정규화(합0.78). 대표값은 '배합 기여분'이지 원료 순도 아님(예: MgO≈76)"],
             ["데이터품질점수", "Traceability·Completeness·Consistency·Timeliness 4축 평균(0~100)"],
             ["Traceability", "연결된 그룹 수 / 4"],
             ["Completeness", "핵심 10개 지표 중 값이 있는 비율"],
@@ -504,6 +595,7 @@ def main():
             "소지비중_있음": sum(1 for r in kept if r["소지비중_평균"] is not None),
             "최종품질_있음": sum(1 for r in kept if r["부피비중_평균"] is not None),
             "혼련입도_연결": sum(1 for r in kept if r["혼련입도연결"] == "Y"),
+            "원료_연결": sum(1 for r in kept if r["원료연결"] == "Y"),
         },
     }
     output = Path(args.output_json)

@@ -4,14 +4,16 @@
     "group2": "OK",
     "group3": "OK",
     "group4": "OK",
-    "knead_psd": "OK"
+    "knead_psd": "OK",
+    "material_cfmg": "OK"
   },
   "rows": {
     "group1": 9433,
     "group2": 259414,
     "group3": 19471,
     "group4": 1505,
-    "knead_psd": 4513
+    "knead_psd": 4513,
+    "material_cfmg": 7065
   },
   "vocab": {
     "group1": {
@@ -230,6 +232,28 @@
         "불합격",
         "합격"
       ]
+    },
+    "material_cfmg": {
+      "자재코드": [
+        "TCFMG_1-",
+        "TCFMG_3-1",
+        "TCFMG_5-3",
+        "TCFMG_M"
+      ],
+      "공급사": [
+        "DASHIQIAO SUNNY SUCCESS REFRACTORY",
+        "GOLDEN STONE NEW MATERIALS LIMITED",
+        "HONGKONG TRANSOCEANIC INDUSTRIAL",
+        "LIAONING JIAHOU MINERAL PRODUCTS",
+        "RURITAN EVERLASTING TRADING",
+        "YINGKOU LIYUAN REFRACTORY MATERIAL",
+        "YINGKOU SHUNHE MINERALS CO.,LTD",
+        "YINGKOU ZHONGHE REFRACTORIES",
+        "주식회사 세경"
+      ],
+      "합부": [
+        "합격(자체검사)"
+      ]
     }
   },
   "shape": {
@@ -347,7 +371,7 @@
   },
   "meta": {
     "captured": "2026-09-09",
-    "note": "혼련물 입도 연계 후 (run_20260909_191306)",
+    "note": "CFMG 원료 품질 연계 후 (run_20260909_195122)",
     "config": "analysis_pipeline/config.json"
   }
 }

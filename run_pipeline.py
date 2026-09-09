@@ -77,7 +77,7 @@ def main():
 
     # 0. 원본 해시 확인 -----------------------------------------------------
     source_files = []
-    for key in ("group1", "group2", "group3", "group4", "weather", "knead_psd"):
+    for key in ("group1", "group2", "group3", "group4", "weather", "knead_psd", "material_cfmg"):
         if key in cfg["sources"]:
             source_files.extend(core_config.source_files(cfg, key))
     ok, report = hashing.check_sources(
@@ -195,6 +195,27 @@ def main():
     else:
         man.step("knead-psd-aggregate", "SKIP", "config.sources.knead_psd 대상 파일 없음")
 
+    # 4c. CFMG 원료 품질 집계 — 소스가 있을 때만 --------------------------------
+    mc_json = run_dir / "material_cfmg" / "material_cfmg_lot_quality.json"
+    try:
+        mc_files = core_config.source_files(cfg, "material_cfmg")
+    except KeyError:
+        mc_files = []
+    if mc_files:
+        (run_dir / "material_cfmg").mkdir(exist_ok=True)
+        r = run([PY, str(PIPELINE / "material_cfmg_feature_pipeline.py"), "--config", args.config,
+                 "--output-json", str(mc_json)], "CFMG 원료 로트 성적 집계")
+        man.step("material-cfmg-aggregate", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+        if r.returncode != 0:
+            man.save(); raise SystemExit(1)
+        r = run([PY, str(PIPELINE / "verify_material_cfmg.py"), "--config", args.config,
+                 "--input-json", str(mc_json)], "CFMG 원료 성적 독립 재현 검증")
+        man.step("material-cfmg-verify", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+        if r.returncode != 0:
+            man.save(); raise SystemExit(1)
+    else:
+        man.step("material-cfmg-aggregate", "SKIP", "config.sources.material_cfmg 대상 파일 없음")
+
     # 5. 통합 Dataset --------------------------------------------------------
     dataset_json = run_dir / "dataset" / "analysis_dataset.json"
     (run_dir / "dataset").mkdir(exist_ok=True)
@@ -205,6 +226,8 @@ def main():
                      "--weather-json", str(wx_linked), "--output-json", str(dataset_json)]
         if kp_json.exists():
             build_cmd += ["--knead-psd-json", str(kp_json)]
+        if mc_json.exists():
+            build_cmd += ["--material-cfmg-json", str(mc_json)]
         r = run(build_cmd, "통합 Dataset 생성 (로트+표준shape)")
         man.step("dataset-build", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
         if r.returncode != 0:
@@ -265,6 +288,12 @@ def main():
                      f"--input-json={kp_json}", f"--output-xlsx={run_dir / 'knead_psd' / '혼련물입도.xlsx'}"],
                     "혼련물 입도 Excel")
             man.step("knead-psd-export", "PASS" if r.returncode == 0 else "FAIL", "")
+
+        if mc_json.exists():
+            r = run([PY, str(PIPELINE / "export_material_cfmg.py"),
+                     f"--input-json={mc_json}", f"--output-xlsx={run_dir / 'material_cfmg' / 'CFMG원료성적.xlsx'}"],
+                    "CFMG 원료 성적 Excel")
+            man.step("material-cfmg-export", "PASS" if r.returncode == 0 else "FAIL", "")
 
         if dataset_json.exists():
             r = run([PY, str(PIPELINE / "export_dataset.py"),

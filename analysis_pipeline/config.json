@@ -8,7 +8,8 @@
     "group3": "3_성형_B*.xlsx",
     "group4": "4_검사_B*.xlsx",
     "weather": "*_weather_data.csv",
-    "knead_psd": "1b_혼련_입도.xlsx"
+    "knead_psd": "1b_혼련_입도.xlsx",
+    "material_cfmg": "0_원료_CFMG.xlsx"
   },
   "period": {
     "start": null,

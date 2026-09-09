@@ -172,6 +172,61 @@ def read_knead_psd_lot(cfg):
     return out
 
 
+def read_material_cfmg(cfg):
+    """CFMG 원료: 등급별 (채취일, {MgO,SiO2,Fe2O3}) 리스트. 검사번호 평균 후."""
+    if "material_cfmg" not in cfg.get("sources", {}):
+        return None
+    import openpyxl
+    from collections import defaultdict as dd
+    gm = {"TCFMG_5-3": "5-3", "TCFMG_3-1": "3-1", "TCFMG_1-": "1-", "TCFMG_M": "M"}
+    lot_grade = dd(list)  # (lot,grade) -> [ {MgO,..} ]
+    for fp in core_config.source_files(cfg, "material_cfmg"):
+        wb = openpyxl.load_workbook(fp, read_only=True, data_only=True)
+        for i, row in enumerate(wb.active.iter_rows(values_only=True)):
+            if i < 2:
+                continue
+            lot, g = txt(row[2]), txt(row[3])
+            if not lot or g not in gm:
+                continue
+            lot_grade[(lot, g)].append({"date": str(row[1])[:10],
+                                        "MgO": num(row[41]), "SiO2": num(row[42]), "Fe2O3": num(row[39])})
+    per = {v: [] for v in gm.values()}
+    for (lot, g), recs in lot_grade.items():
+        d = min((r["date"] for r in recs if r["date"]), default="")
+        m = {}
+        for a in ("MgO", "SiO2", "Fe2O3"):
+            vals = [r[a] for r in recs if r[a] is not None]
+            m[a] = float(np.mean(vals)) if vals else None
+        if d:
+            per[gm[g]].append((dt(d), m))
+    for k in per:
+        per[k].sort(key=lambda x: x[0])
+    return per
+
+
+def material_composite_ref(per, t):
+    from datetime import timedelta
+    if t is None:
+        return None
+    lo, hi = t - timedelta(days=90), t - timedelta(days=30)
+    bom = {"5-3": 0.15, "3-1": 0.30, "1-": 0.30, "M": 0.03}
+    grades = {}
+    for g, series in per.items():
+        win = [m for (d, m) in series if lo <= d < hi]
+        if not win:
+            continue
+        grades[g] = {a: float(np.mean([m[a] for m in win if m[a] is not None]))
+                     for a in ("MgO", "SiO2", "Fe2O3")
+                     if any(m[a] is not None for m in win)}
+    if not grades:
+        return {"등급수": 0}
+    out = {"등급수": len(grades)}
+    for a in ("MgO", "SiO2", "Fe2O3"):
+        s = sum(bom[g] * gm[a] for g, gm in grades.items() if a in gm)
+        out[a] = s if any(a in gm for gm in grades.values()) else None
+    return out
+
+
 def read_weather(cfg):
     station = str(cfg.get("weather_station") or "").strip()
     by_hour = {}
@@ -303,6 +358,27 @@ def main():
         checks.append(["혼련물 입도 재현 (로트 단위)", "PASS" if not bad and mult_ok else "FAIL",
                        f"연결로트 {len(by_lot)}, 원본검사행 {raw_sum}; "
                        + ("전부 일치, shape 복제 일관" if not bad and mult_ok else f"불일치 {bad[:3]}")])
+
+    # 5c. 원료(CFMG) 대표값 재현 (시간창 표본, 소스 있을 때만)
+    mper = read_material_cfmg(cfg)
+    if mper is not None and "원료_MgO_가중" in H:
+        bad, checked = [], 0
+        for key, r in list(rows.items()):
+            if r[H["원료연결"]] != "Y" or checked >= 60:
+                continue
+            t = ptime(r[H["혼련최초시작"]]) or ptime(r[H["생산시작"]]) or ptime(r[H["G3최초채취"]])
+            ref = material_composite_ref(mper, t)
+            if not ref:
+                bad.append((key, "재계산 없음"))
+                continue
+            if ref["등급수"] != r[H["원료_창내등급수"]]:
+                bad.append((key, f"등급수 {ref['등급수']} != {r[H['원료_창내등급수']]}"))
+            for a, col in (("MgO", "원료_MgO_가중"), ("SiO2", "원료_SiO2_가중"), ("Fe2O3", "원료_Fe2O3_가중")):
+                if not close(ref.get(a), r[H[col]]):
+                    bad.append((key, f"{col} {r[H[col]]} != {ref.get(a)}"))
+            checked += 1
+        checks.append(["원료(CFMG) 대표값 재현 (시간창 표본)", "PASS" if not bad else "FAIL",
+                       f"표본 {checked}개 검증; " + ("전부 일치" if not bad else f"불일치 {bad[:3]}")])
 
     # 6. 성형시점 기상 재현 (기상 CSV + G2 샷 시각)
     wx_by_key = defaultdict(list)

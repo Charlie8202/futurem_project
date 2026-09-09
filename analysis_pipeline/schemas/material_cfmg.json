@@ -1,0 +1,27 @@
+{
+  "name": "material_cfmg",
+  "kind": "xlsx",
+  "sheet": null,
+  "header_rows": [1, 2],
+  "data_start_row": 3,
+  "min_columns": 43,
+  "description": "원부재료 입고검사 실적 — 전융마그네시아(CFMG) 4개 등급의 입고 로트별 시험성적. 원료 로트(Lot No)+자재코드 단위. 화학성분·물리성상. 생산 로트와는 혼련 시각 이전 시간창으로 근사 연결(build_lot_dataset).",
+  "roles": {
+    "sample_date":  { "header": "채취일",              "expected_index": 1 },
+    "lot":          { "header": "Lot No",             "expected_index": 2 },
+    "grade":        { "header": "자재코드",             "expected_index": 3 },
+    "pass_fail":    { "header": "합부",                "expected_index": 4 },
+    "supplier":     { "header": "공급사명",             "expected_index": 5 },
+    "seq":          { "header": "검사번호",             "expected_index": 6 },
+    "porosity":     { "header": "검사항목__기공율",     "expected_index": 33 },
+    "bulk_density": { "header": "검사항목__부피비중",   "expected_index": 34 },
+    "absorption":   { "header": "검사항목__흡수율",     "expected_index": 35 },
+    "Al2O3":        { "header": "검사항목__Al2O3",     "expected_index": 37 },
+    "CaO":          { "header": "검사항목__CaO",       "expected_index": 38 },
+    "Fe2O3":        { "header": "검사항목__Fe2O3",     "expected_index": 39 },
+    "IgLoss":       { "header": "검사항목__Ig-Loss",   "expected_index": 40 },
+    "MgO":          { "header": "검사항목__MgO",       "expected_index": 41 },
+    "SiO2":         { "header": "검사항목__SiO2",      "expected_index": 42 }
+  },
+  "assert_headers": ["채취일", "Lot No", "자재코드", "검사항목__MgO"]
+}
