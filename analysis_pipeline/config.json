@@ -3,10 +3,10 @@
   "output_root": "outputs",
   "weather_station": "138",
   "sources": {
-    "group1": "1_*.xlsx",
-    "group2": "2_*.xlsx",
-    "group3": "3_*.xlsx",
-    "group4": "4_*.xlsx",
+    "group1": "1_혼련_B*.xlsx",
+    "group2": "2_성형_B*.xlsx",
+    "group3": "3_성형_B*.xlsx",
+    "group4": "4_검사_B*.xlsx",
     "weather": "*_weather_data.csv"
   },
   "period": { "start": null, "end": null },
