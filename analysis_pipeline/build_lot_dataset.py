@@ -25,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from analysis_pipeline.core import config as core_config  # noqa: E402
 from analysis_pipeline.core import sources as core_sources  # noqa: E402
 
-UNCOLLECTED = ["원료투입온도", "Binder온도", "흑연·바인더·산화방지제품질"]
+UNCOLLECTED = ["원료투입온도", "흑연·바인더·산화방지제품질"]
 
 # 혼련물 입도 5개 관리점 → Dataset 컬럼 접두어 (knead_psd_feature_pipeline 과 일치)
 PSD_PREFIXES = [
@@ -80,8 +80,34 @@ def load_json(path):
 # 층 1 → 로트/로트+shape 딕셔너리
 # ---------------------------------------------------------------------------
 
+# G1 stats 블록에서 로트 단위로 가져올 추가 수치항목 → Dataset 컬럼명
+G1_STAT_EXTRA = [
+    ("바인더온도__1", "바인더온도_평균"),
+    ("원료투입(초)__소요시간", "원료투입_소요시간_평균"),
+    ("액상투입(초)__소요시간", "액상투입_소요시간_평균"),
+]
+
+
+def _g1_stats_by_lot(g1):
+    """G1 stats 블록(로트+설비+수치항목) → {로트: {컬럼: 유효행수 가중평균}}."""
+    if "stats" not in g1:
+        return {}
+    h = idx(g1["stat_headers"])
+    want = {src: col for src, col in G1_STAT_EXTRA}
+    acc: dict = {}
+    for row in g1["stats"]:
+        src = row[h["수치항목"]]
+        if src not in want:
+            continue
+        lot = row[h["로트번호"]]
+        acc.setdefault(lot, {}).setdefault(want[src], []).append(
+            (row[h["평균"]], row[h["유효행수"]] or 0))
+    return {lot: {col: wmean(pairs) for col, pairs in cols.items()} for lot, cols in acc.items()}
+
+
 def g1_by_lot(g1):
     h = idx(g1["summary_headers"])
+    stat_extra = _g1_stats_by_lot(g1)
     out = {}
     for row in g1["summary"]:
         lot = row[h["로트번호"]]
@@ -100,10 +126,13 @@ def g1_by_lot(g1):
             entry["start"] = s
         if e and (entry["end"] is None or e > entry["end"]):
             entry["end"] = e
-    for entry in out.values():
+    for lot, entry in out.items():
         entry["혼련물온도_평균"] = wmean(entry.pop("_temp"))
         entry["총혼련시간_평균초"] = wmean(entry.pop("_mix"))
         entry["Mixer모터전류_평균"] = wmean(entry.pop("_motor"))
+        se = stat_extra.get(lot, {})
+        for _src, col in G1_STAT_EXTRA:
+            entry[col] = se.get(col)
     return out
 
 
@@ -386,6 +415,7 @@ DATASET_HEADERS = [
     "데이터품질점수", "품질_Traceability", "품질_Completeness", "품질_Consistency", "품질_Timeliness",
     # 혼련
     "G1혼련설비수", "G1원본행수", "혼련물온도_평균", "총혼련시간_평균초", "Mixer모터전류_평균",
+    "바인더온도_평균", "원료투입_소요시간_평균", "액상투입_소요시간_평균",
     "혼련전용수량합계", "혼련최초시작", "혼련최종배출",
     # 성형
     "G2전체행수", "G2통계사용행수", "전체0행수", "생산시작", "생산종료",
@@ -483,6 +513,9 @@ def build(cfg, g1, g2, g3, g4, wx, kp=None, mc=None, dr=None):
             "혼련물온도_평균": g1e["혼련물온도_평균"] if g1e else None,
             "총혼련시간_평균초": g1e["총혼련시간_평균초"] if g1e else None,
             "Mixer모터전류_평균": g1e["Mixer모터전류_평균"] if g1e else None,
+            "바인더온도_평균": g1e["바인더온도_평균"] if g1e else None,
+            "원료투입_소요시간_평균": g1e["원료투입_소요시간_평균"] if g1e else None,
+            "액상투입_소요시간_평균": g1e["액상투입_소요시간_평균"] if g1e else None,
             "혼련전용수량합계": g1e["전용수량"] if g1e else None,
             "혼련최초시작": g1e["start"].strftime("%Y-%m-%d %H:%M:%S") if g1e and g1e["start"] else "",
             "혼련최종배출": g1e["end"].strftime("%Y-%m-%d %H:%M:%S") if g1e and g1e["end"] else "",
@@ -674,15 +707,15 @@ def main():
         "dataset": [[r[h] for h in DATASET_HEADERS] for r in kept],
         "uncollected_headers": ["변수", "분류", "상태", "비고"],
         "uncollected": [
-            ["원료 투입온도", "Disturbance", "미수집", "가설변수, 즉시 수집 대상"],
-            ["Binder 온도", "Disturbance", "미수집", "가설변수, 즉시 수집 대상"],
+            ["원료 투입온도", "Disturbance", "미수집", "원료 장입 시 온도. 원본에 없음(바인더온도는 G1에 있음)"],
             ["흑연·바인더·산화방지제 품질", "State", "미수집", "CFMG(전융마그네시아) 성적만 확보, 나머지 원료 미공유"],
         ],
         "rule_headers": ["구분", "적용기준"],
         "rules": [
             ["집계 키", "로트번호 + 표준shape (G2·G3·G4 키의 합집합)"],
             ["4그룹완비", "G1·G2·G3·G4 가 모두 연결된 (로트,shape) = Y (연결상태 COMPLETE 와 동일)"],
-            ["혼련(G1)", "로트 단위로 합산(다설비는 원본행수 가중평균) 후 각 shape 행에 반영"],
+            ["혼련(G1)", "로트 단위로 합산(다설비는 원본행수 가중평균) 후 각 shape 행에 반영. 바인더온도·원료투입소요·액상투입소요는 stats 블록에서 유효행수 가중평균"],
+            ["혼련 응답변수", "총혼련시간·혼련물온도는 공정 결과(계절·바인더 점도에 좌우). 조절 노브 아님. 조절 가능: 바인더온도"],
             ["공장 온·습도", "G3 기록값(MEASURED) 우선, 없으면 기상청 성형시점 값(ESTIMATED), 둘 다 없으면 MISSING"],
             ["연결상태", "COMPLETE=G1·G2·G3·G4 모두, PARTIAL=2~3개, MINIMAL=1개 (혼련입도는 별도 플래그, 연결상태 산정 제외)"],
             ["혼련물 입도", "생산 LotNo 로 로트에 직접 연결 → 각 표준shape 행에 복제. 5개 관리점 평균·표준편차. 일반검사+TEST(검사유형 구분). LotNo 없는 검사는 미연결 보존"],

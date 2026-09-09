@@ -172,6 +172,32 @@ def read_knead_psd_lot(cfg):
     return out
 
 
+def read_g1_stat_extra(cfg):
+    """G1 원본에서 바인더온도·원료투입소요·액상투입소요 를 로트 단위 평균(비null 전체)으로."""
+    schema = core_config.load_schema("group1")
+    tables = core_sources.load_source(core_config.source_files(cfg, "group1"), schema, log=lambda m: None)
+    cols = {"바인더온도__1": "바인더온도_평균",
+            "원료투입(초)__소요시간": "원료투입_소요시간_평균",
+            "액상투입(초)__소요시간": "액상투입_소요시간_평균"}
+    acc = defaultdict(lambda: defaultdict(list))
+    for t in tables:
+        ci_lot = t.index("lot")
+        hi = {src: (t.header_index(src) if src in t.headers else None) for src in cols}
+        for _er, row in t.iter_rows():
+            raw = txt(row[ci_lot])
+            toks = ([raw] if LOT.fullmatch(raw)
+                    else [x.strip() for x in raw.split(",")]
+                    if "," in raw and all(LOT.fullmatch(x.strip()) for x in raw.split(",")) else [])
+            for tok in toks:
+                for src, col in cols.items():
+                    if hi[src] is not None:
+                        v = num(row[hi[src]])
+                        if v is not None:
+                            acc[tok][col].append(v)
+    return {lot: {col: (sum(vs) / len(vs) if vs else None) for col, vs in d.items()}
+            for lot, d in acc.items()}
+
+
 def read_material_cfmg(cfg):
     """CFMG 원료: 등급별 (채취일, {MgO,SiO2,Fe2O3}) 리스트. 검사번호 평균 후."""
     if "material_cfmg" not in cfg.get("sources", {}):
@@ -394,6 +420,20 @@ def main():
             bad.append(key)
     checks.append(["혼련물온도_평균 재현 (G1 로트 단위)", "PASS" if not bad else "FAIL",
                    "G1연결 행 전부 일치" if not bad else f"불일치 {bad[:3]}"])
+
+    # 5a. 혼련 추가 변수 재현 (바인더온도·투입 소요시간)
+    if "바인더온도_평균" in H:
+        gse = read_g1_stat_extra(cfg)
+        ebad = []
+        for key, r in rows.items():
+            if r[H["G1연결"]] != "Y":
+                continue
+            e = gse.get(key[0], {})
+            for col in ("바인더온도_평균", "원료투입_소요시간_평균", "액상투입_소요시간_평균"):
+                if not close(e.get(col), r[H[col]]):
+                    ebad.append((key, col))
+        checks.append(["혼련 추가 변수 재현 (바인더온도·투입소요)", "PASS" if not ebad else "FAIL",
+                       "G1연결 행 전부 일치" if not ebad else f"불일치 {ebad[:3]}"])
 
     # 5b. 혼련물 입도 재현 (로트 단위, 소스 있을 때만)
     kp = read_knead_psd_lot(cfg)

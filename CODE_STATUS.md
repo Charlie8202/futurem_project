@@ -20,8 +20,8 @@
 | `analysis_pipeline/weather/export_weather.py` | 검토용 xlsx (openpyxl) | 완료 |
 | `analysis_pipeline/group3_feature_pipeline.py` | 성형검사 → 로트+shape (소지비중·온습도·평가) | 완료. 685 로트+shape |
 | `analysis_pipeline/group4_feature_pipeline.py` | 후공정검사 → 로트+shape (물성·화학·평가) | 완료. 287 로트+shape |
-| `analysis_pipeline/build_lot_dataset.py` | 층1 8조각(G1~G4·기상·입도·원료·건조로) + 제품화학 → 통합 Dataset | 완료. **1,783행 × 130열**. period/product_filter 적용 |
-| `analysis_pipeline/verify_lot_dataset.py` | 통합 Dataset 원본 독립 재현 | 완료. 14항목 PASS (입도·원료·건조로·제품화학 재현 포함) |
+| `analysis_pipeline/build_lot_dataset.py` | 층1 8조각 + 제품화학 + 혼련 추가변수(바인더온도·투입소요) → 통합 Dataset | 완료. **1,783행 × 133열**. period/product_filter 적용 |
+| `analysis_pipeline/verify_lot_dataset.py` | 통합 Dataset 원본 독립 재현 | 완료. 15항목 PASS (입도·원료·건조로·제품화학·혼련추가 재현) |
 | `analysis_pipeline/export_dataset.py` | 통합 Dataset 검토용 xlsx | 완료 |
 | `dashboard/streamlit_app.py` | POC 대시보드 (이미지_1) + 라우터. 표시형 메뉴 5개(Lot 조회·데이터 관리·통계 분석·모델 성능·시스템 관리) | 완료. 포트 8502. Dataset + 모델 결과 + manifest 소비. 남은 3개 메뉴는 "준비 중" |
 | `dashboard/data_access.py` | 대시보드 데이터·모델 결과·manifest·해시 로드 | 완료. `run_paths()`·`read_source_hashes()`·`meta["numeric_cols"]` 추가 |
