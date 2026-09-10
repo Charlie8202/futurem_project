@@ -34,6 +34,19 @@ QUALITY_VARS = [
 ]
 STATE_LABELS = ["COMPLETE", "PARTIAL", "MINIMAL"]
 
+# 규격 3계층 (quality_specs.json). 최종 합격 판정 = G4 후공정 검사만.
+# 소지비중(G3 성형검사)·혼련입도는 중간 검수 관문이며 최종 판정이 아니다.
+CORE_FINAL_SPECS = ["부피비중_평균", "기공률_평균", "압축강도_평균"]              # 핵심 최종 (G4 물성, 전수)
+AUX_FINAL_SPECS = ["열간곡강도_평균", "제품_MgO_평균", "제품_TC_평균",
+                   "제품_Al2O3_평균", "제품_SiO2_평균"]                          # 보조 최종 (커버리지 낮음)
+GATE_SPECS = ["소지비중_평균", "혼련입도_2.80mm이상_평균",
+              "혼련입도_1.00mm이상_평균", "혼련입도_0.300mm이하_평균"]            # 중간 관문 (최종 판정 아님)
+SPEC_TIER = ({c: "핵심 최종" for c in CORE_FINAL_SPECS}
+             | {c: "보조 최종" for c in AUX_FINAL_SPECS}
+             | {c: "중간 관문" for c in GATE_SPECS})
+SPEC_TIER_ORDER = ["핵심 최종", "보조 최종", "중간 관문"]
+SPEC_TIER_COLOR = ["#4c78a8", "#edae49", "#8c8c8c"]
+
 # Lot 상세 화면의 컬럼 그룹 (헤더 이름 그대로)
 LOT_GROUPS = {
     "혼련 (G1)": [
@@ -290,9 +303,10 @@ def _quality_trend():
               "열간곡강도는 로트의 약 32%만 측정 — 작고 흐린 점 = 그 달 표본 n<3.")
 
 
-def _spec_pass_ratio(frame):
-    """규격이 있는 지표를 모두 만족하는 로트 비율 (값이 있는 지표만 대상)."""
-    cols = [c for c in SPECS if c in frame.columns]
+def _spec_pass_ratio(frame, spec_cols=None):
+    """지정한 규격 지표를 모두 만족하는 로트 비율 (값이 있는 지표만 대상). → (비율%, 판정대상수)."""
+    cols = [c for c in (spec_cols if spec_cols is not None else SPECS)
+            if c in SPECS and c in frame.columns]
     if not cols:
         return None, 0
     judged = frame[frame[cols].notna().any(axis=1)]
@@ -312,9 +326,14 @@ def kpi_row():
     k1.metric("분석 데이터 건수", f"{n:,} Lot·shape")
     k2.metric("COMPLETE 비율", f"{complete_ratio:.1f} %")
     k3.metric("평균 데이터 품질 점수", f"{_fmt(f['데이터품질점수'].mean(), 1)} / 100")
-    sr, sn = _spec_pass_ratio(f)
-    k4.metric("규격 전항목 적합 비율", f"{sr:.1f} %" if sr is not None else "—",
-              help=f"규격 지표 모두 만족 / 판정 대상 {sn:,} Lot·shape")
+    fr, fn = _spec_pass_ratio(f, CORE_FINAL_SPECS + AUX_FINAL_SPECS)
+    gr, gn = _spec_pass_ratio(f, GATE_SPECS)
+    ar, an = _spec_pass_ratio(f)  # 전항목(참고)
+    k4.metric("최종 제품 규격 적합", f"{fr:.1f} %" if fr is not None else "—",
+              help=(f"G4 물성·화학 규격 모두 적합 / 판정대상 {fn:,}\n"
+                    f"중간 관문(소지비중·입도) 통과: {gr:.1f} % / {gn:,}\n"
+                    f"전 규격 항목(중간 포함): {ar:.1f} % / {an:,}"
+                    if fr is not None else "판정 대상 없음"))
     k5.metric("모델 버전", models.get("model_version", "미구축"))
 
 
@@ -337,7 +356,7 @@ def render_dashboard():
         st.caption("월별 추세는 아래 **품질 Trend** 참조.")
 
     with c_right:
-        st.markdown("#### 규격 대비 판정 &nbsp; <small>(로트별 값 → 적합률)</small>", unsafe_allow_html=True)
+        st.markdown("#### 규격 대비 판정 &nbsp; <small>(지표별 적합률 · 3계층)</small>", unsafe_allow_html=True)
         rows = []
         for field, sp in SPECS.items():
             if field not in f.columns:
@@ -348,21 +367,28 @@ def render_dashboard():
             verdicts = vals.map(lambda v: spec_verdict(v, sp))
             n = len(verdicts)
             ok = int((verdicts == "적합").sum())
-            rows.append({"지표": field.replace("_평균", "").replace("혼련입도_", "입도 "),
+            rows.append({"계층": SPEC_TIER.get(field, "기타"),
+                         "지표": field.replace("_평균", "").replace("혼련입도_", "입도 "),
                          "규격": spec_label(sp), "평균": round(vals.mean(), 2),
                          "판정대상": n, "적합": ok, "적합률(%)": round(ok / n * 100, 1)})
         if rows:
-            bt = pd.DataFrame(rows).sort_values("적합률(%)")
+            bt = pd.DataFrame(rows)
+            bt["계층"] = pd.Categorical(bt["계층"], SPEC_TIER_ORDER, ordered=True)
+            bt = bt.sort_values(["계층", "적합률(%)"], ascending=[True, False])
             bars = alt.Chart(bt).mark_bar().encode(
                 x=alt.X("적합률(%):Q", scale=alt.Scale(domain=[0, 100])),
-                y=alt.Y("지표:N", title=None, sort="-x"),
-                color=alt.Color("적합률(%):Q", scale=alt.Scale(scheme="redyellowgreen", domain=[0, 100]), legend=None),
-                tooltip=["지표", "규격", "평균", "판정대상", "적합", "적합률(%)"],
+                y=alt.Y("지표:N", title=None, sort=bt["지표"].tolist()),
+                color=alt.Color("계층:N", scale=alt.Scale(domain=SPEC_TIER_ORDER, range=SPEC_TIER_COLOR),
+                                title=None),
+                tooltip=["계층", "지표", "규격", "평균", "판정대상", "적합", "적합률(%)"],
             )
             st.altair_chart(bars.properties(height=max(120, 20 * len(bt))), use_container_width=True)
-            st.dataframe(bt[["지표", "규격", "평균", "적합률(%)", "판정대상"]],
+            st.dataframe(bt[["계층", "지표", "규격", "평균", "적합률(%)", "판정대상"]],
                         hide_index=True, use_container_width=True)
-            st.caption("적합률 = (규격 내 로트 수 / 값이 있는 로트 수). 규격 미확정 지표는 제외.")
+            st.caption("**핵심 최종** = G4 물성(부피비중·기공률·압축강도, 전수). "
+                       "**보조 최종** = 열간곡강도·제품화학(커버리지 낮음). "
+                       "**중간 관문** = 소지비중·입도 — 최종 합격 판정이 아니라 중간 검수 기준. "
+                       "규격 미확정 지표는 제외.")
         else:
             st.caption("규격 대비 판정할 데이터가 없습니다 (필터 확인).")
 
@@ -515,7 +541,8 @@ def render_lot_query():
     h5.metric("데이터 품질 점수", _fmt(row["데이터품질점수"], 1))
 
     g1, g2, g3, g4 = (str(row[c]) for c in ["G1연결", "G2연결", "G3연결", "G4연결"])
-    st.caption(f"그룹 연결 — G1 {g1} · G2 {g2} · G3 {g3} · G4 {g4}  |  "
+    binder = str(row["바인더유형"]) if "바인더유형" in df.columns and row.get("바인더유형") else "—"
+    st.caption(f"그룹 연결 — G1 {g1} · G2 {g2} · G3 {g3} · G4 {g4}  |  바인더유형: {binder}  |  "
                f"온·습도 출처: {row['온습도_출처']}  ·  미수집 변수: {row['미수집변수']}")
 
     # 규격 판정
@@ -524,13 +551,20 @@ def render_lot_query():
         if field not in df.columns:
             continue
         v = row.get(field)
-        sv.append({"지표": field.replace("_평균", ""), "규격": spec_label(sp),
+        sv.append({"계층": SPEC_TIER.get(field, "기타"),
+                   "지표": field.replace("_평균", ""), "규격": spec_label(sp),
                    "실측": _fmt_cell(field, v), "판정": spec_verdict(v, sp)})
     if sv:
         st.markdown("#### 규격 판정")
         svd = pd.DataFrame(sv)
-        n_iss = int((svd["판정"] == "이탈").sum())
-        st.caption(f"이탈 {n_iss}건 / 판정 {int((svd['판정'] != '미상').sum())}건 (규격 {len(sv)}개 대조)")
+        svd["계층"] = pd.Categorical(svd["계층"], SPEC_TIER_ORDER, ordered=True)
+        svd = svd.sort_values("계층")
+        fin = svd[svd["계층"].isin(["핵심 최종", "보조 최종"])]
+        fin_iss = int((fin["판정"] == "이탈").sum())
+        gate_iss = int((svd[svd["계층"] == "중간 관문"]["판정"] == "이탈").sum())
+        st.caption(f"최종 제품 규격 이탈 {fin_iss}건 · 중간 관문 이탈 {gate_iss}건 "
+                   f"(판정 {int((svd['판정'] != '미상').sum())}건 / 규격 {len(sv)}개). "
+                   "중간 관문(소지비중·입도)은 최종 합격 판정이 아님.")
         st.dataframe(svd, hide_index=True, use_container_width=True)
 
     for title, cols in LOT_GROUPS.items():
@@ -670,7 +704,7 @@ def render_stats():
                           index=num_cols.index("혼련물온도_평균") if "혼련물온도_평균" in num_cols else 0)
         yv = st.selectbox("Y 축", num_cols, key="sy",
                           index=num_cols.index("소지비중_평균") if "소지비중_평균" in num_cols else min(1, len(num_cols) - 1))
-        cv = st.selectbox("색 구분", ["(없음)", "연결상태", "표준shape", "배합"], key="sc")
+        cv = st.selectbox("색 구분", ["(없음)", "연결상태", "표준shape", "배합", "바인더유형"], key="sc")
         sub = f[[xv, yv] + ([] if cv == "(없음)" else [cv])].dropna()
         if not sub.empty:
             enc = dict(x=alt.X(f"{xv}:Q", scale=alt.Scale(zero=False)),
@@ -708,7 +742,7 @@ def render_stats():
     st.divider()
     st.markdown("#### 그룹별 비교")
     g1, g2 = st.columns(2)
-    by = g1.selectbox("그룹 기준", ["배합", "표준shape", "연결상태", "_월", "온습도_출처"], key="gb_by")
+    by = g1.selectbox("그룹 기준", ["배합", "바인더유형", "표준shape", "연결상태", "_월", "온습도_출처"], key="gb_by")
     metric = g2.selectbox("지표", [c for c in num_cols], key="gb_metric",
                           index=num_cols.index("소지비중_평균") if "소지비중_평균" in num_cols else 0)
     grp = (f.dropna(subset=[metric]).groupby(by)[metric]
@@ -901,14 +935,7 @@ def _verification_block():
 # 최종 합격/불합격 = G4 후공정(제품) 검사만. 그 이전 규격(소지비중=G3 성형검사,
 # 혼련물 입도, 원료 CFMG)은 최종 제품이 규격을 맞추도록 관리하는 "중간 관문"이며
 # 그 자체는 불량 정의가 아니다 — 중간 관문 이탈은 최종 불량의 원인·예보 변수로만 쓴다.
-#
-#   핵심 최종(물성)  : 부피비중·기공률·압축강도  (G4 로트 전수 커버)
-#   보조 최종        : 열간곡강도·제품화학(MgO·T.C·Al2O3·SiO2)  (커버리지 낮음 → 별도 대상)
-#   중간 관문        : 소지비중·혼련물 입도  (불량 아님)
-CORE_FINAL_SPECS = ["부피비중_평균", "기공률_평균", "압축강도_평균"]
-AUX_FINAL_SPECS = ["열간곡강도_평균", "제품_MgO_평균", "제품_TC_평균", "제품_Al2O3_평균", "제품_SiO2_평균"]
-GATE_SPECS = ["소지비중_평균", "혼련입도_2.80mm이상_평균",
-              "혼련입도_1.00mm이상_평균", "혼련입도_0.300mm이하_평균"]
+# 규격 3계층 상수(CORE_FINAL_SPECS / AUX_FINAL_SPECS / GATE_SPECS)는 파일 상단 정의.
 
 CAUSE_VARS = {
     "중간 검수 결과 (관문)": [
@@ -1238,6 +1265,33 @@ def render_defect():
                    "예보하는 신호. 카이제곱·p값은 쓰지 않음(건수·조건부 비율만).")
     else:
         st.caption("중간 관문 × 최종 판정 교차표를 만들 데이터가 없습니다.")
+
+    if "바인더유형" in f.columns:
+        st.markdown("**(a2) 바인더유형별 최종 불량률** &nbsp; <small>(최종 = 물성 3축 ② 재계산)</small>",
+                    unsafe_allow_html=True)
+        b_rows = []
+        for bt_ in ["일액형", "이액형", "혼재", "미상"]:
+            sel = (f["바인더유형"] == bt_) & core_judged
+            n = int(sel.sum())
+            if not n:
+                continue
+            bad = int((sel & core_defect).sum())
+            g4bad = int((sel & g4_defect).sum())
+            b_rows.append({"바인더유형": bt_, "최종검사 로트": n,
+                           "② 물성3축 불량": bad, "② 불량률(%)": round(bad / n * 100, 1),
+                           "① 원본 G4 불합격": g4bad, "① 불합격률(%)": round(g4bad / n * 100, 1)})
+        if b_rows:
+            bdf = pd.DataFrame(b_rows)
+            st.altair_chart(
+                alt.Chart(bdf).mark_bar().encode(
+                    x=alt.X("바인더유형:N", title=None),
+                    y=alt.Y("② 불량률(%):Q"),
+                    color=alt.Color("바인더유형:N", legend=None),
+                    tooltip=list(bdf.columns),
+                ).properties(height=200), use_container_width=True)
+            st.dataframe(bdf, hide_index=True, use_container_width=True)
+            st.caption("이액형(액상+파우더)은 로트 수가 적어 방향성만. 인과인지 특정 shape·용도군 교락인지는 불명 — "
+                       "통계분석 화면에서 바인더유형별 공정·품질 분포를 함께 볼 것.")
 
     st.markdown("**(b) 원본 G4 평가 ↔ 물성 3축 규격 재계산 불일치 로트**")
     disagree = both & (g4_defect != core_defect)
