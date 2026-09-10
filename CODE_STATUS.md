@@ -1,12 +1,12 @@
 # 현재 코드 상태
 
-기준 시점: 2026-09-10 (B7 혼련 #1·#2 믹서 + 배합-바인더 유형 연계)
+기준 시점: 2026-09-10 (모델 개선 B-1·B-2 + 조기 경보)
 
 ## 재사용 파이프라인 (Step 0~1)
 
 | 파일 | 역할 | 상태 |
 |---|---|---|
-| `run_pipeline.py` / `run_pipeline.ps1` | 해시확인→G1~G4→기상→입도→원료→건조로→통합Dataset(134열)→모델→검증→Excel | 완료. 27단계 PASS. **codex-runtime python 으로 실행**(sklearn), node mjs export 힙 8GB(혼련 4믹서 후 6GB 초과) |
+| `run_pipeline.py` / `run_pipeline.ps1` | 해시확인→G1~G4→기상→입도→원료→건조로→통합Dataset(134열)→모델→조기경보→검증→Excel | 완료. 28단계 PASS. **codex-runtime python 으로 실행**(sklearn), node mjs export 힙 8GB |
 | `analysis_pipeline/expansion_check.py` + `vocab_baseline.json` | 원본 갱신 사전점검(스키마 드리프트·행수·신규 범주값·shape·날씨 커버리지). `--write-baseline` 로 기준선 갱신 | 완료. 기간 확장 E3 에서 사용 |
 | `analysis_pipeline/knead_psd_feature_pipeline.py` + `schemas/knead_psd.json` + `verify_knead_psd.py` + `export_knead_psd.py` | 혼련물 입도(PSD) → 생산LotNo 단위 5관리점 특성. LotNo 없는 행 미연결 보존 | 완료. 검증 4항목 PASS. 혼련입도 연결 1,438/1,783 |
 | `analysis_pipeline/material_cfmg_feature_pipeline.py` + `schemas/material_cfmg.json` + `verify_material_cfmg.py` + `export_material_cfmg.py` | CFMG 원료 품질 → 원료 로트+등급 성적. 혼련 시각 이전 [t-90,t-30) 창 BOM 가중 대표값(build_lot_dataset) | 완료. 검증 4항목 PASS. 원료 연결 1,703/1,783 (96%). 통합 Dataset 112열 |
@@ -27,8 +27,9 @@
 | `dashboard/streamlit_app.py` | POC 대시보드 (이미지_1) + 라우터. 메뉴 7개(대시보드·Lot 조회·데이터 관리·통계 분석·품질 예측·불량 원인 분석·모델 성능·시스템 관리) | 완료. 포트 8502. Dataset + 모델 결과 + manifest 소비. "최적 조건 추천"만 준비 중. 품질 Trend 2분할, 품질 예측=joblib 정방향 what-if |
 | `dashboard/data_access.py` | 대시보드 데이터·모델 결과·manifest·해시·joblib 아티팩트 로드 | 완료. `run_paths()`·`read_source_hashes()`·`load_model_artifacts()` 추가 |
 | `run_dashboard.ps1` / `.claude/launch.json` | 대시보드 실행 | 완료 |
-| `analysis_pipeline/models/train_models.py` | 소지비중·부피비중·기공률·압축강도 회귀. CATEGORICAL = [배합, 바인더유형] | 완료. n=531/523. CV R² 소지비중 0.42 / 부피비중 0.35 / 기공률 0.43 / 압축강도 0.35. 홀드아웃 R² 소지비중 +0.06 / 부피비중 +0.28 / 기공률 +0.25 / 압축강도 **−0.27**. 바인더유형 importance 소지비중 8위, 나머지 하위(배합 one-hot이 대부분 포함) |
-| `analysis_pipeline/models/verify_models.py` | 결정성·구조 검증 | 완료. 8항목 PASS. 다중 범주형 대응 |
+| `analysis_pipeline/models/train_models.py` | 4개 회귀. **B-1**: CORE_NUMERIC 13개(응답·데이터상태·계절중복 제거), 배합 one-hot min_freq 15. **B-2**: estimator 5개(+Ridge_strong·ElasticNet), 선택 = 확장창 시간 홀드아웃 R², `generalizes` 플래그 | 완료. n=531/523. CV R² 0.30~0.42. **확장창 홀드아웃 R² 소지비중 +0.06(gen) / 부피비중 −0.03 / 기공률 +0.11(gen) / 압축강도 −0.16**. 회귀 4개 중 2개 미래 예측 불가 |
+| `analysis_pipeline/models/verify_models.py` | 결정성·구조 검증 | 완료. **10항목 PASS** (선택 기준·generalizes 검증 추가) |
+| `analysis_pipeline/models/early_warning.py` | 최종 불량(①∪②, 32/716) 분류. 관문 규칙 baseline vs Logistic(balanced). 위험 점수·관찰 목록 | 완료. 홀드아웃 recall@30% 0.55(규칙 0.45), PR-AUC 0.14, 확장창 불안정. **안전망 아님 — 검사 우선순위 참고용** |
 | `analysis_pipeline/SCHEMA.md` | 구조·갱신절차 문서 | 완료 |
 
 절차·시나리오는 [analysis_pipeline/SCHEMA.md](analysis_pipeline/SCHEMA.md).
@@ -64,8 +65,11 @@
 - ~~Step 1: 날씨 연계~~ 완료 (G1·G2 시점, 매칭율 100%, 독립 검증 PASS)
 - ~~Step 2: G3·G4 집계 + 통합 Dataset~~ 완료 (686행 × 81열, 10항목 검증 PASS, 필터 적용)
 - ~~Step 3: Streamlit 대시보드~~ 완료 (이미지_1, 포트 8502)
-- ~~Step 4: 기초 예측 모델~~ 완료 (CV R² 0.28~0.46, 8항목 검증 PASS, 대시보드 변수 중요도·Lot 예측 패널 연결)
-- **Step 5 (다음): 제조조건 최적화** (Control 변수 권장 범위). 모델 신뢰도 낮음 → 데이터·변수 보강 후 진행 여부 판단
+- ~~Step 4: 기초 예측 모델~~ 완료
+- ~~모델 개선 B-1·B-2~~ 완료 (feature 축소 + 확장창 홀드아웃 선택). **결과: 회귀 4개 중 2개 미래 예측 불가(`generalizes=false`), 나머지도 폴드별 불안정 → "공정 조건 → 정확한 품질 수치" 예측은 현 데이터로 불가 확정**
+- ~~조기 경보(분류)~~ 완료 (최종 불량 위험 점수·관찰 목록). recall@30% 0.55, 관문 규칙 대비 근소 우위, **안전망 아님**
+- **Step 5 (제조조건 최적화): 보류.** 회귀식 역산 = 노이즈 최적화. 데이터 크게 늘거나 DOE 나오면 재평가
+- **다음: 데이터 보강** (원료 실추적 연결·DOE·커버리지) 또는 **POC 1차 마무리**. 잔여 미연결 28개 조사, 미확정 규격 5개
 
 ## 알려진 미완료 사항
 

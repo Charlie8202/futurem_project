@@ -46,7 +46,7 @@ Excel 출력 스크립트는 이 경로의 `@oai/artifact-tool`을 사용한다.
 & 'C:\Users\user\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe' run_pipeline.py --config analysis_pipeline\config.json --allow-source-change
 ```
 
-해시 확인 → G2·G1 집계·검증 → 기상 연계 → G3·G4 → 입도·원료·건조로 → 통합 Dataset(134열, 바인더유형 포함) → 예측 모델 → 검증 → Excel → `outputs\run_<타임스탬프>\`. 27단계, 약 20분. node mjs export 힙 8GB. 상세는 [analysis_pipeline/SCHEMA.md](analysis_pipeline/SCHEMA.md).
+해시 확인 → G2·G1 집계·검증 → 기상 연계 → G3·G4 → 입도·원료·건조로 → 통합 Dataset(134열) → 예측 모델 → 조기 경보 → 검증 → Excel → `outputs\run_<타임스탬프>\`. 28단계, 약 20분. node mjs export 힙 8GB. 상세는 [analysis_pipeline/SCHEMA.md](analysis_pipeline/SCHEMA.md).
 
 원본이 정상 갱신되면 (순서):
 ```powershell
