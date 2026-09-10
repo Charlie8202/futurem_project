@@ -92,7 +92,8 @@ def main():
             continue
         spec = MODEL_SPECS[target]
         numeric = [c for c in spec["numeric"] if c in df.columns and c != target]
-        data = df[numeric + CATEGORICAL + [target, DATE_COL]].dropna(subset=numeric + [target])
+        categorical = [c for c in CATEGORICAL if c in df.columns]
+        data = df[numeric + categorical + [target, DATE_COL]].dropna(subset=numeric + [target])
         ordered = data.sort_values(DATE_COL, na_position="first")
         cut = int(len(ordered) * 0.8)
         exp_test_n = len(ordered) - cut

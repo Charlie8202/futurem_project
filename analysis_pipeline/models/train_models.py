@@ -37,7 +37,7 @@ NUMERIC_BASE = [
     # 원료(CFMG) 대표값 — 혼련 시각 이전 시간창 근사(ESTIMATED), 약 96% 로트에 존재
     "원료_MgO_가중", "원료_SiO2_가중", "원료_Fe2O3_가중",
 ]
-CATEGORICAL = ["배합"]
+CATEGORICAL = ["배합", "바인더유형"]
 DATE_COL = "생산시작"
 
 # 건조는 소지비중 측정(성형 직후) 이후 공정 → 소지비중 예측에 넣으면 시간 누출. Model B 전용.
@@ -91,33 +91,35 @@ def train_target(df: pd.DataFrame, target: str, spec: dict, artifact_dir: Path |
     from sklearn.model_selection import KFold, cross_val_predict
 
     numeric = [c for c in spec["numeric"] if c in df.columns and c != target]
-    cols = numeric + CATEGORICAL + [target, DATE_COL]
+    categorical = [c for c in CATEGORICAL if c in df.columns]
+    cols = numeric + categorical + [target, DATE_COL]
     data = df[cols].copy()
     data = data.dropna(subset=numeric + [target])
-    data[CATEGORICAL] = data[CATEGORICAL[0]].fillna("(미상)").to_frame()
+    for cc in categorical:
+        data[cc] = data[cc].replace("", pd.NA).fillna("(미상)")
     n = len(data)
     if n < 40:
         return {"skipped": f"학습 행 {n} < 40, 모델 생략"}
 
-    X = data[numeric + CATEGORICAL]
+    X = data[numeric + categorical]
     y = data[target].to_numpy(dtype=float)
     kf = KFold(n_splits=5, shuffle=True, random_state=RANDOM_STATE)
 
     comparison = []
     best_name, best_r2, best_pipe, best_oof = None, -1e9, None, None
     for name, est in _estimators().items():
-        pipe = _pipeline(est, numeric, CATEGORICAL)
+        pipe = _pipeline(est, numeric, categorical)
         oof = cross_val_predict(pipe, X, y, cv=kf)
         m = _metrics(y, oof)
         r2_folds = []
         for tr, te in kf.split(X):
-            p = _pipeline(dict(_estimators())[name], numeric, CATEGORICAL).fit(X.iloc[tr], y[tr])
+            p = _pipeline(dict(_estimators())[name], numeric, categorical).fit(X.iloc[tr], y[tr])
             r2_folds.append(_metrics(y[te], p.predict(X.iloc[te]))["R2"])
         m["R2_std"] = float(np.std(r2_folds))
         comparison.append({"model": name, **{k: round(v, 4) for k, v in m.items()}})
         if m["R2"] > best_r2:
             best_name, best_r2, best_oof = name, m["R2"], oof
-            best_pipe = _pipeline(dict(_estimators())[name], numeric, CATEGORICAL)
+            best_pipe = _pipeline(dict(_estimators())[name], numeric, categorical)
 
     # 시간순 홀드아웃 (최근 20%)
     ordered = data.sort_values(DATE_COL, na_position="first")
@@ -125,9 +127,9 @@ def train_target(df: pd.DataFrame, target: str, spec: dict, artifact_dir: Path |
     tr_idx, te_idx = ordered.index[:cut], ordered.index[cut:]
     holdout = {}
     if len(te_idx) >= 10:
-        hp = _pipeline(dict(_estimators())[best_name], numeric, CATEGORICAL)
-        hp.fit(data.loc[tr_idx, numeric + CATEGORICAL], data.loc[tr_idx, target].to_numpy(float))
-        pred_te = hp.predict(data.loc[te_idx, numeric + CATEGORICAL])
+        hp = _pipeline(dict(_estimators())[best_name], numeric, categorical)
+        hp.fit(data.loc[tr_idx, numeric + categorical], data.loc[tr_idx, target].to_numpy(float))
+        pred_te = hp.predict(data.loc[te_idx, numeric + categorical])
         holdout = {
             "n_test": len(te_idx),
             "cutoff_date": str(ordered.loc[te_idx, DATE_COL].min()),
@@ -139,7 +141,7 @@ def train_target(df: pd.DataFrame, target: str, spec: dict, artifact_dir: Path |
     perm = permutation_importance(best_pipe, X, y, n_repeats=10, random_state=RANDOM_STATE, scoring="r2")
     imp = sorted(
         [[str(f), float(perm.importances_mean[i]), float(perm.importances_std[i])]
-         for i, f in enumerate(numeric + CATEGORICAL)],
+         for i, f in enumerate(numeric + categorical)],
         key=lambda r: r[1], reverse=True,
     )
 
@@ -159,7 +161,7 @@ def train_target(df: pd.DataFrame, target: str, spec: dict, artifact_dir: Path |
         import joblib
         artifact_dir.mkdir(parents=True, exist_ok=True)
         joblib.dump(
-            {"pipeline": best_pipe, "numeric": numeric, "categorical": CATEGORICAL, "target": target},
+            {"pipeline": best_pipe, "numeric": numeric, "categorical": categorical, "target": target},
             artifact_dir / f"{target}.joblib",
         )
 
@@ -167,7 +169,7 @@ def train_target(df: pd.DataFrame, target: str, spec: dict, artifact_dir: Path |
         "label": spec["label"],
         "n_train": n,
         "features_numeric": numeric,
-        "features_categorical": CATEGORICAL,
+        "features_categorical": categorical,
         "model_comparison": comparison,
         "best_model": best_name,
         "cv": next(c for c in comparison if c["model"] == best_name),

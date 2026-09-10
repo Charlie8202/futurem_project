@@ -543,6 +543,43 @@ def main():
     checks.append(["검사행 곱 방지 (원본행수 보존)", "PASS" if ok else "FAIL",
                    f"G3 Dataset합 {g3_sum} / 원본 {raw_g3}; G4 {g4_sum} / {raw_g4}"])
 
+    # 8b. 바인더유형 매핑 재현 (배합코드 → 일액형/이액형, 별칭 96→9)
+    if "바인더유형" in H and "binder_type" in cfg.get("sources", {}):
+        bfiles = core_config.source_files(cfg, "binder_type")
+        if bfiles:
+            bschema = core_config.load_schema("binder_type")
+            btable = core_sources.load_xlsx(bfiles[0], bschema, log=lambda m: None)
+            bri, bbi = btable.index("recipe_code"), btable.index("binder_type")
+            bmap = {}
+            for _, br in btable.iter_rows():
+                c, t = core_sources.norm(br[bri]), core_sources.norm(br[bbi])
+                if c and t:
+                    bmap[c] = t
+            aliases = {"96": "9"}
+
+            def _cls(recipe):
+                s = (recipe or "").strip()
+                if not s:
+                    return "미상"
+                toks = [aliases.get(x.strip(), x.strip()) for x in s.split("|") if x.strip()]
+                ts = {bmap.get(x) for x in toks}
+                if None in ts:
+                    return "미매핑"
+                if ts == {"일액형"}:
+                    return "일액형"
+                if ts == {"이액형"}:
+                    return "이액형"
+                return "혼재"
+
+            bbad = [(r[H["로트번호"]], r[H["표준shape"]], r[H["배합"]], r[H["바인더유형"]])
+                    for r in data["dataset"] if _cls(r[H["배합"]]) != r[H["바인더유형"]]]
+            dist = {}
+            for r in data["dataset"]:
+                dist[r[H["바인더유형"]]] = dist.get(r[H["바인더유형"]], 0) + 1
+            checks.append(["바인더유형 매핑 재현 (배합코드→유형, 별칭 96→9)",
+                           "PASS" if not bbad else "FAIL",
+                           f"전 행 일치 · 분포 {dist}" if not bbad else f"불일치 {bbad[:3]}"])
+
     # 9. 연결상태·품질점수 범위
     bad = []
     for r in data["dataset"]:

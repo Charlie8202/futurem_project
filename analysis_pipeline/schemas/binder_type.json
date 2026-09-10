@@ -1,0 +1,15 @@
+{
+  "name": "binder_type",
+  "kind": "xlsx",
+  "sheet": null,
+  "header_rows": [1],
+  "data_start_row": 2,
+  "min_columns": 5,
+  "description": "배합코드 → 바인더 유형 정적 매핑. 일액형=액상 1종, 이액형=액상+파우더. 전부 M-25FR·불소성. build_lot_dataset 이 배합 필드를 이 표로 분류해 '바인더유형' 컬럼(일액형/이액형/혼재/미상/미매핑)을 만든다. 배합코드 별칭: 96→9 (입력 오타, 2026-09-10 사용자 확인).",
+  "roles": {
+    "recipe_code": { "header": "배합코드", "expected_index": 4 },
+    "binder_type": { "header": "원료코드", "expected_index": 1 },
+    "product":     { "header": "재질코드", "expected_index": 2, "required": false }
+  },
+  "assert_headers": ["원료코드", "배합코드"]
+}

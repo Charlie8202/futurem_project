@@ -45,6 +45,47 @@ MAT_ATTRS = MAT_CHEM + MAT_PHYS
 DRY_HOURS = 24
 DRY_ZONES = ["TI01", "TI02", "TI03", "TI04", "TI05", "TI06"]
 
+# 배합코드 → 바인더 유형 (schemas/binder_type.json 매핑). 배합 필드는 " | " 로 여러 코드가
+# 결합될 수 있어 토큰별로 분류한 뒤 합친다.
+RECIPE_ALIASES = {"96": "9"}  # 입력 오타 (2026-09-10 사용자 확인)
+
+
+def load_binder_map(cfg):
+    """config.sources.binder_type 파일 → {배합코드: 바인더유형}. 없으면 {}."""
+    if "binder_type" not in cfg.get("sources", {}):
+        return {}
+    files = core_config.source_files(cfg, "binder_type")
+    if not files:
+        return {}
+    schema = core_config.load_schema("binder_type")
+    table = core_sources.load_xlsx(files[0], schema, log=lambda m: None)
+    ri, bi = table.index("recipe_code"), table.index("binder_type")
+    out = {}
+    for _, row in table.iter_rows():
+        code = core_sources.norm(row[ri])
+        btype = core_sources.norm(row[bi])
+        if code and btype:
+            out[code] = btype
+    return out
+
+
+def classify_binder(recipe, bmap):
+    """배합 문자열(" | " 결합 가능) → 일액형 / 이액형 / 혼재 / 미상 / 미매핑."""
+    r = (recipe or "").strip()
+    if not r:
+        return "미상"
+    if not bmap:
+        return ""
+    toks = [RECIPE_ALIASES.get(t.strip(), t.strip()) for t in r.split("|") if t.strip()]
+    types = {bmap.get(t) for t in toks}
+    if None in types:
+        return "미매핑"
+    if types == {"일액형"}:
+        return "일액형"
+    if types == {"이액형"}:
+        return "이액형"
+    return "혼재"
+
 
 def as_dt(v):
     if v in (None, ""):
@@ -410,7 +451,7 @@ def quality_scores(row_get, links_count, has):
 # ---------------------------------------------------------------------------
 
 DATASET_HEADERS = [
-    "로트번호", "표준shape", "재질", "배합",
+    "로트번호", "표준shape", "재질", "배합", "바인더유형",
     "G1연결", "G2연결", "G3연결", "G4연결", "연결그룹수", "연결상태", "4그룹완비",
     "데이터품질점수", "품질_Traceability", "품질_Completeness", "품질_Consistency", "품질_Timeliness",
     # 혼련
@@ -472,6 +513,7 @@ def build(cfg, g1, g2, g3, g4, wx, kp=None, mc=None, dr=None):
     KP = knead_psd_by_lot(kp) if kp else {}
     MC = material_cfmg_by_grade(mc) if mc else None
     DR = dry_furnace_by_hour(dr) if dr else None
+    BMAP = load_binder_map(cfg)
     mat_cache: dict = {}
 
     keys = sorted(set(G2) | set(G3) | set(G4))
@@ -500,10 +542,12 @@ def build(cfg, g1, g2, g3, g4, wx, kp=None, mc=None, dr=None):
         src = ("MEASURED" if temp_meas is not None else
                "ESTIMATED" if temp_est is not None else "MISSING")
 
+        recipe_val = (g3e["G3배합코드"] if g3e else "") or (g4e["G4배합명"] if g4e else "")
         record = {
             "로트번호": lot, "표준shape": shape,
             "재질": " | ".join(sorted(g2e["재질"])) if g2e else "M-25FR",
-            "배합": (g3e["G3배합코드"] if g3e else "") or (g4e["G4배합명"] if g4e else ""),
+            "배합": recipe_val,
+            "바인더유형": classify_binder(recipe_val, BMAP),
             "G1연결": "Y" if has_g1 else "N", "G2연결": "Y" if has_g2 else "N",
             "G3연결": "Y" if has_g3 else "N", "G4연결": "Y" if has_g4 else "N",
             "연결그룹수": links, "연결상태": state,
@@ -722,6 +766,7 @@ def main():
             ["원료(CFMG)", "투입 이력 없음 → 혼련 시각 t(없으면 생산시작·G3채취) 의 [t-90일, t-30일) 창에서 등급별 평균 → Σ(BOM비율×등급평균). 비율 5-3:0.15·3-1:0.30·1-:0.30·M:0.03, 흑연 0.19는 미정규화(합0.78). 대표값은 '배합 기여분'이지 원료 순도 아님(예: MgO≈76)"],
             ["건조로 온도", "로트+shape 의 [생산종료(없으면 G3최초채취), +24h] 창에서 존별 평균 6개(TI-01~06) + 피크(존 평균 최댓값) + 전체평균. 연속(터널)식이라 여러 로트가 시각 공유. 불소성 제품이라 소성 공정 없음 — 건조가 성형 후 유일한 열처리"],
             ["제품 화학성분", "G4 성분 블록의 로트+shape 평균. 실측 있는 6개(MgO·T.C·Al2O3·SiO2·CaO·Fe2O3)만. 규격(MgO≥68.8·T.C≥16.2·Al2O3 3~9·SiO2≤1.2)은 quality_specs.json 참조. 계획 배합 대비 실제 원료 투입 오차 점검용"],
+            ["바인더유형", "배합코드를 1_혼련_배합_바인더.xlsx(정적 매핑)로 분류: 일액형(액상 1종)·이액형(액상+파우더)·혼재(배합 결합이 두 유형 걸침)·미상(배합 공란)·미매핑. 별칭 96→9(입력 오타). 배합 필드는 원본대로 보존"],
             ["데이터품질점수", "Traceability·Completeness·Consistency·Timeliness 4축 평균(0~100)"],
             ["Traceability", "연결된 그룹 수 / 4"],
             ["Completeness", "핵심 10개 지표 중 값이 있는 비율"],
@@ -743,6 +788,7 @@ def main():
             "원료_연결": sum(1 for r in kept if r["원료연결"] == "Y"),
             "건조로_연결": sum(1 for r in kept if r["건조로연결"] == "Y"),
             "제품화학_있음": sum(1 for r in kept if r["제품_MgO_평균"] is not None),
+            "바인더유형": dict(Counter(r["바인더유형"] for r in kept)),
         },
     }
     output = Path(args.output_json)

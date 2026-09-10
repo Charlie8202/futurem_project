@@ -78,7 +78,7 @@ def main():
     # 0. 원본 해시 확인 -----------------------------------------------------
     source_files = []
     for key in ("group1", "group2", "group3", "group4", "weather",
-                "knead_psd", "material_cfmg", "dry_furnace"):
+                "knead_psd", "material_cfmg", "dry_furnace", "binder_type"):
         if key in cfg["sources"]:
             source_files.extend(core_config.source_files(cfg, key))
     ok, report = hashing.check_sources(
