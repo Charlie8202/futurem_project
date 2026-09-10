@@ -3,8 +3,8 @@
 통합 Dataset(analysis_dataset.json) + 예측 모델 결과(model_results.json) +
 실행 매니페스트(manifest.json) 만 읽어 화면을 렌더한다. 원본 재접근·외부 전송 없음.
 
-구현된 메뉴: 대시보드 · Lot 조회 · 데이터 관리 · 통계 분석 · 모델 성능 · 시스템 관리
-준비 중  : 품질 예측(대화형) · 불량 원인 분석 · 최적 조건 추천
+구현된 메뉴: 대시보드 · Lot 조회 · 데이터 관리 · 통계 분석 · 불량 원인 분석 · 모델 성능 · 시스템 관리
+준비 중  : 품질 예측(대화형) · 최적 조건 추천
 
 실행:  streamlit run dashboard/streamlit_app.py   (또는 run_dashboard.ps1, 포트 8502)
 """
@@ -858,13 +858,420 @@ def _verification_block():
                  hide_index=True, use_container_width=True)
 
 
+# ================================================================ 불량 원인 분석
+#
+# 최종 합격/불합격 = G4 후공정(제품) 검사만. 그 이전 규격(소지비중=G3 성형검사,
+# 혼련물 입도, 원료 CFMG)은 최종 제품이 규격을 맞추도록 관리하는 "중간 관문"이며
+# 그 자체는 불량 정의가 아니다 — 중간 관문 이탈은 최종 불량의 원인·예보 변수로만 쓴다.
+#
+#   핵심 최종(물성)  : 부피비중·기공률·압축강도  (G4 로트 전수 커버)
+#   보조 최종        : 열간곡강도·제품화학(MgO·T.C·Al2O3·SiO2)  (커버리지 낮음 → 별도 대상)
+#   중간 관문        : 소지비중·혼련물 입도  (불량 아님)
+CORE_FINAL_SPECS = ["부피비중_평균", "기공률_평균", "압축강도_평균"]
+AUX_FINAL_SPECS = ["열간곡강도_평균", "제품_MgO_평균", "제품_TC_평균", "제품_Al2O3_평균", "제품_SiO2_평균"]
+GATE_SPECS = ["소지비중_평균", "혼련입도_2.80mm이상_평균",
+              "혼련입도_1.00mm이상_평균", "혼련입도_0.300mm이하_평균"]
+
+CAUSE_VARS = {
+    "중간 검수 결과 (관문)": [
+        "소지비중_평균", "소지비중_규격이탈",
+        "입도_2.80mm_규격이탈", "입도_1.00mm_규격이탈", "입도_0.300mm_규격이탈",
+    ],
+    "혼련 (G1)": [
+        "혼련물온도_평균", "총혼련시간_평균초", "Mixer모터전류_평균", "바인더온도_평균",
+        "원료투입_소요시간_평균", "액상투입_소요시간_평균",
+    ],
+    "성형 (G2)": [
+        "고압측정_평균", "진공도_평균", "성형치수_평균", "충진깊이_평균", "성형시간_평균",
+        "NG구분기록률", "전체0행수", "소지부피_평균",
+    ],
+    "혼련물 입도 (PSD)": [
+        "혼련입도_3.35mm이상_평균", "혼련입도_2.80mm이상_평균", "혼련입도_1.00mm이상_평균",
+        "혼련입도_0.300mm이하_평균", "혼련입도_0.075mm이하_평균",
+    ],
+    "원료 (CFMG · BOM 가중)": [
+        "원료_MgO_가중", "원료_SiO2_가중", "원료_CaO_가중", "원료_Fe2O3_가중",
+        "원료_Al2O3_가중", "원료_부피비중_가중",
+    ],
+    "건조로": [
+        "건조로_TI01_평균", "건조로_TI02_평균", "건조로_TI03_평균", "건조로_TI04_평균",
+        "건조로_TI05_평균", "건조로_TI06_평균", "건조로_피크_평균", "건조로_전체_평균",
+    ],
+    "공장 환경 / 기상": [
+        "공장온도_종합", "공장습도_종합", "성형_기온_평균", "성형_습도_평균",
+        "성형_이슬점_평균", "혼련_기온_평균", "혼련_습도_평균",
+    ],
+}
+ALL_CAUSE_VARS = [c for group in CAUSE_VARS.values() for c in group]
+
+
+def _short(c):
+    return (str(c).replace("_평균", "").replace("혼련입도_", "입도 ")
+            .replace("_종합", "").replace("_가중", "(원료)"))
+
+
+def _col0(frame, name):
+    """수치 컬럼을 0 결측으로 가져온다 (없으면 전부 0)."""
+    if name in frame.columns:
+        return pd.to_numeric(frame[name], errors="coerce").fillna(0)
+    return pd.Series(0.0, index=frame.index)
+
+
+def _g4_eval_masks(frame):
+    """① 원본 G4 후공정 검사 평가 기준 (판정가능, 불합격) 마스크. G3 평가는 최종 아님."""
+    judged = _col0(frame, "G4검사행수") > 0
+    defect = (_col0(frame, "G4불합격건수") > 0) & judged
+    return judged, defect
+
+
+def _spec_group_masks(frame, fields):
+    """지정한 규격 묶음의 ② 재계산 (판정가능, 이탈, 판정표) 반환."""
+    cols = [c for c in fields if c in SPECS and c in frame.columns]
+    if not cols:
+        empty = pd.Series(False, index=frame.index)
+        return empty, empty, pd.DataFrame(index=frame.index)
+    verd = pd.DataFrame(
+        {c: frame[c].map(lambda v, sp=SPECS[c]: spec_verdict(v, sp)) for c in cols},
+        index=frame.index)
+    judged = (verd != "미상").any(axis=1)
+    defect = (verd == "이탈").any(axis=1) & judged
+    return judged, defect, verd
+
+
+def _gate_flag(frame, field):
+    """중간 관문 규격 이탈 여부 → 1.0(이탈) / 0.0(적합) / NaN(값없음)."""
+    if field not in SPECS or field not in frame.columns:
+        return pd.Series(float("nan"), index=frame.index)
+    sp = SPECS[field]
+    return frame[field].map(lambda v: spec_verdict(v, sp)).map({"이탈": 1.0, "적합": 0.0})
+
+
+def _smd_table(frame, ok_mask, bad_mask, cols, min_n=5):
+    """적합·불량 두 그룹의 변수별 요약 + 표준화 평균차 d (|d| 내림차순)."""
+    a, b = frame[ok_mask], frame[bad_mask]
+    rows = []
+    for c in cols:
+        if c not in frame.columns:
+            continue
+        av, bv = a[c].dropna(), b[c].dropna()
+        if len(av) < min_n or len(bv) < min_n:
+            continue
+        na, nb = len(av), len(bv)
+        va, vb = av.var(ddof=1), bv.var(ddof=1)
+        pooled = (((na - 1) * va + (nb - 1) * vb) / (na + nb - 2)) ** 0.5
+        d = (bv.mean() - av.mean()) / pooled if pooled and pooled == pooled and pooled > 0 else float("nan")
+        rows.append({
+            "변수": c, "적합 n": na, "적합 평균": av.mean(), "적합 중앙값": av.median(),
+            "불량 n": nb, "불량 평균": bv.mean(), "불량 중앙값": bv.median(),
+            "표준화 평균차 d": d,
+        })
+    t = pd.DataFrame(rows)
+    if not t.empty:
+        t = (t.assign(_abs=t["표준화 평균차 d"].abs())
+             .sort_values("_abs", ascending=False).drop(columns="_abs"))
+    return t
+
+
+def _spec_break_rows(frame, fields, tier):
+    rows = []
+    for field_ in fields:
+        if field_ not in SPECS or field_ not in frame.columns:
+            continue
+        sp = SPECS[field_]
+        vv = frame[field_].dropna()
+        if vv.empty:
+            continue
+        vd = vv.map(lambda v, s=sp: spec_verdict(v, s))
+        n = len(vv)
+        dev = int((vd == "이탈").sum())
+        lo, hi = sp.get("min"), sp.get("max")
+        under = int((vv < lo).sum()) if lo is not None else 0
+        over = int((vv > hi).sum()) if hi is not None else 0
+        rows.append({"계층": tier, "지표": _short(field_), "규격": spec_label(sp),
+                     "판정대상": n, "이탈": dev, "이탈률(%)": round(dev / n * 100, 1),
+                     "하한미달": under, "상한초과": over})
+    return rows
+
+
+def render_defect():
+    st.title("불량 원인 분석")
+    st.caption("**최종 불량 = G4 후공정(제품) 검사 기준**(핵심: 부피비중·기공률·압축강도). "
+               "소지비중·혼련물 입도 등 이전 공정 규격은 최종 판정이 아니라 **중간 관문**이며, "
+               "여기서는 최종 불량의 원인·예보 변수로만 다룬다. "
+               "기술통계 비교이며 인과관계 추정이 아니다.")
+
+    g4_judged, g4_defect = _g4_eval_masks(f)
+    core_judged, core_defect, core_verd = _spec_group_masks(f, CORE_FINAL_SPECS)
+    aux_judged, aux_defect, aux_verd = _spec_group_masks(f, AUX_FINAL_SPECS)
+    n_no_g4 = int((~g4_judged).sum())
+
+    # ---- Panel 1: 최종 불량 개요
+    st.markdown("#### 최종 불량 개요 &nbsp; <small>(G4 후공정 검사)</small>", unsafe_allow_html=True)
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("최종검사 대상 Lot·shape", f"{int(g4_judged.sum()):,}",
+              help=f"필터 결과 {len(f):,} 중 G4 검사 기록 있는 로트. "
+                   f"G4 미검사 {n_no_g4:,} 개는 최종 판정 불가로 제외.")
+    ej, ed = int(g4_judged.sum()), int(g4_defect.sum())
+    k2.metric("① 원본 G4 평가 불합격", f"{ed:,} / {ej:,}",
+              help=f"{ed / ej * 100:.1f} %" if ej else "판정 대상 없음")
+    sj, sd = int(core_judged.sum()), int(core_defect.sum())
+    k3.metric("② 규격 재계산 불량 (물성 3축)", f"{sd:,} / {sj:,}",
+              help=f"{sd / sj * 100:.1f} % · 부피비중·기공률·압축강도" if sj else "판정 대상 없음")
+    both = g4_judged & core_judged
+    union_defect = (g4_defect | core_defect) & (g4_judged | core_judged)
+    uj = int((g4_judged | core_judged).sum())
+    ud = int(union_defect.sum())
+    k4.metric("① 또는 ② 불량", f"{ud:,} / {uj:,}",
+              help=f"{ud / uj * 100:.1f} %" if uj else "판정 대상 없음")
+
+    if both.any():
+        disagree = both & (g4_defect != core_defect)
+        st.caption(f"① · ② 모두 판정 가능한 로트 {int(both.sum()):,} 개 중 "
+                   f"**두 기준이 엇갈리는 로트 {int(disagree.sum()):,} 개**(한쪽만 불량) — 아래 4번 패널.")
+
+    aux_rows = _spec_break_rows(f, AUX_FINAL_SPECS, "보조 최종")
+    if aux_rows:
+        st.markdown("<small>보조 최종 규격 (커버리지 낮음 · 패널 3에서 개별 대상 선택 가능)</small>",
+                    unsafe_allow_html=True)
+        at = pd.DataFrame(aux_rows)[["지표", "규격", "판정대상", "이탈", "이탈률(%)"]]
+        st.dataframe(at, hide_index=True, use_container_width=True)
+    st.divider()
+
+    # ---- Panel 2: 규격 이탈 분해 (3계층)
+    st.markdown("#### 규격 이탈 분해 &nbsp; <small>(핵심 최종 · 보조 최종 · 중간 관문)</small>",
+                unsafe_allow_html=True)
+    rows = (_spec_break_rows(f, CORE_FINAL_SPECS, "핵심 최종(물성)")
+            + _spec_break_rows(f, AUX_FINAL_SPECS, "보조 최종")
+            + _spec_break_rows(f, GATE_SPECS, "중간 관문"))
+    if rows:
+        dt = pd.DataFrame(rows)
+        tier_order = ["핵심 최종(물성)", "보조 최종", "중간 관문"]
+        dt["계층"] = pd.Categorical(dt["계층"], tier_order, ordered=True)
+        dt = dt.sort_values(["계층", "이탈률(%)"], ascending=[True, False])
+        st.altair_chart(
+            alt.Chart(dt).mark_bar().encode(
+                x=alt.X("이탈률(%):Q", scale=alt.Scale(domain=[0, 100])),
+                y=alt.Y("지표:N", title=None, sort=None),
+                color=alt.Color("계층:N", scale=alt.Scale(
+                    domain=tier_order, range=["#d1495b", "#edae49", "#66a182"]), title=None),
+                tooltip=["계층", "지표", "규격", "판정대상", "이탈", "이탈률(%)", "하한미달", "상한초과"],
+            ).properties(height=max(140, 26 * len(dt))), use_container_width=True)
+        st.dataframe(dt, hide_index=True, use_container_width=True)
+        st.caption("이탈률 = 규격 밖 로트 / 값이 있는 로트. 판정대상 n 이 계층·지표마다 다르다 "
+                   "(물성 3축은 G4 전수, 보조·중간은 부분 커버). "
+                   "**중간 관문 이탈은 불량이 아니라 관문 이탈**이다.")
+    else:
+        st.caption("규격 판정할 데이터가 없습니다 (필터 확인).")
+    st.divider()
+
+    # ---- Panel 3: 적합 vs 불량 변수 비교
+    st.markdown("#### 적합 vs 불량 로트의 변수 비교")
+
+    # 중간 관문 이탈 플래그를 원인 후보 변수로 편입
+    fx = f.copy()
+    fx["소지비중_규격이탈"] = _gate_flag(f, "소지비중_평균")
+    fx["입도_2.80mm_규격이탈"] = _gate_flag(f, "혼련입도_2.80mm이상_평균")
+    fx["입도_1.00mm_규격이탈"] = _gate_flag(f, "혼련입도_1.00mm이상_평균")
+    fx["입도_0.300mm_규격이탈"] = _gate_flag(f, "혼련입도_0.300mm이하_평균")
+
+    aux_present = [(s, int(fx[s].notna().sum())) for s in AUX_FINAL_SPECS if s in fx.columns]
+    core_opts = ["최종 불량 (물성 3축 통합)", "부피비중", "기공률", "압축강도"]
+    aux_opts = [f"{_short(s)} (n={n})" for s, n in aux_present]
+    aux_field_by_label = {f"{_short(s)} (n={n})": s for s, n in aux_present}
+
+    c1, c2, c3 = st.columns([2, 2, 1])
+    basis = c1.selectbox("최종 불량 기준", ["② 규격 재계산 (물성 3축)", "① 원본 G4 평가", "① 또는 ② (통합)"],
+                         key="dfx_basis")
+    scope = c2.selectbox("분석 대상", core_opts + aux_opts, key="dfx_scope",
+                         help="'최종 불량 (물성 3축 통합)' 은 위 기준을 따르고, 개별 항목은 ② 규격 재계산 기준")
+    min_n = int(c3.number_input("그룹 최소 n", 3, 50, 5, key="dfx_minn"))
+    include_aux = st.checkbox("보조 규격(열간곡강도·제품화학) 이탈도 '최종 불량 통합'에 포함", value=False,
+                              key="dfx_incaux")
+
+    if scope == "최종 불량 (물성 3축 통합)":
+        if basis == "① 원본 G4 평가":
+            base_judged, bad_mask = g4_judged, g4_defect
+        elif basis == "② 규격 재계산 (물성 3축)":
+            base_judged, bad_mask = core_judged, core_defect
+        else:
+            base_judged = g4_judged | core_judged
+            bad_mask = (g4_defect | core_defect) & base_judged
+        if include_aux:
+            base_judged = base_judged | aux_judged
+            bad_mask = (bad_mask | aux_defect) & base_judged
+        ok_mask = base_judged & ~bad_mask
+        bad_label = "불량"
+        st.caption("적합 = 최종검사 판정 가능하면서 불량 아님. "
+                   + ("보조 규격 이탈도 불량에 포함됨." if include_aux else ""))
+    elif scope in ("부피비중", "기공률", "압축강도"):
+        field_ = scope + "_평균"
+        sp = SPECS[field_]
+        vd = f[field_].map(lambda v, s=sp: spec_verdict(v, s))
+        ok_mask, bad_mask = vd == "적합", vd == "이탈"
+        bad_label = f"{scope} 이탈"
+        st.caption(f"규격 {spec_label(sp)} {sp.get('unit', '')} · ② 규격 재계산 기준.")
+    else:
+        field_ = aux_field_by_label[scope]
+        sp = SPECS[field_]
+        vd = f[field_].map(lambda v, s=sp: spec_verdict(v, s))
+        ok_mask, bad_mask = vd == "적합", vd == "이탈"
+        bad_label = f"{_short(field_)} 이탈"
+        st.caption(f"**보조 최종 규격** {spec_label(sp)} {sp.get('unit', '')} · "
+                   f"커버리지 {int(f[field_].notna().sum()):,} / {int(g4_judged.sum()):,} — 소표본 주의.")
+
+    n_ok, n_bad = int(ok_mask.sum()), int(bad_mask.sum())
+    st.write(f"적합 **{n_ok:,}** · {bad_label} **{n_bad:,}**")
+    if n_ok >= min_n and n_bad >= min_n:
+        smd = _smd_table(fx, ok_mask, bad_mask, ALL_CAUSE_VARS, min_n=min_n)
+        if not smd.empty:
+            chart = smd.head(15).copy()
+            chart["변수라벨"] = chart["변수"].map(_short)
+            st.altair_chart(
+                alt.Chart(chart).mark_bar().encode(
+                    x=alt.X("표준화 평균차 d:Q", title="표준화 평균차 d = (불량 − 적합) / 합동표준편차"),
+                    y=alt.Y("변수라벨:N", title=None, sort="-x"),
+                    color=alt.Color("표준화 평균차 d:Q",
+                                    scale=alt.Scale(scheme="blueorange", domain=[-1.5, 1.5]), legend=None),
+                    tooltip=["변수", "적합 n", alt.Tooltip("적합 평균:Q", format=".3g"),
+                             "불량 n", alt.Tooltip("불량 평균:Q", format=".3g"),
+                             alt.Tooltip("표준화 평균차 d:Q", format=".2f")],
+                ).properties(height=max(150, 24 * len(chart))), use_container_width=True)
+            show = smd.copy()
+            for cc in ["적합 평균", "적합 중앙값", "불량 평균", "불량 중앙값", "표준화 평균차 d"]:
+                show[cc] = show[cc].map(lambda x: round(x, 4) if pd.notna(x) else x)
+            st.dataframe(show, hide_index=True, use_container_width=True)
+            st.caption("표준화 평균차 d = (불량 평균 − 적합 평균) / 합동표준편차. |d| 큰 순. "
+                       "d>0 이면 불량 로트에서 그 변수가 더 높다. `_규격이탈` 은 0/1 플래그(1=관문 이탈). "
+                       "**p값·가설검정 없음** — 효과크기 기술통계. 변수마다 값이 있는 로트만 비교. 소표본 주의.")
+
+            pick = st.selectbox("분포 비교할 변수", smd["변수"].tolist(), key="dfx_dist")
+            dd = pd.concat([
+                pd.DataFrame({"값": fx.loc[ok_mask, pick].dropna(), "그룹": "적합"}),
+                pd.DataFrame({"값": fx.loc[bad_mask, pick].dropna(), "그룹": bad_label}),
+            ])
+            if not dd.empty:
+                st.altair_chart(
+                    alt.Chart(dd).mark_bar(opacity=0.55).encode(
+                        x=alt.X("값:Q", bin=alt.Bin(maxbins=30), title=pick),
+                        y=alt.Y("count()", stack=None, title="건수"),
+                        color=alt.Color("그룹:N", title=None),
+                    ).properties(height=240), use_container_width=True)
+                st.caption("겹친 히스토그램(반투명). 표본 수가 다르므로 높이보다 분포 위치·폭을 본다.")
+        else:
+            st.caption("두 그룹 모두에서 최소 n 이상인 비교 변수가 없습니다.")
+    else:
+        st.warning(f"그룹 표본이 부족합니다 (적합 {n_ok}, {bad_label} {n_bad}; 각 {min_n} 이상 필요). "
+                   "필터를 넓히거나 다른 대상을 선택하세요.")
+    st.divider()
+
+    # ---- Panel 4: 중간 관문 ↔ 최종 판정 교차 분석
+    st.markdown("#### 중간 관문 ↔ 최종 판정 교차 분석")
+
+    final_ok = core_judged & ~core_defect  # 최종 합격 (물성 3축)
+    st.markdown("**(a) 중간 관문 상태별 최종 불량률** &nbsp; <small>(최종 = 물성 3축 ② 재계산)</small>",
+                unsafe_allow_html=True)
+    gate_rows = []
+    for field_ in GATE_SPECS:
+        if field_ not in SPECS or field_ not in f.columns:
+            continue
+        sp = SPECS[field_]
+        gv = f[field_].map(lambda v, s=sp: spec_verdict(v, s))
+        for state, gm in [("관문 적합", gv == "적합"), ("관문 이탈", gv == "이탈")]:
+            sel = gm & core_judged
+            n = int(sel.sum())
+            if not n:
+                continue
+            bad = int((sel & core_defect).sum())
+            gate_rows.append({"중간 관문": _short(field_), "관문 상태": state, "로트수": n,
+                              "최종 불량": bad, "최종 불량률(%)": round(bad / n * 100, 1)})
+    if gate_rows:
+        gt = pd.DataFrame(gate_rows)
+        st.altair_chart(
+            alt.Chart(gt).mark_bar().encode(
+                x=alt.X("중간 관문:N", title=None),
+                xOffset="관문 상태:N",
+                y=alt.Y("최종 불량률(%):Q"),
+                color=alt.Color("관문 상태:N", scale=alt.Scale(
+                    domain=["관문 적합", "관문 이탈"], range=["#66a182", "#d1495b"]), title=None),
+                tooltip=["중간 관문", "관문 상태", "로트수", "최종 불량", "최종 불량률(%)"],
+            ).properties(height=240), use_container_width=True)
+        st.dataframe(gt, hide_index=True, use_container_width=True)
+        st.caption("관문 이탈 로트의 최종 불량률이 관문 적합 로트보다 높으면, 그 관문이 최종 품질을 "
+                   "예보하는 신호. 카이제곱·p값은 쓰지 않음(건수·조건부 비율만).")
+    else:
+        st.caption("중간 관문 × 최종 판정 교차표를 만들 데이터가 없습니다.")
+
+    st.markdown("**(b) 원본 G4 평가 ↔ 물성 3축 규격 재계산 불일치 로트**")
+    disagree = both & (g4_defect != core_defect)
+    if disagree.any():
+        sub = f[disagree].copy()
+        ev_d, sp_d = g4_defect[disagree], core_defect[disagree]
+
+        def _dev_items(idx):
+            if idx not in core_verd.index:
+                return "—"
+            r = core_verd.loc[idx]
+            hit = [_short(c) for c in r.index if r[c] == "이탈"]
+            return ", ".join(hit) if hit else "—"
+
+        out = pd.DataFrame({
+            "로트번호": sub["로트번호"], "shape": sub["표준shape"], "배합": sub["배합"],
+            "연결상태": sub["연결상태"], "G4불합격": sub["G4불합격건수"],
+            "① 원본 G4평가": ev_d.map({True: "불합격 기록", False: "합격"}),
+            "② 물성 3축": sp_d.map({True: "이탈", False: "적합"}),
+            "이탈 항목": [_dev_items(i) for i in sub.index],
+        })
+        m1 = out["① 원본 G4평가"].eq("합격") & out["② 물성 3축"].eq("이탈")
+        m2 = out["① 원본 G4평가"].eq("불합격 기록") & out["② 물성 3축"].eq("적합")
+        cc1, cc2 = st.columns(2)
+        cc1.metric("원본 합격 · 물성 규격 이탈", int(m1.sum()))
+        cc2.metric("원본 불합격 기록 · 물성 규격 적합", int(m2.sum()))
+        st.dataframe(out.sort_values(["① 원본 G4평가", "로트번호"]), hide_index=True, use_container_width=True)
+        st.caption("① 은 G4 원본 `평가` 불합격 기록 유무(NG·재검사 아님), ② 는 물성 3축 규격 재계산. "
+                   "엇갈림은 규격 항목 범위·측정 편차에서 올 수 있다. 원본 값은 그대로 두고 재계산을 병기.")
+    else:
+        st.caption("두 기준이 모두 판정 가능하면서 엇갈리는 로트가 없습니다 (또는 판정 대상 부족).")
+
+    if aux_judged.any() and core_judged.any():
+        st.markdown("**(c) 보조 규격 이탈 ↔ 물성 3축 최종 불량 겹침**")
+        ov_rows = []
+        for field_ in AUX_FINAL_SPECS:
+            if field_ not in SPECS or field_ not in f.columns:
+                continue
+            sp = SPECS[field_]
+            av = f[field_].map(lambda v, s=sp: spec_verdict(v, s))
+            sel = (av == "이탈") & core_judged
+            n = int(sel.sum())
+            if not n:
+                continue
+            ov_rows.append({"보조 규격": _short(field_), "이탈 로트(최종검사됨)": n,
+                            "그중 물성 3축도 불량": int((sel & core_defect).sum())})
+        if ov_rows:
+            st.dataframe(pd.DataFrame(ov_rows), hide_index=True, use_container_width=True)
+
+    st.divider()
+    with st.expander("정의 · 한계"):
+        st.markdown(
+            "- **최종 불량 = G4 후공정(제품) 검사만.** 핵심 축은 부피비중·기공률·압축강도(G4 로트 전수). "
+            "① 원본 = G4 `평가` 불합격 건수 ≥ 1, ② 규격 재계산 = 물성 3축 중 하나라도 규격 밖. "
+            "G4 미검사 로트는 최종 판정 불가로 제외.\n"
+            "- **보조 최종 규격**(열간곡강도·제품화학)은 커버리지가 낮아(각 1/3 수준) 별도 대상으로만 분석하며, "
+            "기본 불량 정의에는 넣지 않는다(체크박스로 포함 가능).\n"
+            "- **중간 관문**(소지비중·혼련물 입도)은 최종 판정이 아니다. 관문 이탈이 최종 합격일 수도, "
+            "관문 적합이 최종 불량일 수도 있다. 여기서는 원인·예보 변수(`_규격이탈` 0/1 포함)로만 쓴다.\n"
+            "- **비교 방법**: 적합·불량 두 그룹의 변수별 평균·중앙값과 표준화 평균차(d). "
+            "가설검정·p값·다중비교 보정은 하지 않는다(POC 기술통계). 분포 차이지 인과가 아니다.\n"
+            "- 각 변수는 결측을 채우지 않고 값이 있는 로트만 비교하므로 변수마다 그룹 n 이 다르다.\n"
+            "- 전체 공정 수치 0 행·반복값·빈칸이 원본대로 보존된 통합 Dataset 을 그대로 사용한다.\n"
+            "- 사이드바 공통 필터(기간·shape·배합·연결상태·품질점수)가 그대로 적용된다."
+        )
+
+
 # ================================================================ 라우터
 PLACEHOLDER = {
     "품질 예측": "대화형 품질 예측 화면입니다. 입력 조건을 바꿔 가며 예측하는 기능은 "
                 "모델 입력 변수(건조온도·원료 품질 등) 보강 후 구현 예정입니다. "
                 "현재 예측 결과는 **대시보드 · 모델 성능 · Lot 조회** 에서 볼 수 있습니다.",
-    "불량 원인 분석": "불량(합격·불합격 기록) 대비 공정 조건 차이를 분석하는 화면입니다. "
-                   "건조·원료 변수가 들어온 뒤 원인 후보를 확정해 구현합니다.",
     "최적 조건 추천": "목표 품질에 대한 Control 변수 권장 범위를 제시하는 화면입니다(**Step 5**). "
                    "현재 모델의 시간 일반화(홀드아웃 R²)가 약해, 데이터·변수 보강 후 진행합니다.",
 }
@@ -874,6 +1281,7 @@ RENDERERS = {
     "Lot 조회": render_lot_query,
     "데이터 관리": render_data_mgmt,
     "통계 분석": render_stats,
+    "불량 원인 분석": render_defect,
     "모델 성능": render_model_perf,
     "시스템 관리": render_system,
 }
