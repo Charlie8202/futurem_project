@@ -242,26 +242,49 @@ def _mean(col):
     return f[col].dropna().mean() if col in f else None
 
 
-def _quality_trend():
-    """품질 Trend — 스케일이 다른 두 지표군을 별도 라인 차트로. 각 차트에 다중선택+정규화 토글.
+def _trend_label(c):
+    return (str(c).replace("_평균초", "(초)").replace("_평균", "").replace("_종합", "")
+            .replace("혼련입도_", "입도 ").replace("_가중", "(원료)"))
 
-    그래프1: 소지비중·부피비중·기공률 (~1~5)   그래프2: 압축강도·열간곡강도 (~120~650)
+
+def _quality_trend():
+    """품질 Trend — 두 라인 차트. 각 차트에 다중선택(전체 수치 지표 풀) + 정규화(0~1) 토글.
+
+    기본: 그래프1 = 소지비중·부피비중·기공률 / 그래프2 = 압축강도·열간곡강도.
+    규격·품질 파생치·공정 변수를 어느 그래프에든 추가/제거 가능. 정규화를 켜면
+    스케일이 다른 지표들의 월별 경향을 한 그래프에서 직접 비교한다.
     """
     st.markdown("#### 품질 Trend &nbsp; <small>(생산월 평균 · 사이드바 필터 적용)</small>",
                 unsafe_allow_html=True)
 
-    def _one(fields, key, note=None):
-        fields = [c for c in fields if c in f.columns and f[c].notna().any()]
-        if not fields:
-            st.caption("표시할 지표 데이터가 없습니다 (필터 확인).")
-            return
-        labels = {c: c.replace("_평균", "") for c in fields}
+    # 옵션 풀: 규격 12개 → 대표 품질/공정 변수 → 나머지 모든 수치 컬럼(값 ≥ 3)
+    pool, seen = [], set()
+    for c in list(SPECS) + QUALITY_VARS + list(meta.get("numeric_cols", [])):
+        if c in f.columns and c not in seen and f[c].notna().sum() >= 3:
+            pool.append(c)
+            seen.add(c)
+    # 표시 라벨 (충돌 시 원본 컬럼명 유지)
+    lbl_map, used = {}, {}
+    for c in pool:
+        lab = _trend_label(c)
+        if lab in used:
+            lbl_map[c] = c
+            lbl_map[used[lab]] = used[lab]
+        else:
+            lbl_map[c] = lab
+            used[lab] = c
+
+    def _one(default, key, note=None):
+        default = [c for c in default if c in pool]
         cc1, cc2 = st.columns([3, 2])
-        picked = cc1.multiselect("표시 지표", list(labels.values()), default=list(labels.values()),
+        picked = cc1.multiselect("표시 지표", pool, default=default, format_func=lambda c: lbl_map.get(c, c),
                                  key=f"{key}_pick", label_visibility="collapsed")
         norm = cc2.checkbox("정규화(0~1)", value=False, key=f"{key}_norm",
-                            help="지표별 최소~최대를 0~1로 스케일. 스케일이 다른 지표를 함께 볼 때 사용")
-        use = [c for c in fields if labels[c] in picked] or fields
+                            help="지표별 최소~최대를 0~1로 스케일. 스케일이 다른 지표를 한 그래프에서 비교할 때 사용")
+        use = picked or default
+        if not use:
+            st.caption("표시할 지표를 선택하세요.")
+            return
 
         base = f.dropna(subset=["_월"])
         recs = []
@@ -269,7 +292,7 @@ def _quality_trend():
             grp = base.dropna(subset=[c]).groupby("_월")[c]
             m, n = grp.mean(), grp.count()
             for month in m.index:
-                recs.append({"_월": month, "지표": labels[c], "값": float(m[month]), "n": int(n[month])})
+                recs.append({"_월": month, "지표": lbl_map.get(c, c), "값": float(m[month]), "n": int(n[month])})
         tr = pd.DataFrame(recs)
         if tr.empty:
             st.caption("월별 데이터가 없습니다.")
@@ -297,12 +320,13 @@ def _quality_trend():
         if note:
             st.caption(note)
 
-    st.markdown("**그래프 1 — 소지비중 · 부피비중 · 기공률**")
-    _one(["소지비중_평균", "부피비중_평균", "기공률_평균"], "trend_g1")
-    st.markdown("**그래프 2 — 압축강도 · 열간곡강도**")
-    _one(["압축강도_평균", "열간곡강도_평균"], "trend_g2",
-         note="압축강도(약 292~570)와 열간곡강도(약 124~271)는 스케일이 달라, 함께 보려면 정규화(0~1)를 켜세요. "
-              "열간곡강도는 로트의 약 32%만 측정 — 작고 흐린 점 = 그 달 표본 n<3.")
+    NOTE = ("스케일이 다른 지표를 함께 보려면 **정규화(0~1)** 를 켜세요 (지표별 최소~최대 → 0~1, 경향만 비교). "
+            "커버리지 낮은 지표(열간곡강도·제품화학·일부 원료·건조로)는 그 달 표본 n<3 이면 작고 흐린 점으로 표시.")
+    st.markdown("**그래프 1** &nbsp; <small>(기본: 소지비중·부피비중·기공률 — 지표 추가/제거 가능)</small>",
+                unsafe_allow_html=True)
+    _one(["소지비중_평균", "부피비중_평균", "기공률_평균"], "trend_g1", note=NOTE)
+    st.markdown("**그래프 2** &nbsp; <small>(기본: 압축강도·열간곡강도)</small>", unsafe_allow_html=True)
+    _one(["압축강도_평균", "열간곡강도_평균"], "trend_g2", note=NOTE)
 
 
 def _spec_pass_ratio(frame, spec_cols=None):
