@@ -16,6 +16,7 @@ import streamlit as st
 
 from data_access import (
     load_dataset,
+    load_early_warning,
     load_manifest,
     load_model_artifacts,
     load_model_results,
@@ -117,6 +118,11 @@ def _models():
 @st.cache_data
 def _specs():
     return load_quality_specs()
+
+
+@st.cache_data
+def _early_warning():
+    return load_early_warning()
 
 
 @st.cache_resource(show_spinner="예측 모델 불러오는 중…")
@@ -493,13 +499,21 @@ def render_dashboard():
             if "skipped" in pr:
                 st.warning(pr["skipped"])
             else:
+                gen = pr.get("generalizes")
+                if gen is False:
+                    st.error("⚠ 이 지표는 **미래 시점 예측력이 없습니다**(확장창 홀드아웃 R² ≤ 0.05, 평균 예측 수준). "
+                             "예측값은 방향성 참고도 어렵습니다.")
+                elif gen is True:
+                    st.caption("확장창 홀드아웃 R² > 0.05 — 제한적으로만 참고.")
                 pdf = pd.DataFrame(pr["predictions"],
                                    columns=["로트번호", "shape", "측정값", "예측값", "오차", "구간하한", "구간상한"])
                 mc1, mc2, mc3 = st.columns(3)
                 mc1.metric("CV R²", f"{pr['cv']['R2']:.2f}")
                 mc2.metric("CV MAE", f"{pr['cv']['MAE']:.3g}")
                 ho = pr.get("holdout") or {}
-                mc3.metric("홀드아웃 R²", f"{ho.get('R2', float('nan')):.2f}" if ho else "—")
+                ho_r2 = ho.get("holdout_expanding_R2", ho.get("R2"))
+                mc3.metric("홀드아웃 R²", f"{ho_r2:.2f}" if ho_r2 is not None else "—",
+                           help="확장창(60/73/87% 학습 → 각 다음 구간 테스트) 3폴드 평균")
                 base = alt.Chart(pdf).encode(
                     x=alt.X("측정값:Q", scale=alt.Scale(zero=False)),
                     y=alt.Y("예측값:Q", scale=alt.Scale(zero=False)))
@@ -514,10 +528,27 @@ def render_dashboard():
             st.info("예측 모델 결과 없음.")
 
     with o_col:
-        st.markdown("#### AI 권장 조건")
-        st.info("최적화 미구축 — **Step 5**.\n\n목표 품질을 입력하면 학습 데이터 범위 내에서 "
-                "Control 변수(혼련시간·성형압력 등) 권장 범위를 제시합니다. "
-                "현재 모델(Step 4)의 CV R²가 0.3~0.5 수준이라, 최적화는 데이터·변수 보강 후 신뢰도를 확인하고 진행합니다.")
+        st.markdown("#### 조기 경보 · 관찰 목록")
+        ew = _early_warning()
+        if not ew or not ew.get("관찰목록"):
+            st.info("조기 경보 결과 없음 — `run_pipeline.py` 재실행 (early-warning 단계).")
+        else:
+            ho = ew.get("홀드아웃", {})
+            r30 = ho.get("recall@30%")
+            rule_r = (ew.get("규칙_홀드아웃", {}).get("R1 소지비중 관문이탈", {}) or {}).get("recall")
+            m1, m2 = st.columns(2)
+            m1.metric("위험 상위 30% 추적 시 포착", f"{r30*100:.0f} %" if r30 is not None else "—",
+                      help=f"홀드아웃(최근 20%) 기준. 관문 규칙 단독 {rule_r*100:.0f}%" if rule_r else None)
+            m2.metric("최종 불량률", f"{ew.get('불량률', 0)*100:.1f} %",
+                      help=f"{ew.get('불량')} / {ew.get('n')} 로트 (G4 검사분)")
+            st.warning("**안전망 아님** — 상위 30% 추적해도 최근 불량의 약 절반은 놓칩니다. "
+                       "검사·추적 우선순위 참고용. 위험 점수는 겨울·원료 화학·성형압력에 크게 의존(교락 가능).")
+            wl = pd.DataFrame(ew["관찰목록"])[["로트번호", "shape", "바인더유형", "위험점수", "관문이탈", "실제_최종불량"]]
+            st.dataframe(wl.head(20), hide_index=True, use_container_width=True, height=260,
+                         column_config={"위험점수": st.column_config.NumberColumn(format="%.3f"),
+                                        "실제_최종불량": st.column_config.NumberColumn("실제불량")})
+            st.caption(f"위험 점수(교차검증 OOF) 상위 20 / 60. `실제불량` 은 이미 최종검사된 로트의 결과(검증용). "
+                       f"채택 모델: {ew.get('채택_모델', '?')}. 확장창 recall@30%: {ew.get('확장창_recall@30%')}.")
 
     st.divider()
     with st.expander("데이터 · 검증 정보"):
@@ -800,12 +831,12 @@ def render_model_perf():
     cvcfg = models.get("cv", {})
     cv_text = cvcfg if isinstance(cvcfg, str) else f"KFold {cvcfg.get('folds', cvcfg.get('n_splits', 5))}"
     st.caption(f"교차검증: {cv_text}")
-    st.caption("알고리즘 후보: " + ", ".join(models.get("algorithm_pool", [])) +
-               " · 각 target 별 CV R² 최고 모델 선택")
+    st.caption("알고리즘 후보: " + ", ".join(models.get("algorithm_pool", [])) + " · "
+               + models.get("select_criterion", "각 target 별 CV R² 최고 모델 선택"))
 
-    st.warning("홀드아웃(시간 순서 마지막 20%) R² 가 음수인 target 은 **미래 시점 일반화가 약함**을 뜻합니다. "
-               "POC 단계 소표본·분포 변화의 정직한 결과이며, 최적 조건 추천(Step 5)은 이 지표가 "
-               "실무 수준에 도달한 뒤 진행합니다.")
+    st.warning("**회귀 예측은 현재 데이터로 신뢰 어렵습니다.** 확장창 홀드아웃(과거로 학습 → 여러 미래 구간 테스트) "
+               "R² 가 0.05 이하면 미래 예측력이 평균 찍기 수준(`generalizes=false`). "
+               "이 회귀식 기반 자동 최적화(Step 5)는 하지 않으며, 대신 대시보드에 **조기 경보(분류)** 를 둡니다.")
 
     tabs = st.tabs([t.replace("_평균", "") for t in models["targets"]])
     for tab, (tgt, tr) in zip(tabs, models["targets"].items()):
@@ -816,19 +847,31 @@ def render_model_perf():
             st.markdown(f"**{tr.get('label', tgt)}** · n_train = {tr['n_train']} · "
                         f"학습기간 {tr.get('date_range', ['—', '—'])[0][:10]} ~ {tr.get('date_range', ['—', '—'])[1][:10]}")
 
+            gen = tr.get("generalizes")
+            if gen is False:
+                st.error("⚠ `generalizes=false` — 미래 시점 예측력 없음 (확장창 홀드아웃 R² ≤ 0.05)")
+            elif gen is True:
+                st.success("`generalizes=true` — 확장창 홀드아웃 R² > 0.05 (약하게 양수, 제한적 참고)")
+
             cv, ho = tr["cv"], (tr.get("holdout") or {})
+            exp_r2 = ho.get("holdout_expanding_R2", ho.get("R2"))
             c1, c2, c3, c4, c5 = st.columns(5)
             c1.metric("CV R²", f"{cv['R2']:.3f}", help=f"±{cv.get('R2_std', float('nan')):.3f}")
             c2.metric("CV MAE", f"{cv['MAE']:.3g}")
             c3.metric("CV RMSE", f"{cv['RMSE']:.3g}")
-            c4.metric("홀드아웃 R²", f"{ho.get('R2', float('nan')):.3f}" if ho else "—")
-            c5.metric("홀드아웃 n", ho.get("n_test", "—"))
+            c4.metric("확장창 홀드아웃 R²", f"{exp_r2:.3f}" if exp_r2 is not None else "—",
+                      help=f"폴드별 {ho.get('holdout_expanding_folds')}" if ho.get("holdout_expanding_folds") else
+                           "단일 20% 분할 R²")
+            c5.metric("단일20% 홀드 R²", f"{ho.get('R2', float('nan')):.3f}" if ho.get("R2") is not None else "—",
+                      help=f"n_test {ho.get('n_test', '—')} — 시점 우연에 좌우, 참고용")
 
-            st.markdown("모델 비교 (CV)")
-            st.dataframe(pd.DataFrame(tr["model_comparison"]).rename(columns={
-                "model": "모델", "R2": "R²", "R2_std": "R²(표준편차)"}).round(4),
-                hide_index=True, use_container_width=True)
-            st.caption(f"선택 모델: **{tr['best_model']}**  ·  "
+            st.markdown("모델 비교 (CV ↔ 확장창 홀드아웃)")
+            mc = pd.DataFrame(tr["model_comparison"])
+            ren = {"model": "모델", "R2": "CV R²", "R2_std": "CV R²(std)",
+                   "CV_R2": "CV R²", "CV_MAE": "CV MAE", "CV_R2_std": "CV R²(std)",
+                   "홀드아웃_R2": "확장창 홀드 R²", "홀드아웃_MAE": "확장창 홀드 MAE"}
+            st.dataframe(mc.rename(columns=ren).round(4), hide_index=True, use_container_width=True)
+            st.caption(f"선택 모델: **{tr['best_model']}** ({tr.get('best_select_by', 'CV R² 최고')})  ·  "
                        f"입력 변수 {len(tr['features_numeric'])}개 + 범주형 {tr.get('features_categorical', [])}")
 
             ic1, ic2 = st.columns(2)

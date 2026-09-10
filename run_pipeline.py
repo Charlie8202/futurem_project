@@ -284,6 +284,13 @@ def main():
                      "--dataset-json", str(dataset_json), "--input-json", str(model_json)],
                     "예측 모델 검증")
             man.step("model-verify", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+
+        # 조기 경보 (분류) — 회귀 예측이 안 되므로 위험 로트 순위만
+        ew_json = run_dir / "models" / "early_warning.json"
+        r = run([PY, "-m", "analysis_pipeline.models.early_warning", "--config", args.config,
+                 "--dataset-json", str(dataset_json), "--output-json", str(ew_json)],
+                "최종 불량 조기 경보 (분류)")
+        man.step("early-warning", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
     elif not have_sklearn:
         man.step("model-train", "SKIP", "scikit-learn 미설치 (pip install -r dashboard/requirements.txt)")
 

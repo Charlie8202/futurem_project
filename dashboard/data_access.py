@@ -93,6 +93,16 @@ def load_model_results() -> dict:
     return json.loads(hits[-1].read_text(encoding="utf-8")) if hits else {}
 
 
+def load_early_warning() -> dict:
+    """현재 run 의 models/early_warning.json (최종 불량 조기 경보). 없으면 {}."""
+    run = _current_run()
+    cand = run / "models" / "early_warning.json" if run else None
+    if cand and cand.exists():
+        return json.loads(cand.read_text(encoding="utf-8"))
+    hits = sorted((PROJECT / "outputs").glob("run_*/models/early_warning.json"))
+    return json.loads(hits[-1].read_text(encoding="utf-8")) if hits else {}
+
+
 def load_model_artifacts() -> dict:
     """현재 run 의 models/artifacts/*.joblib → {target: {pipeline, numeric, categorical, target}}.
 
