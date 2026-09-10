@@ -353,7 +353,8 @@ def render_dashboard():
             sp = SPECS.get(field, {})
             col.metric(label, f"{_fmt(_mean(field))}",
                        help=f"규격 {spec_label(sp)} {sp.get('unit', '')}" if sp else "규격 미확정")
-        st.caption("월별 추세는 아래 **품질 Trend** 참조.")
+        st.divider()
+        _quality_trend()
 
     with c_right:
         st.markdown("#### 규격 대비 판정 &nbsp; <small>(지표별 적합률 · 3계층)</small>", unsafe_allow_html=True)
@@ -391,9 +392,6 @@ def render_dashboard():
                        "규격 미확정 지표는 제외.")
         else:
             st.caption("규격 대비 판정할 데이터가 없습니다 (필터 확인).")
-
-    st.divider()
-    _quality_trend()
 
     st.divider()
     h_col, i_col = st.columns([3, 2])
