@@ -3,8 +3,8 @@
 통합 Dataset(analysis_dataset.json) + 예측 모델 결과(model_results.json) +
 실행 매니페스트(manifest.json) 만 읽어 화면을 렌더한다. 원본 재접근·외부 전송 없음.
 
-구현된 메뉴: 대시보드 · Lot 조회 · 데이터 관리 · 통계 분석 · 불량 원인 분석 · 모델 성능 · 시스템 관리
-준비 중  : 품질 예측(대화형) · 최적 조건 추천
+구현된 메뉴: 대시보드 · Lot 조회 · 데이터 관리 · 통계 분석 · 품질 예측 · 불량 원인 분석 · 모델 성능 · 시스템 관리
+준비 중  : 최적 조건 추천
 
 실행:  streamlit run dashboard/streamlit_app.py   (또는 run_dashboard.ps1, 포트 8502)
 """
@@ -17,6 +17,7 @@ import streamlit as st
 from data_access import (
     load_dataset,
     load_manifest,
+    load_model_artifacts,
     load_model_results,
     load_quality_specs,
     read_source_hashes,
@@ -103,6 +104,11 @@ def _specs():
     return load_quality_specs()
 
 
+@st.cache_resource(show_spinner="예측 모델 불러오는 중…")
+def _artifacts():
+    return load_model_artifacts()
+
+
 df, meta = _load()
 manifest = _manifest()
 models = _models()
@@ -131,6 +137,18 @@ def spec_label(spec):
     if hi is not None:
         return f"≤ {hi:g}"
     return "—"
+
+
+def _spec_position(pred, lo, hi, band):
+    """예측 + CV 오차 참고 범위의 규격 대비 위치 (3단계, 확정 판정 아님)."""
+    if lo is None and hi is None:
+        return "규격 미확정"
+    p_lo, p_hi = pred - band, pred + band
+    if (lo is not None and p_hi < lo) or (hi is not None and p_lo > hi):
+        return "규격 이탈 가능성"
+    if (lo is None or p_lo >= lo) and (hi is None or p_hi <= hi):
+        return "규격 범위 내 예측"
+    return "판정 불확실"
 NUMERIC = set(meta.get("numeric_cols", []))
 DT = set(meta.get("datetime_cols", []))
 
@@ -209,6 +227,69 @@ def _mean(col):
     return f[col].dropna().mean() if col in f else None
 
 
+def _quality_trend():
+    """품질 Trend — 스케일이 다른 두 지표군을 별도 라인 차트로. 각 차트에 다중선택+정규화 토글.
+
+    그래프1: 소지비중·부피비중·기공률 (~1~5)   그래프2: 압축강도·열간곡강도 (~120~650)
+    """
+    st.markdown("#### 품질 Trend &nbsp; <small>(생산월 평균 · 사이드바 필터 적용)</small>",
+                unsafe_allow_html=True)
+
+    def _one(fields, key, note=None):
+        fields = [c for c in fields if c in f.columns and f[c].notna().any()]
+        if not fields:
+            st.caption("표시할 지표 데이터가 없습니다 (필터 확인).")
+            return
+        labels = {c: c.replace("_평균", "") for c in fields}
+        cc1, cc2 = st.columns([3, 2])
+        picked = cc1.multiselect("표시 지표", list(labels.values()), default=list(labels.values()),
+                                 key=f"{key}_pick", label_visibility="collapsed")
+        norm = cc2.checkbox("정규화(0~1)", value=False, key=f"{key}_norm",
+                            help="지표별 최소~최대를 0~1로 스케일. 스케일이 다른 지표를 함께 볼 때 사용")
+        use = [c for c in fields if labels[c] in picked] or fields
+
+        base = f.dropna(subset=["_월"])
+        recs = []
+        for c in use:
+            grp = base.dropna(subset=[c]).groupby("_월")[c]
+            m, n = grp.mean(), grp.count()
+            for month in m.index:
+                recs.append({"_월": month, "지표": labels[c], "값": float(m[month]), "n": int(n[month])})
+        tr = pd.DataFrame(recs)
+        if tr.empty:
+            st.caption("월별 데이터가 없습니다.")
+            return
+        if norm:
+            for lab in tr["지표"].unique():
+                mask = tr["지표"] == lab
+                lo, hi = tr.loc[mask, "값"].min(), tr.loc[mask, "값"].max()
+                if pd.notna(lo) and pd.notna(hi) and hi > lo:
+                    tr.loc[mask, "값"] = (tr.loc[mask, "값"] - lo) / (hi - lo)
+        tr["표본"] = tr["n"].map(lambda x: "n≥3" if x >= 3 else "n<3")
+
+        x = alt.X("_월:N", title=None)
+        y = alt.Y("값:Q", title="정규화 (0~1)" if norm else None, scale=alt.Scale(zero=False))
+        color = alt.Color("지표:N", title=None)
+        line = alt.Chart(tr).mark_line().encode(x=x, y=y, color=color)
+        pts = alt.Chart(tr).mark_point(filled=True).encode(
+            x=x, y=y, color=color,
+            opacity=alt.Opacity("표본:N", scale=alt.Scale(domain=["n≥3", "n<3"], range=[1.0, 0.25]),
+                                legend=None),
+            size=alt.Size("표본:N", scale=alt.Scale(domain=["n≥3", "n<3"], range=[50, 16]), legend=None),
+            tooltip=["_월", "지표", alt.Tooltip("값:Q", format=".3g"), alt.Tooltip("n:Q", title="표본수")],
+        )
+        st.altair_chart((line + pts).properties(height=280), use_container_width=True)
+        if note:
+            st.caption(note)
+
+    st.markdown("**그래프 1 — 소지비중 · 부피비중 · 기공률**")
+    _one(["소지비중_평균", "부피비중_평균", "기공률_평균"], "trend_g1")
+    st.markdown("**그래프 2 — 압축강도 · 열간곡강도**")
+    _one(["압축강도_평균", "열간곡강도_평균"], "trend_g2",
+         note="압축강도(약 292~570)와 열간곡강도(약 124~271)는 스케일이 달라, 함께 보려면 정규화(0~1)를 켜세요. "
+              "열간곡강도는 로트의 약 32%만 측정 — 작고 흐린 점 = 그 달 표본 n<3.")
+
+
 def _spec_pass_ratio(frame):
     """규격이 있는 지표를 모두 만족하는 로트 비율 (값이 있는 지표만 대상)."""
     cols = [c for c in SPECS if c in frame.columns]
@@ -253,18 +334,7 @@ def render_dashboard():
             sp = SPECS.get(field, {})
             col.metric(label, f"{_fmt(_mean(field))}",
                        help=f"규격 {spec_label(sp)} {sp.get('unit', '')}" if sp else "규격 미확정")
-        trend = (f.dropna(subset=["_월"])
-                 .groupby("_월")[["부피비중_평균", "기공률_평균", "소지비중_평균"]].mean()
-                 .reset_index().melt("_월", var_name="지표", value_name="값").dropna())
-        if not trend.empty:
-            st.altair_chart(
-                alt.Chart(trend).mark_line(point=True).encode(
-                    x=alt.X("_월:N", title=None),
-                    y=alt.Y("값:Q", title=None, scale=alt.Scale(zero=False)),
-                    color=alt.Color("지표:N", title=None),
-                ).properties(height=170),
-                use_container_width=True,
-            )
+        st.caption("월별 추세는 아래 **품질 Trend** 참조.")
 
     with c_right:
         st.markdown("#### 규격 대비 판정 &nbsp; <small>(로트별 값 → 적합률)</small>", unsafe_allow_html=True)
@@ -297,42 +367,10 @@ def render_dashboard():
             st.caption("규격 대비 판정할 데이터가 없습니다 (필터 확인).")
 
     st.divider()
-    t_col, h_col, i_col = st.columns([3, 3, 2])
+    _quality_trend()
 
-    with t_col:
-        st.markdown("#### 품질 Trend &nbsp; <small>(기간 전체)</small>", unsafe_allow_html=True)
-        trend_all = ["부피비중_평균", "기공률_평균", "압축강도_평균", "소지비중_평균"]
-        labels = {m: m.replace("_평균", "") for m in trend_all}
-        tc1, tc2 = st.columns([3, 2])
-        picked = tc1.multiselect("표시 지표", list(labels.values()),
-                                 default=list(labels.values()), key="trend_pick",
-                                 label_visibility="collapsed")
-        norm = tc2.checkbox("정규화(0~1)", value=False, key="trend_norm",
-                            help="지표별 최소~최대를 0~1로 스케일. 단위가 다른 지표의 추세를 같이 보려면 사용")
-        use = [m for m in trend_all if labels[m] in picked] or trend_all
-        g = f.dropna(subset=["_월"]).groupby("_월")[use].mean().reset_index()
-        if norm:
-            for c in use:
-                lo, hi = g[c].min(), g[c].max()
-                if pd.notna(lo) and pd.notna(hi) and hi > lo:
-                    g[c] = (g[c] - lo) / (hi - lo)
-        tr = g.melt("_월", var_name="지표", value_name="값").dropna()
-        tr["지표"] = tr["지표"].map(labels)
-        if not tr.empty:
-            st.altair_chart(
-                alt.Chart(tr).mark_line(point=True).encode(
-                    x=alt.X("_월:N", title=None),
-                    y=alt.Y("값:Q", title="정규화 값 (0~1)" if norm else None,
-                            scale=alt.Scale(zero=False)),
-                    color=alt.Color("지표:N", title=None),
-                    tooltip=["_월", "지표", alt.Tooltip("값:Q", format=".3g")],
-                ).properties(height=300),
-                use_container_width=True,
-            )
-            if not norm and len(use) > 1:
-                st.caption("단위가 다른 지표(압축강도 ↔ 나머지)를 함께 보려면 '정규화(0~1)' 를 켜세요.")
-        else:
-            st.caption("월별 데이터가 없습니다.")
+    st.divider()
+    h_col, i_col = st.columns([3, 2])
 
     with h_col:
         st.markdown("#### 변수 상관관계 Heatmap")
@@ -1267,11 +1305,277 @@ def render_defect():
         )
 
 
+# ================================================================ 품질 예측 (대화형)
+#
+# 정방향 what-if. 저장된 joblib Pipeline(전체 학습데이터 적합)에 사용자 입력 1행을 넣어
+# 예측한다. 역방향(최적 조건 역산)은 Step 5 이며 여기서 하지 않는다.
+PREDICT_TARGETS = ["소지비중_평균", "부피비중_평균", "기공률_평균", "압축강도_평균"]
+
+KNOB_FEATURES = {
+    "성형 조건": ["고압측정_평균", "진공도_평균", "성형치수_평균", "충진깊이_평균", "성형시간_평균"],
+    "혼련 조건": ["바인더온도_평균", "원료투입_소요시간_평균", "액상투입_소요시간_평균"],
+    "건조로 (Model B)": ["건조로_피크_평균", "건조로_전체_평균"],
+}
+ADV_FEATURES = {
+    "환경 / 기상 시나리오": ["공장온도_종합", "공장습도_종합", "성형_기온_범위", "성형_습도_범위"],
+    "원료 (CFMG BOM 가중)": ["원료_MgO_가중", "원료_SiO2_가중", "원료_Fe2O3_가중"],
+    "혼련물 입도": ["혼련입도_1.00mm이상_평균", "혼련입도_0.075mm이하_평균"],
+}
+READONLY_STATE = ["NG구분기록률", "전체0행수"]
+READONLY_RESPONSE = ["혼련물온도_평균", "총혼련시간_평균초", "Mixer모터전류_평균"]
+SHAPE_DERIVED = ["소지부피_평균"]
+
+_PREDICT_LABEL = {
+    "고압측정_평균": "고압측정(성형압력)", "진공도_평균": "진공도", "성형치수_평균": "성형치수",
+    "충진깊이_평균": "충진깊이", "성형시간_평균": "성형시간",
+    "바인더온도_평균": "바인더온도", "원료투입_소요시간_평균": "원료투입 소요시간(s)",
+    "액상투입_소요시간_평균": "액상투입 소요시간(s)",
+    "건조로_피크_평균": "건조로 피크온도", "건조로_전체_평균": "건조로 전체평균온도",
+    "공장온도_종합": "공장온도", "공장습도_종합": "공장습도",
+    "성형_기온_범위": "성형시점 기온 범위", "성형_습도_범위": "성형시점 습도 범위",
+    "원료_MgO_가중": "원료 MgO(가중)", "원료_SiO2_가중": "원료 SiO2(가중)",
+    "원료_Fe2O3_가중": "원료 Fe2O3(가중)", "소지비중_평균": "소지비중",
+    "혼련입도_1.00mm이상_평균": "입도 1.00mm↑", "혼련입도_0.075mm이하_평균": "입도 0.075mm↓(미분)",
+}
+
+
+def _plbl(c):
+    return _PREDICT_LABEL.get(c, _short(c))
+
+
+def render_predict():
+    st.title("품질 예측 (대화형)")
+    st.caption("조절 조건을 바꿔 가며 품질 지표를 예측한다. 저장된 학습 모델(joblib)에 입력 1행을 "
+               "넣는 **정방향 what-if** 이며, 최적 조건 역산(Step 5)은 하지 않는다.")
+
+    arts = _artifacts()
+    mt = models.get("targets", {})
+    if not arts:
+        st.info("예측 모델 아티팩트(joblib)가 없습니다. `run_pipeline.py` 를 codex-runtime python 으로 "
+                "재실행하세요 (scikit-learn 필요).")
+        return
+    if f.empty or not f["배합"].dropna().any():
+        st.warning("필터 결과에 배합·shape 데이터가 없습니다. 사이드바 필터를 넓혀 주세요.")
+        return
+
+    a_art = arts.get("소지비중_평균")
+
+    c0, c1, c2 = st.columns(3)
+    avail = [t for t in PREDICT_TARGETS if t in arts and "error" not in arts[t]]
+    if not avail:
+        st.error("사용 가능한 예측 모델이 없습니다: "
+                 + ", ".join(f"{k}={v.get('error')}" for k, v in arts.items() if "error" in v))
+        return
+    target = c0.selectbox("예측 지표", avail, format_func=_short, key="pp_target")
+    art = arts[target]
+    numeric = art["numeric"]
+    is_model_b = "소지비중_평균" in numeric
+
+    recipes = sorted(x for x in f["배합"].dropna().unique() if x)
+    shapes_all = sorted(f["표준shape"].dropna().unique())
+    recipe = c1.selectbox("배합", recipes, key="pp_recipe")
+    shape = c2.selectbox("표준 shape", shapes_all, key="pp_shape")
+
+    grp = f[(f["배합"] == recipe) & (f["표준shape"] == shape)]
+    grp_n = len(grp)
+    med_from_grp = grp_n >= 10
+    rng_from_grp = grp_n >= 20
+
+    def base_val(col):
+        if med_from_grp and col in grp and grp[col].notna().any():
+            return float(grp[col].median())
+        if col in f and f[col].notna().any():
+            return float(f[col].median())
+        return 0.0
+
+    def rng(col):
+        s = grp[col].dropna() if (rng_from_grp and col in grp) else pd.Series(dtype=float)
+        used_grp = len(s) >= 20
+        if not used_grp:
+            s = f[col].dropna() if col in f else pd.Series(dtype=float)
+        if s.empty:
+            b = base_val(col)
+            return b - 1.0, b + 1.0
+        lo, hi = float(s.quantile(0.01)), float(s.quantile(0.99))
+        if hi <= lo:
+            hi = lo + max(abs(lo) * 0.05, 1e-6)
+        return lo, hi
+
+    st.caption(
+        f"비노브 기준값: **{'배합·shape 그룹 중앙값 (표본 ' + str(grp_n) + '개)' if med_from_grp else '전체 중앙값 (그룹 표본 ' + str(grp_n) + ' < 10)'}** · "
+        f"슬라이더 범위: {'그룹 P1~P99 (표본 ≥ 20)' if rng_from_grp else '전체 P1~P99 (그룹 표본 < 20)'}, "
+        "표본 부족 항목은 자동으로 전체 기준."
+    )
+
+    vals = {c: base_val(c) for c in numeric}
+
+    def _slider(col, key_prefix, container):
+        lo, hi = rng(col)
+        b = min(max(base_val(col), lo), hi)
+        step = (hi - lo) / 100 or 0.001
+        return container.slider(_plbl(col), lo, hi, b, step=step, key=f"{key_prefix}_{col}")
+
+    st.markdown("#### 조절 노브")
+    for gname, cols in KNOB_FEATURES.items():
+        cols = [c for c in cols if c in numeric]
+        if not cols:
+            continue
+        st.markdown(f"**{gname}**")
+        cc = st.columns(min(3, len(cols)))
+        for i, col in enumerate(cols):
+            vals[col] = _slider(col, "pp_k", cc[i % len(cc)])
+
+    chained = False
+    if is_model_b:
+        st.markdown("**소지비중 입력**")
+        mode = st.radio("소지비중", ["Model A 예측 연쇄", "측정값 직접 입력"],
+                        horizontal=True, label_visibility="collapsed", key="pp_gd_mode")
+        if mode == "측정값 직접 입력":
+            vals["소지비중_평균"] = _slider("소지비중_평균", "pp_gd", st)
+        else:
+            chained = True
+
+    with st.expander("고급 시나리오 (환경 · 원료 · 입도) — 기본 고정"):
+        st.caption("기본은 기준값 고정. 필요할 때만 조정한다. 원료·입도는 조업 중 직접 제어가 제한적이다.")
+        for gname, cols in ADV_FEATURES.items():
+            cols = [c for c in cols if c in numeric]
+            if not cols:
+                continue
+            st.markdown(f"**{gname}**")
+            cc = st.columns(min(3, len(cols)))
+            for i, col in enumerate(cols):
+                vals[col] = _slider(col, "pp_a", cc[i % len(cc)])
+
+    ro = ([(c, "데이터 상태 지표") for c in READONLY_STATE if c in numeric]
+          + [(c, "공정 응답 (조절 노브 아님)") for c in READONLY_RESPONSE if c in numeric]
+          + [(c, "shape 기하 (선택 shape 파생)") for c in SHAPE_DERIVED if c in numeric])
+    if ro:
+        st.markdown("#### 읽기 전용 (모델 입력에 포함 · 조절 대상 아님)")
+        st.dataframe(pd.DataFrame([{"변수": _short(c), "기준값": round(base_val(c), 4), "성격": k}
+                                  for c, k in ro]), hide_index=True, use_container_width=True)
+        st.caption("NG구분기록률·전체0행수는 로트의 데이터 상태 지표다 — 값을 낮춰 예측을 좋게 만드는 것은 "
+                   "'불량 기록을 지우면 품질이 좋아진다'는 잘못된 해석이므로 조절하지 않는다. "
+                   "혼련물온도·총혼련시간·Mixer전류는 계절·바인더 점도에 좌우되는 공정 응답이다.")
+
+    # ---- 예측
+    def predict_with(art_, value_map):
+        cols = art_["numeric"] + art_["categorical"]
+        row = {c: value_map.get(c, base_val(c)) for c in art_["numeric"]}
+        row[art_["categorical"][0]] = recipe
+        return float(art_["pipeline"].predict(pd.DataFrame([row], columns=cols))[0])
+
+    base_vals = {c: base_val(c) for c in numeric}
+    if is_model_b and chained and a_art and "error" not in a_art:
+        gd = predict_with(a_art, {c: base_val(c) for c in a_art["numeric"]})
+        vals["소지비중_평균"] = predict_with(a_art, vals)
+        base_vals["소지비중_평균"] = gd
+        st.info(f"Model A 예측 소지비중 = **{vals['소지비중_평균']:.4f}** (Model B 입력으로 사용). "
+                f"기준 조건에서는 {gd:.4f}.")
+    elif is_model_b and chained:
+        st.warning("Model A 아티팩트가 없어 소지비중을 기준값으로 대체합니다.")
+
+    pred = predict_with(art, vals)
+    base_pred = predict_with(art, base_vals)
+    tr = mt.get(target, {})
+    band = float(tr.get("interval_halfwidth") or 0.0)
+    ho = tr.get("holdout") or {}
+    ho_r2 = ho.get("R2")
+    sp = SPECS.get(target)
+
+    st.divider()
+    st.markdown("#### 예측 결과")
+    m1, m2, m3 = st.columns(3)
+    delta = pred - base_pred
+    m1.metric(f"{_short(target)} 예측", f"{pred:.4g}",
+              delta=(f"{delta:+.3g} vs 기준 조건" if abs(delta) > 1e-9 else "기준과 동일"))
+    m2.metric("CV 오차 기반 참고 범위", f"{pred - band:.4g} ~ {pred + band:.4g}",
+              help="예측 ± 1.96·CV RMSE. 통계적으로 보장된 95% 예측구간이 아니라 CV 오차 폭 참고치.")
+    if sp:
+        m3.metric("규격 대비 위치", _spec_position(pred, sp.get("min"), sp.get("max"), band),
+                  help=f"규격 {spec_label(sp)} {sp.get('unit', '')} · 3단계 표시(확정 판정 아님)")
+    else:
+        m3.metric("규격 대비 위치", "규격 미확정")
+
+    if ho_r2 is not None and ho_r2 <= 0.1:
+        st.warning(f"이 지표의 **홀드아웃(미래 시점) R² = {ho_r2:.2f}** — 시간 일반화가 약하다. "
+                   "예측은 방향성 참고용이고, 규격 위치도 확정 판정이 아니다.")
+
+    oob = []
+    for col in numeric:
+        if col in (READONLY_STATE + READONLY_RESPONSE + SHAPE_DERIVED):
+            continue
+        s = f[col].dropna()
+        if s.empty:
+            continue
+        if vals[col] < s.quantile(0.01) or vals[col] > s.quantile(0.99):
+            oob.append(_plbl(col))
+    if oob:
+        st.warning("관측 범위(P1~P99) 밖 입력: " + ", ".join(oob) + " — 외삽이므로 신뢰도 낮음.")
+
+    # ---- 민감도
+    st.divider()
+    st.markdown("#### 민감도 (노브 1개 스윕)")
+    knobs = [c for cs in KNOB_FEATURES.values() for c in cs if c in numeric]
+    if is_model_b and not chained:
+        knobs.append("소지비중_평균")
+    if knobs:
+        sk = st.selectbox("스윕할 노브", knobs, format_func=_plbl, key="pp_sweep")
+        lo, hi = rng(sk)
+        gs = grp[sk].dropna() if sk in grp else pd.Series(dtype=float)
+        g_lo = float(gs.quantile(0.05)) if len(gs) >= 10 else None
+        g_hi = float(gs.quantile(0.95)) if len(gs) >= 10 else None
+        curve = []
+        for i in range(41):
+            x = lo + (hi - lo) * i / 40
+            vv = dict(vals)
+            vv[sk] = x
+            if is_model_b and chained and a_art and "error" not in a_art and sk in a_art["numeric"]:
+                vv["소지비중_평균"] = predict_with(a_art, vv)
+            curve.append({"x": x, "예측": predict_with(art, vv),
+                          "구간": "그룹 관측범위(P5~P95)" if (g_lo is not None and g_lo <= x <= g_hi)
+                          else "외삽/희소"})
+        cdf = pd.DataFrame(curve)
+        layers = [
+            alt.Chart(cdf).mark_line(color="#888").encode(
+                x=alt.X("x:Q", title=_plbl(sk)), y=alt.Y("예측:Q", scale=alt.Scale(zero=False))),
+            alt.Chart(cdf).mark_point(size=28, filled=True).encode(
+                x="x:Q", y="예측:Q",
+                color=alt.Color("구간:N", scale=alt.Scale(
+                    domain=["그룹 관측범위(P5~P95)", "외삽/희소"], range=["#4c78a8", "#ccc"]), title=None),
+                tooltip=[alt.Tooltip("x:Q", format=".4g"), alt.Tooltip("예측:Q", format=".4g"), "구간"]),
+            alt.Chart(pd.DataFrame([{"x": vals[sk], "예측": pred}])).mark_point(
+                size=140, shape="diamond", color="#d1495b", filled=True).encode(x="x:Q", y="예측:Q"),
+        ]
+        if sp:
+            seg = [{"y": v} for v in (sp.get("min"), sp.get("max")) if v is not None]
+            if seg:
+                layers.append(alt.Chart(pd.DataFrame(seg)).mark_rule(
+                    strokeDash=[4, 4], color="#999").encode(y="y:Q"))
+        st.altair_chart(alt.layer(*layers).properties(height=280), use_container_width=True)
+        st.caption("다른 입력은 현재값 고정, 선택 노브만 P1~P99 스윕. 빨간 ◆ = 현재 예측. "
+                   "회색 점 = 이 배합·shape 에서 실제 관측된 적 없는 구간(외삽). 점선 = 규격 경계.")
+
+    st.divider()
+    with st.expander("정의 · 한계"):
+        st.markdown(
+            "- **정방향 what-if 만**: 입력 → 예측. '이 값을 올리면 좋아진다' 식 추천·역산은 하지 않는다(Step 5).\n"
+            "- 예측 = 저장된 joblib Pipeline(전체 학습데이터 적합, `best_pipe.fit(X, y)`)의 `predict()` 결과. "
+            "UI 예측값과 동일 입력 벡터의 직접 `predict()` 는 정확히 일치한다.\n"
+            "- **CV 오차 기반 참고 범위** = 예측 ± 1.96·CV RMSE (`model_results.json`). 모델 편향·분포 이동을 "
+            "반영하지 않으므로 통계적 95% 예측구간이 아니다.\n"
+            "- **규격 대비 위치**는 3단계(규격 범위 내 예측 / 판정 불확실 / 규격 이탈 가능성)로만 표시한다. "
+            "홀드아웃 R² 가 낮은 지표(부피비중·기공률·압축강도)는 확정 합격/불합격 판정이 아니다.\n"
+            "- 비노브 feature 는 배합·shape 그룹 중앙값(표본 ≥ 10, 아니면 전체), 슬라이더 범위는 "
+            "그룹 P1~P99(표본 ≥ 20, 아니면 전체).\n"
+            "- **읽기 전용**: NG구분기록률·전체0행수(데이터 상태), 혼련물온도·총혼련시간·Mixer전류(공정 응답), "
+            "소지부피(shape 기하). 모델 입력에는 들어가지만 조절 대상이 아니다.\n"
+            "- Model B 소지비중은 Model A 예측 연쇄(기본) 또는 측정값 직접 입력.\n"
+            "- 사이드바 공통 필터가 배합·shape 후보와 기준값 계산에 반영된다."
+        )
+
+
 # ================================================================ 라우터
 PLACEHOLDER = {
-    "품질 예측": "대화형 품질 예측 화면입니다. 입력 조건을 바꿔 가며 예측하는 기능은 "
-                "모델 입력 변수(건조온도·원료 품질 등) 보강 후 구현 예정입니다. "
-                "현재 예측 결과는 **대시보드 · 모델 성능 · Lot 조회** 에서 볼 수 있습니다.",
     "최적 조건 추천": "목표 품질에 대한 Control 변수 권장 범위를 제시하는 화면입니다(**Step 5**). "
                    "현재 모델의 시간 일반화(홀드아웃 R²)가 약해, 데이터·변수 보강 후 진행합니다.",
 }
@@ -1281,6 +1585,7 @@ RENDERERS = {
     "Lot 조회": render_lot_query,
     "데이터 관리": render_data_mgmt,
     "통계 분석": render_stats,
+    "품질 예측": render_predict,
     "불량 원인 분석": render_defect,
     "모델 성능": render_model_perf,
     "시스템 관리": render_system,

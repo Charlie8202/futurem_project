@@ -93,6 +93,33 @@ def load_model_results() -> dict:
     return json.loads(hits[-1].read_text(encoding="utf-8")) if hits else {}
 
 
+def load_model_artifacts() -> dict:
+    """현재 run 의 models/artifacts/*.joblib → {target: {pipeline, numeric, categorical, target}}.
+
+    joblib 은 scikit-learn 의존성으로 이미 설치돼 있다. 로컬 파일만 읽으며 외부 접근 없음.
+    각 파일은 train_models.py 가 전체 학습데이터로 적합한(best_pipe.fit(X, y)) Pipeline 이다.
+    """
+    run = _current_run()
+    adir = run / "models" / "artifacts" if run else None
+    if adir is None or not adir.exists():
+        hits = sorted((PROJECT / "outputs").glob("run_*/models/artifacts"))
+        adir = hits[-1] if hits else None
+    if adir is None or not adir.exists():
+        return {}
+    import joblib
+
+    out = {}
+    for fp in sorted(adir.glob("*.joblib")):
+        try:
+            obj = joblib.load(fp)
+        except Exception as exc:  # noqa: BLE001 - 손상 파일은 건너뛰고 화면에서 안내
+            out[fp.stem] = {"error": f"{type(exc).__name__}: {exc}"}
+            continue
+        if isinstance(obj, dict) and "pipeline" in obj:
+            out[obj.get("target", fp.stem)] = obj
+    return out
+
+
 def load_dataset() -> tuple[pd.DataFrame, dict]:
     path = find_dataset()
     if path is None:
