@@ -9,7 +9,7 @@
     "dry_furnace": "OK"
   },
   "rows": {
-    "group1": 9433,
+    "group1": 12142,
     "group2": 259414,
     "group3": 19471,
     "group4": 1505,
@@ -20,6 +20,8 @@
   "vocab": {
     "group1": {
       "설비": [
+        "B7 혼련 #1 Mixer Erichi",
+        "B7 혼련 #2 Mixer Erichi",
         "B7 혼련 #3 Mixer Erichi",
         "B7 혼련 #4 Mixer Erichi"
       ],
@@ -372,13 +374,13 @@
       "2026-08-31 23:57:43"
     ],
     "g1_start": [
-      "2023-08-03 03:30:50",
+      "2023-08-01 01:20:04",
       "2026-08-31 20:35:50"
     ]
   },
   "meta": {
-    "captured": "2026-09-09",
-    "note": "건조로+제품화학+품질규격 후 (run_20260909_222031)",
+    "captured": "2026-09-10",
+    "note": "B7 혼련 #1·#2 믹서 추가 + 배합-바인더 유형 연계",
     "config": "analysis_pipeline/config.json"
   }
 }

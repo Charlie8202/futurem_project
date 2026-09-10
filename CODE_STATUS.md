@@ -1,17 +1,18 @@
 # 현재 코드 상태
 
-기준 시점: 2026-09-08 (Step 0 재사용 인프라 구축 완료)
+기준 시점: 2026-09-10 (B7 혼련 #1·#2 믹서 + 배합-바인더 유형 연계)
 
 ## 재사용 파이프라인 (Step 0~1)
 
 | 파일 | 역할 | 상태 |
 |---|---|---|
-| `run_pipeline.py` / `run_pipeline.ps1` | 해시확인→G1~G4→기상→입도→원료→건조로→통합Dataset(130열)→모델→검증→Excel | 완료. 27단계 PASS. **codex-runtime python 으로 실행**(sklearn), node mjs export 힙 6GB |
+| `run_pipeline.py` / `run_pipeline.ps1` | 해시확인→G1~G4→기상→입도→원료→건조로→통합Dataset(134열)→모델→검증→Excel | 완료. 27단계 PASS. **codex-runtime python 으로 실행**(sklearn), node mjs export 힙 8GB(혼련 4믹서 후 6GB 초과) |
 | `analysis_pipeline/expansion_check.py` + `vocab_baseline.json` | 원본 갱신 사전점검(스키마 드리프트·행수·신규 범주값·shape·날씨 커버리지). `--write-baseline` 로 기준선 갱신 | 완료. 기간 확장 E3 에서 사용 |
 | `analysis_pipeline/knead_psd_feature_pipeline.py` + `schemas/knead_psd.json` + `verify_knead_psd.py` + `export_knead_psd.py` | 혼련물 입도(PSD) → 생산LotNo 단위 5관리점 특성. LotNo 없는 행 미연결 보존 | 완료. 검증 4항목 PASS. 혼련입도 연결 1,438/1,783 |
 | `analysis_pipeline/material_cfmg_feature_pipeline.py` + `schemas/material_cfmg.json` + `verify_material_cfmg.py` + `export_material_cfmg.py` | CFMG 원료 품질 → 원료 로트+등급 성적. 혼련 시각 이전 [t-90,t-30) 창 BOM 가중 대표값(build_lot_dataset) | 완료. 검증 4항목 PASS. 원료 연결 1,703/1,783 (96%). 통합 Dataset 112열 |
-| `analysis_pipeline/config.json` | 경로·기간·제품필터·지점 설정 | 완료 |
-| `analysis_pipeline/schemas/{group1..4,weather}.json` | 원본 기대 구조 (이름 기준, 열이동 자동 대응, 이름변경 시 하드 실패) | 완료. 드리프트 메시지 확인 |
+| `analysis_pipeline/config.json` | 경로·기간·제품필터·지점 설정 | 완료. sources 9개 (`binder_type` 추가) |
+| `analysis_pipeline/schemas/{group1..4,weather,knead_psd,material_cfmg,dry_furnace,binder_type}.json` | 원본 기대 구조 (이름 기준, 열이동 자동 대응, 이름변경 시 하드 실패) | 완료. 드리프트 메시지 확인 |
+| `analysis_pipeline/schemas/binder_type.json` | 배합코드 → 바인더 유형(일액형/이액형) 정적 매핑. `1_혼련_배합_바인더.xlsx` 29행 | 완료. build_lot_dataset 이 직접 소비(별도 단계 없음) |
 | `analysis_pipeline/core/{config,sources,hashing,manifest}.py` | 공용 로더·해시·이력 | 완료 |
 | `analysis_pipeline/rebaseline_hashes.py` | 원본 갱신 확정 시 SOURCE_HASHES 재작성 | 완료 |
 | `analysis_pipeline/weather/load_weather.py` | 기상 CSV(cp949) 병합 → 시간별 테이블 | 완료. 10,249행, 결측 0 |
@@ -20,14 +21,14 @@
 | `analysis_pipeline/weather/export_weather.py` | 검토용 xlsx (openpyxl) | 완료 |
 | `analysis_pipeline/group3_feature_pipeline.py` | 성형검사 → 로트+shape (소지비중·온습도·평가) | 완료. 685 로트+shape |
 | `analysis_pipeline/group4_feature_pipeline.py` | 후공정검사 → 로트+shape (물성·화학·평가) | 완료. 287 로트+shape |
-| `analysis_pipeline/build_lot_dataset.py` | 층1 8조각 + 제품화학 + 혼련 추가변수(바인더온도·투입소요) → 통합 Dataset | 완료. **1,783행 × 133열**. period/product_filter 적용 |
-| `analysis_pipeline/verify_lot_dataset.py` | 통합 Dataset 원본 독립 재현 | 완료. 15항목 PASS (입도·원료·건조로·제품화학·혼련추가 재현) |
+| `analysis_pipeline/build_lot_dataset.py` | 층1 8조각 + 제품화학 + 혼련 추가변수 + `바인더유형`(배합코드→유형, 별칭 96→9) → 통합 Dataset | 완료. **1,783행 × 134열**. period/product_filter 적용 |
+| `analysis_pipeline/verify_lot_dataset.py` | 통합 Dataset 원본 독립 재현 | 완료. 16항목 PASS (입도·원료·건조로·제품화학·혼련추가·바인더유형 재현) |
 | `analysis_pipeline/export_dataset.py` | 통합 Dataset 검토용 xlsx | 완료 |
-| `dashboard/streamlit_app.py` | POC 대시보드 (이미지_1) + 라우터. 표시형 메뉴 5개(Lot 조회·데이터 관리·통계 분석·모델 성능·시스템 관리) | 완료. 포트 8502. Dataset + 모델 결과 + manifest 소비. 남은 3개 메뉴는 "준비 중" |
-| `dashboard/data_access.py` | 대시보드 데이터·모델 결과·manifest·해시 로드 | 완료. `run_paths()`·`read_source_hashes()`·`meta["numeric_cols"]` 추가 |
+| `dashboard/streamlit_app.py` | POC 대시보드 (이미지_1) + 라우터. 메뉴 7개(대시보드·Lot 조회·데이터 관리·통계 분석·품질 예측·불량 원인 분석·모델 성능·시스템 관리) | 완료. 포트 8502. Dataset + 모델 결과 + manifest 소비. "최적 조건 추천"만 준비 중. 품질 Trend 2분할, 품질 예측=joblib 정방향 what-if |
+| `dashboard/data_access.py` | 대시보드 데이터·모델 결과·manifest·해시·joblib 아티팩트 로드 | 완료. `run_paths()`·`read_source_hashes()`·`load_model_artifacts()` 추가 |
 | `run_dashboard.ps1` / `.claude/launch.json` | 대시보드 실행 | 완료 |
-| `analysis_pipeline/models/train_models.py` | 소지비중·부피비중·기공률·압축강도 회귀 (혼련입도 미분율·조립율 feature 포함) | 완료. n=460~465, CV R² 0.23~0.37, 홀드아웃 R² 소지비중 +0.19 / 부피비중 +0.13 / 압축강도 −0.08 / 기공률 −0.01. 미분율이 소지비중·기공률 4위 변수 |
-| `analysis_pipeline/models/verify_models.py` | 결정성·구조 검증 | 완료. 8항목 PASS |
+| `analysis_pipeline/models/train_models.py` | 소지비중·부피비중·기공률·압축강도 회귀. CATEGORICAL = [배합, 바인더유형] | 완료. n=531/523. CV R² 소지비중 0.42 / 부피비중 0.35 / 기공률 0.43 / 압축강도 0.35. 홀드아웃 R² 소지비중 +0.06 / 부피비중 +0.28 / 기공률 +0.25 / 압축강도 **−0.27**. 바인더유형 importance 소지비중 8위, 나머지 하위(배합 one-hot이 대부분 포함) |
+| `analysis_pipeline/models/verify_models.py` | 결정성·구조 검증 | 완료. 8항목 PASS. 다중 범주형 대응 |
 | `analysis_pipeline/SCHEMA.md` | 구조·갱신절차 문서 | 완료 |
 
 절차·시나리오는 [analysis_pipeline/SCHEMA.md](analysis_pipeline/SCHEMA.md).
@@ -91,3 +92,13 @@
 | `material_cfmg_feature_pipeline.py` + `schemas/material_cfmg.json` | `0_원료_CFMG.xlsx` | 원료 로트+등급 성적, [t-90,t-30) BOM 가중 | `verify_material_cfmg.py` 4항목 |
 | `dry_furnace_feature_pipeline.py` + `schemas/dry_furnace.json` | `3b_건조_로온도.xlsx` | 시간별 6존, [생산종료,+24h] 창 존별평균 | `verify_dry_furnace.py` 4항목 |
 | `quality_specs.json` | (수기 규격) | 확정 12개 + pending 5개 | 대시보드가 읽어 적합/이탈 판정 |
+| `schemas/binder_type.json` | `1_혼련_배합_바인더.xlsx` | 배합코드→바인더유형(일액형/이액형) 29행 정적. build_lot_dataset 이 `바인더유형` 컬럼 생성 | `verify_lot_dataset` "바인더유형 매핑 재현" |
+
+## B7 혼련 #1·#2 믹서 추가 (2026-09-10)
+
+- `config.sources.group1` glob `1_혼련_B*.xlsx` 이 신규 `1_혼련_B7 1호.xlsx`(#1 Mixer, 2,691행)·`1_혼련_B7 2호.xlsx`(#2 Mixer, 18행)을 자동 인식. 헤더 구조 3·4호와 동일.
+- **G1 연결 로트 663 → 764** (신규 101). G1연결 N→Y 101개 중 96개가 G2·G3·G4 보유 → **COMPLETE 590 → 686**.
+- 회귀: 재실행 Dataset 변화가 (G1연결 N→Y 101 + 복수믹서 겹침 9)에 한정. 겹침 9개 중 2개(250526P0007·P0063)는 혼련최초시각이 앞당겨져 원료 [t-90,t-30] 창 이동 → 원료 가중값도 소폭 변동(정상 연쇄).
+- 잔여 미연결(G4 있는데 G1 없음): 124 → **28** (4개 믹서 파일에도 없는 로트, B7 라인, 로트번호 표기 불일치/기록 누락 추정).
+- `run_pipeline.py` node 힙 6GB → 8GB (Group1 워크북이 6GB 초과, 시스템 RAM 34GB).
+- SOURCE_HASHES 15 → 18. 현재 run `outputs/run_20260910_173924` (27단계 PASS).

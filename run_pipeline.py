@@ -291,7 +291,8 @@ def main():
     if not args.skip_export:
         node = node_exe()
         # 데이터 확장 시 mjs 워크북 빌더가 기본 힙(~4GB)을 초과할 수 있어 힙을 키운다.
-        node_heap = "--max-old-space-size=6144"
+        # 혼련 4개 믹서(B7 #1~4) 반영 후 Group1 워크북이 6GB 도 초과 → 8GB.
+        node_heap = "--max-old-space-size=8192"
         r = run([node, node_heap, str(PIPELINE / "export_workbook.mjs"),
                  f"--input-json={g2_json}", f"--output-xlsx={run_dir / 'group2' / 'Group2_로트특성.xlsx'}"],
                 "Group 2 Excel")

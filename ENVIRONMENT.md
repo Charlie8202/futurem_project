@@ -46,7 +46,7 @@ Excel 출력 스크립트는 이 경로의 `@oai/artifact-tool`을 사용한다.
 & 'C:\Users\user\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe' run_pipeline.py --config analysis_pipeline\config.json --allow-source-change
 ```
 
-해시 확인 → G2·G1 집계·검증 → 기상 연계 → G3·G4 → 통합 Dataset → 예측 모델 → 검증 → Excel → `outputs\run_<타임스탬프>\`. 18단계, 확장 데이터 기준 약 20분. 상세는 [analysis_pipeline/SCHEMA.md](analysis_pipeline/SCHEMA.md).
+해시 확인 → G2·G1 집계·검증 → 기상 연계 → G3·G4 → 입도·원료·건조로 → 통합 Dataset(134열, 바인더유형 포함) → 예측 모델 → 검증 → Excel → `outputs\run_<타임스탬프>\`. 27단계, 약 20분. node mjs export 힙 8GB. 상세는 [analysis_pipeline/SCHEMA.md](analysis_pipeline/SCHEMA.md).
 
 원본이 정상 갱신되면 (순서):
 ```powershell
@@ -56,12 +56,10 @@ Excel 출력 스크립트는 이 경로의 `@oai/artifact-tool`을 사용한다.
 & '...\python.exe' analysis_pipeline\expansion_check.py --config analysis_pipeline\config.json --write-baseline --note "..."   # 수용 후
 ```
 
-## 원본 해시 확인 (수동)
+## 원본 해시 확인
 
-```powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath '1_혼련_B7 3호.xlsx','1_혼련_B7 4호.xlsx','2_성형_B7_모니터링.xlsx','3_성형_B7_검사실적.xlsx','4_검사_B7 1호.xlsx','4_검사_B7 3호.xlsx','4_검사_B7 4호.xlsx','202507-12_weather_data.csv','202601-08_weather_data.csv'
-```
+원본 18개(원료 CFMG·혼련 B7 #1~4·혼련 입도·배합-바인더·성형·성형검사·건조로·후공정검사 3개·날씨 CSV 5개)의 SHA-256 이 [SOURCE_HASHES.sha256](SOURCE_HASHES.sha256)와 일치해야 한다. `run_pipeline.py` 가 실행 시 자동 확인한다. 수동 확인은 `SOURCE_HASHES.sha256` 의 파일 목록 그대로 `Get-FileHash` 하면 된다.
 
-출력은 [SOURCE_HASHES.sha256](SOURCE_HASHES.sha256)와 일치해야 한다. 날씨 CSV(기상청 포항 지점 138, cp949 인코딩)는 사용자가 직접 다운로드한다.
+날씨 CSV(기상청 포항 지점 138, cp949 인코딩)는 사용자가 직접 다운로드한다.
 
 분석 파이프라인 실행에는 네트워크가 필요하지 않다. 대시보드·예측 모델용 streamlit·altair·scikit-learn 은 사용자 승인 후 PyPI 에서 설치했다(회사 데이터 전송 없음). 재설치: `pip install -r dashboard/requirements.txt`.
