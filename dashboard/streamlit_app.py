@@ -45,6 +45,8 @@ SPEC_TIER = ({c: "핵심 최종" for c in CORE_FINAL_SPECS}
              | {c: "보조 최종" for c in AUX_FINAL_SPECS}
              | {c: "중간 관문" for c in GATE_SPECS})
 SPEC_TIER_ORDER = ["핵심 최종", "보조 최종", "중간 관문"]
+# 계층 안 표시 순서 (소지비중 → 입도, 즉 GATE_SPECS 정의 순서 그대로)
+SPEC_ORDER = {c: i for i, c in enumerate(CORE_FINAL_SPECS + AUX_FINAL_SPECS + GATE_SPECS)}
 SPEC_TIER_COLOR = ["#4c78a8", "#edae49", "#8c8c8c"]
 
 # Lot 상세 화면의 컬럼 그룹 (헤더 이름 그대로)
@@ -368,22 +370,23 @@ def render_dashboard():
             verdicts = vals.map(lambda v: spec_verdict(v, sp))
             n = len(verdicts)
             ok = int((verdicts == "적합").sum())
-            rows.append({"계층": SPEC_TIER.get(field, "기타"),
+            rows.append({"계층": SPEC_TIER.get(field, "기타"), "_순서": SPEC_ORDER.get(field, 99),
                          "지표": field.replace("_평균", "").replace("혼련입도_", "입도 "),
                          "규격": spec_label(sp), "평균": round(vals.mean(), 2),
                          "판정대상": n, "적합": ok, "적합률(%)": round(ok / n * 100, 1)})
         if rows:
             bt = pd.DataFrame(rows)
             bt["계층"] = pd.Categorical(bt["계층"], SPEC_TIER_ORDER, ordered=True)
-            bt = bt.sort_values(["계층", "적합률(%)"], ascending=[True, False])
+            bt = bt.sort_values(["계층", "_순서"])  # 계층 안에서는 공정 순서(소지비중→입도)
             bars = alt.Chart(bt).mark_bar().encode(
                 x=alt.X("적합률(%):Q", scale=alt.Scale(domain=[0, 100])),
-                y=alt.Y("지표:N", title=None, sort=bt["지표"].tolist()),
+                y=alt.Y("지표:N", title=None, sort=bt["지표"].tolist(),
+                        axis=alt.Axis(labelOverlap=False, labelLimit=0, labelFontSize=11)),
                 color=alt.Color("계층:N", scale=alt.Scale(domain=SPEC_TIER_ORDER, range=SPEC_TIER_COLOR),
                                 title=None),
                 tooltip=["계층", "지표", "규격", "평균", "판정대상", "적합", "적합률(%)"],
             )
-            st.altair_chart(bars.properties(height=max(120, 20 * len(bt))), use_container_width=True)
+            st.altair_chart(bars.properties(height=max(160, 28 * len(bt))), use_container_width=True)
             st.dataframe(bt[["계층", "지표", "규격", "평균", "적합률(%)", "판정대상"]],
                         hide_index=True, use_container_width=True)
             st.caption("**핵심 최종** = G4 물성(부피비중·기공률·압축강도, 전수). "
