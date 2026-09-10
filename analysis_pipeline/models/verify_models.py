@@ -3,12 +3,11 @@
 ML은 원본 재계산 대신 (a) 결정성 재현 (b) 구조 무결성 을 확인한다.
 
 1. Target 누출 없음 (target 이 feature 에 없음)
-2. random_state 고정 → 한 target 재학습 시 CV 지표 재현
-3. 예측 잔차 = 측정 - 예측 (재계산)
-4. 신뢰구간 = 예측 ± 반폭 (재계산)
-5. 시간순 홀드아웃: test 행이 최근 20%, train 과 겹침 없음
-6. feature 목록이 Dataset 컬럼의 부분집합
-7. n_train == feature·target 완비 행 수
+2. feature 목록이 Dataset 컬럼의 부분집합 / n_train == 완비 행 수
+3. 예측 잔차 = 측정 - 예측, 신뢰구간 = 예측 ± 반폭 (재계산)
+4. 시간순 홀드아웃: test 행이 최근 20%, train 과 겹침 없음
+5. B-2: best_model = 확장창 홀드아웃 R² 최고 / generalizes = (확장창 R² > 0.05)
+6. random_state 고정 → 한 target 재학습 시 best_model·CV 지표 재현
 """
 from __future__ import annotations
 
@@ -102,7 +101,26 @@ def main():
             ho_bad.append((target, exp_test_n, r["holdout"]["n_test"]))
     checks.append(["홀드아웃 시간순 분할", "PASS" if not ho_bad else "FAIL", str(ho_bad) if ho_bad else "test = 최근 20%, 겹침 없음"])
 
-    # 6. 결정성 재현 (한 target 재학습)
+    # 6. B-2: 선택 기준·generalizes 플래그 일관성
+    sel_bad, gen_bad = [], []
+    for target, r in res["targets"].items():
+        if "skipped" in r:
+            continue
+        comp = r.get("model_comparison", [])
+        rated = [c for c in comp if c.get("홀드아웃_R2") is not None]
+        if rated:
+            top = max(rated, key=lambda c: (c["홀드아웃_R2"], c["CV_R2"]))
+            if top["model"] != r["best_model"]:
+                sel_bad.append((target, r["best_model"], top["model"]))
+        exp = (r.get("holdout") or {}).get("holdout_expanding_R2")
+        if exp is not None and bool(exp > 0.05) != bool(r.get("generalizes")):
+            gen_bad.append((target, exp, r.get("generalizes")))
+    checks.append(["모델 선택 = 확장창 홀드아웃 R² 최고", "PASS" if not sel_bad else "FAIL",
+                   "전부 일치" if not sel_bad else str(sel_bad)])
+    checks.append(["generalizes 플래그 = (확장창 R² > 0.05)", "PASS" if not gen_bad else "FAIL",
+                   "전부 일치" if not gen_bad else str(gen_bad)])
+
+    # 7. 결정성 재현 (한 target 재학습)
     tgt = args.reproduce_target
     if tgt in res["targets"] and "skipped" not in res["targets"][tgt]:
         rerun = train_target(df, tgt, MODEL_SPECS[tgt], artifact_dir=None)
