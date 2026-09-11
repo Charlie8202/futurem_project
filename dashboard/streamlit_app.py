@@ -198,7 +198,7 @@ with st.sidebar:
     menu = st.radio(
         "메뉴",
         ["대시보드", "Lot 조회", "데이터 관리", "통계 분석", "품질 예측",
-         "불량 원인 분석", "최적 조건 추천", "모델 성능", "시스템 관리"],
+         "불량 원인 분석", "규격 적합 분석", "모델 성능", "시스템 관리"],
         label_visibility="collapsed",
     )
     st.divider()
@@ -351,6 +351,56 @@ def _spec_pass_ratio(frame, spec_cols=None):
     return ok / len(judged) * 100, len(judged)
 
 
+LOW_N = 50  # 판정대상이 이보다 적으면 저표본 경고
+
+
+def _wilson_lower(k, n, z=1.96):
+    """적합 비율 k/n 의 Wilson score 하한 (근사). n=0 이면 None."""
+    if not n:
+        return None
+    ph = k / n
+    denom = 1 + z * z / n
+    center = ph + z * z / (2 * n)
+    margin = z * ((ph * (1 - ph) / n + z * z / (4 * n * n)) ** 0.5)
+    return max(0.0, (center - margin) / denom)
+
+
+def _spec_conformance_rows(frame):
+    """지표별 규격 부적합 분해 — 건수·비율·커버리지·적합률 하한(Wilson)."""
+    total = len(frame)
+    rows = []
+    for field_, sp in SPECS.items():
+        if field_ not in frame.columns:
+            continue
+        vv = frame[field_].dropna()
+        n = len(vv)
+        if n == 0:
+            continue
+        vd = vv.map(lambda v, s=sp: spec_verdict(v, s))
+        dev = int((vd == "이탈").sum())
+        lo, hi = sp.get("min"), sp.get("max")
+        under = int((vv < lo).sum()) if lo is not None else 0
+        over = int((vv > hi).sum()) if hi is not None else 0
+        wl = _wilson_lower(n - dev, n)
+        rows.append({
+            "계층": SPEC_TIER.get(field_, "기타"),
+            "_순서": SPEC_ORDER.get(field_, 99),
+            "지표": _short(field_),
+            "규격": spec_label(sp),
+            "중앙값": round(float(vv.median()), 3),
+            "부적합률(%)": round(dev / n * 100, 1),
+            "부적합 건수": dev,
+            "하한미달": under,
+            "상한초과": over,
+            "판정대상": n,
+            "판정제외": total - n,
+            "커버리지(%)": round(n / total * 100, 1) if total else 0.0,
+            "적합률 하한(%)": round(wl * 100, 1) if wl is not None else None,
+            "저표본": n < LOW_N,
+        })
+    return rows
+
+
 def kpi_row():
     k1, k2, k3, k4, k5 = st.columns(5)
     n = len(f)
@@ -389,42 +439,110 @@ def render_dashboard():
         _quality_trend()
 
     with c_right:
-        st.markdown("#### 규격 대비 판정 &nbsp; <small>(지표별 적합률 · 3계층)</small>", unsafe_allow_html=True)
-        rows = []
-        for field, sp in SPECS.items():
-            if field not in f.columns:
-                continue
-            vals = f[field].dropna()
-            if vals.empty:
-                continue
-            verdicts = vals.map(lambda v: spec_verdict(v, sp))
-            n = len(verdicts)
-            ok = int((verdicts == "적합").sum())
-            rows.append({"계층": SPEC_TIER.get(field, "기타"), "_순서": SPEC_ORDER.get(field, 99),
-                         "지표": field.replace("_평균", "").replace("혼련입도_", "입도 "),
-                         "규격": spec_label(sp), "평균": round(vals.mean(), 2),
-                         "판정대상": n, "적합": ok, "적합률(%)": round(ok / n * 100, 1)})
-        if rows:
-            bt = pd.DataFrame(rows)
-            bt["계층"] = pd.Categorical(bt["계층"], SPEC_TIER_ORDER, ordered=True)
-            bt = bt.sort_values(["계층", "_순서"])  # 계층 안에서는 공정 순서(소지비중→입도)
-            bars = alt.Chart(bt).mark_bar().encode(
-                x=alt.X("적합률(%):Q", scale=alt.Scale(domain=[0, 100])),
-                y=alt.Y("지표:N", title=None, sort=bt["지표"].tolist(),
-                        axis=alt.Axis(labelOverlap=False, labelLimit=0, labelFontSize=11)),
-                color=alt.Color("계층:N", scale=alt.Scale(domain=SPEC_TIER_ORDER, range=SPEC_TIER_COLOR),
-                                title=None),
-                tooltip=["계층", "지표", "규격", "평균", "판정대상", "적합", "적합률(%)"],
-            )
-            st.altair_chart(bars.properties(height=max(160, 28 * len(bt))), use_container_width=True)
-            st.dataframe(bt[["계층", "지표", "규격", "평균", "적합률(%)", "판정대상"]],
-                        hide_index=True, use_container_width=True)
-            st.caption("**핵심 최종** = G4 물성(부피비중·기공률·압축강도, 전수). "
-                       "**보조 최종** = 열간곡강도·제품화학(커버리지 낮음). "
-                       "**중간 관문** = 소지비중·입도 — 최종 합격 판정이 아니라 중간 검수 기준. "
-                       "규격 미확정 지표는 제외.")
+        st.markdown("#### 규격 적합 요약 &nbsp; <small>(핵심 최종 물성 3축 · G4 전수)</small>",
+                    unsafe_allow_html=True)
+        cj, cd, cverd = _spec_group_masks(f, CORE_FINAL_SPECS)
+        nj = int(cj.sum())
+        if nj == 0:
+            st.caption("핵심 최종 규격 판정 대상이 없습니다 (필터 확인).")
         else:
-            st.caption("규격 대비 판정할 데이터가 없습니다 (필터 확인).")
+            all_ok = int((cj & ~cd).sum())
+            any_dev = int(cd.sum())
+            dev_cnt = (cverd[cj] == "이탈").sum(axis=1)
+            s1, s2 = st.columns(2)
+            s1.metric("핵심 규격 동시 적합", f"{all_ok / nj * 100:.1f} %",
+                      help=f"{all_ok:,} / {nj:,} lot · 부피비중·기공률·압축강도 모두 적합")
+            s2.metric("1개+ 이탈 lot", f"{any_dev:,}",
+                      help=f"판정 대상 {nj:,} 중 · 로트당 평균 이탈 지표 {dev_cnt.mean():.2f} 개")
+            dev_df = cverd[cd]
+            if not dev_df.empty:
+                combos = dev_df.apply(
+                    lambda r: " + ".join(_short(c) for c in dev_df.columns if r[c] == "이탈"),
+                    axis=1)
+                top = combos[combos != ""].value_counts().head(3)
+                if not top.empty:
+                    st.caption("**가장 흔한 이탈 조합:** "
+                               + " · ".join(f"{k} ({v})" for k, v in top.items()))
+            gr, gn = _spec_pass_ratio(f, GATE_SPECS)
+            if gr is not None:
+                st.caption(f"중간 관문(소지비중·입도) 통과: {gr:.1f} % / {gn:,} lot "
+                           "— **최종 합격 판정 아님**")
+        st.caption("지표별 부적합 건수·커버리지·Pareto → 아래 **규격 부적합 상세**.")
+
+    st.divider()
+
+    # ---- 규격 부적합 상세 (전체 폭)
+    st.markdown("#### 규격 부적합 상세 &nbsp; <small>(quality_specs 재계산 · 3계층)</small>",
+                unsafe_allow_html=True)
+    _rows = _spec_conformance_rows(f)
+    if not _rows:
+        st.caption("규격 판정할 데이터가 없습니다 (필터 확인).")
+    else:
+        ct = pd.DataFrame(_rows)
+        ct["계층"] = pd.Categorical(ct["계층"], SPEC_TIER_ORDER, ordered=True)
+        sc1, sc2 = st.columns([3, 2])
+        tier_scope = sc1.radio("계층", ["전체"] + SPEC_TIER_ORDER, horizontal=True,
+                               key="spec_tier_scope", label_visibility="collapsed")
+        sort_by = sc2.radio("정렬", ["부적합 건수", "부적합률(%)"], horizontal=True,
+                            key="spec_sort", label_visibility="collapsed")
+        scoped = ct if tier_scope == "전체" else ct[ct["계층"] == tier_scope]
+        if scoped.empty:
+            st.caption(f"'{tier_scope}' 계층에 판정 데이터가 없습니다.")
+        else:
+            view = scoped.sort_values(sort_by, ascending=False).reset_index(drop=True)
+            par = view[view["부적합 건수"] > 0].copy()
+            if sort_by == "부적합 건수" and not par.empty:
+                par["누적%"] = par["부적합 건수"].cumsum() / par["부적합 건수"].sum() * 100
+                xenc = alt.X("지표:N", sort=par["지표"].tolist(), title=None,
+                             axis=alt.Axis(labelAngle=-40))
+                bars = alt.Chart(par).mark_bar().encode(
+                    x=xenc, y=alt.Y("부적합 건수:Q"),
+                    color=alt.Color("계층:N", scale=alt.Scale(domain=SPEC_TIER_ORDER,
+                                    range=SPEC_TIER_COLOR), title=None),
+                    tooltip=["계층", "지표", "규격", "부적합 건수", "부적합률(%)",
+                             "판정대상", "커버리지(%)"])
+                cum = alt.Chart(par).mark_line(point=True, color="#666").encode(
+                    x=xenc, y=alt.Y("누적%:Q", scale=alt.Scale(domain=[0, 100]),
+                                    axis=alt.Axis(title="누적 %")))
+                st.altair_chart(alt.layer(bars, cum).resolve_scale(y="independent")
+                                .properties(height=300), use_container_width=True)
+                st.caption("Pareto — 막대: 부적합 건수, 선: 누적 비중. "
+                           "지표별 **판정대상 n 이 크게 달라(228~1,782)** 건수 직접 비교는 주의. "
+                           "**중간 관문 이탈은 불량이 아니라 관문 이탈.**")
+            else:
+                st.altair_chart(
+                    alt.Chart(view).mark_bar().encode(
+                        x=alt.X("부적합률(%):Q", scale=alt.Scale(domain=[0, 100])),
+                        y=alt.Y("지표:N", title=None, sort=view["지표"].tolist(),
+                                axis=alt.Axis(labelLimit=0, labelFontSize=11)),
+                        color=alt.Color("계층:N", scale=alt.Scale(domain=SPEC_TIER_ORDER,
+                                        range=SPEC_TIER_COLOR), title=None),
+                        tooltip=["계층", "지표", "규격", "부적합률(%)", "부적합 건수",
+                                 "판정대상", "커버리지(%)", "적합률 하한(%)"],
+                    ).properties(height=max(160, 30 * len(view))), use_container_width=True)
+
+            disp = (scoped.sort_values(["계층", "_순서"])
+                    [["계층", "지표", "규격", "중앙값", "부적합률(%)", "부적합 건수",
+                      "하한미달", "상한초과", "판정대상", "판정제외", "커버리지(%)",
+                      "적합률 하한(%)", "저표본"]])
+            st.dataframe(disp, hide_index=True, use_container_width=True,
+                         column_config={
+                             "적합률 하한(%)": st.column_config.NumberColumn(
+                                 "적합률 하한(%)", help="Wilson 95% 하한 (근사) — 표본이 적을수록 낮아짐"),
+                             "저표본": st.column_config.CheckboxColumn(
+                                 "저표본", help=f"판정대상 < {LOW_N}")})
+
+            g4j, g4d = _g4_eval_masks(f)
+            both = g4j & cj
+            if bool(both.any()):
+                disagree = int((both & (g4d != cd)).sum())
+                st.caption(f"**'부적합' 기준** = quality_specs 재계산 이탈. 원본 G4 평가와 "
+                           f"엇갈리는 로트 **{disagree:,}** 개 (양쪽 판정 가능 {int(both.sum()):,} 중) "
+                           "— 상세는 **불량 원인 분석** 화면.")
+        if SPEC_DOC.get("pending"):
+            st.caption("규격 미확정(pending) — 판정 제외: " + " / ".join(SPEC_DOC["pending"]))
+        st.caption("**핵심 최종** = G4 물성(전수) · **보조 최종** = 열간곡강도·제품화학(커버리지 낮음) · "
+                   "**중간 관문** = 소지비중·입도(최종 판정 아님).")
 
     st.divider()
     h_col, i_col = st.columns([3, 2])
@@ -1126,6 +1244,334 @@ def _spec_break_rows(frame, fields, tier):
     return rows
 
 
+SPEC_MARGIN_ORDER = ["안정", "경계 주의", "이탈"]
+SPEC_MARGIN_COLOR = {"안정": "#2f9e44", "경계 주의": "#f08c00", "이탈": "#e03131"}
+
+
+def _spec_margin_class(values, sp, tau):
+    """규격 여유 3분류. 반환 (분류 Series, 정규화여유 Series, 참조폭).
+
+    양측 규격: 가까운 쪽 한계까지 거리 / 규격폭.
+    편측 규격: (중앙값 − 한계) 를 참조폭으로 사용.
+    정규화여유 < τ → '경계 주의', 규격 밖 → '이탈', 그 외 '안정'.
+    """
+    v = pd.to_numeric(values, errors="coerce").dropna()
+    lo, hi = sp.get("min"), sp.get("max")
+    med = float(v.median()) if len(v) else float("nan")
+    if len(v) == 0:
+        return pd.Series(dtype=object), pd.Series(dtype=float), None
+    if lo is not None and hi is not None:
+        ref = hi - lo
+        m = (pd.concat([v - lo, hi - v], axis=1).min(axis=1) / ref
+             if ref > 0 else pd.Series(float("nan"), index=v.index))
+    elif lo is not None:
+        ref = med - lo
+        m = (v - lo) / ref if ref and ref > 0 else pd.Series(float("nan"), index=v.index)
+    elif hi is not None:
+        ref = hi - med
+        m = (hi - v) / ref if ref and ref > 0 else pd.Series(float("nan"), index=v.index)
+    else:
+        return pd.Series("미상", index=v.index), pd.Series(float("nan"), index=v.index), None
+    dev = pd.Series(False, index=v.index)
+    if lo is not None:
+        dev = dev | (v < lo)
+    if hi is not None:
+        dev = dev | (v > hi)
+    cls = pd.Series("안정", index=v.index)
+    cls[m < tau] = "경계 주의"
+    cls[dev] = "이탈"
+    return cls, m, ref
+
+
+def render_spec_analysis():
+    st.title("규격 적합 분석")
+    st.caption("quality_specs 재계산 기준. 대시보드 '규격 부적합 상세'의 심화 화면 — "
+               "규격 경계 여유·분포·그룹 분해·시간 추세를 다룬다. 기술통계이며 관리도(SPC)가 아니다.")
+
+    all_specs = [c for c in SPECS if c in f.columns and f[c].notna().sum() > 0]
+    if not all_specs:
+        st.info("규격 판정할 데이터가 없습니다 (필터 확인).")
+        return
+
+    # ── 1. 규격 경계 여유 (안정 / 경계 주의 / 이탈)
+    st.markdown("#### 규격 경계 여유 &nbsp; <small>(안정 · 경계 주의 · 이탈)</small>",
+                unsafe_allow_html=True)
+    cc1, cc2 = st.columns([3, 2])
+    tier_pick = cc1.multiselect("계층", SPEC_TIER_ORDER, default=SPEC_TIER_ORDER, key="sa_tier")
+    tau = cc2.slider("경계 주의 임계값 τ", 0.05, 0.40, 0.15, 0.05,
+                     help="양측 규격: 규격폭의 τ 이내 → 경계 주의. "
+                          "편측 규격: (중앙값−한계)의 τ 이내 → 경계 주의. "
+                          "표시용 파라미터이며 확정 판정이 아니다.")
+    fields = sorted((c for c in all_specs if SPEC_TIER.get(c) in tier_pick),
+                    key=lambda c: SPEC_ORDER.get(c, 99))
+
+    mrows, stack = [], []
+    for c in fields:
+        sp = SPECS[c]
+        cls, marg, ref = _spec_margin_class(f[c], sp, tau)
+        n = len(cls)
+        if n == 0:
+            continue
+        cnt = cls.value_counts()
+        mgood = marg[cls != "이탈"].dropna()  # 여유 통계는 규격 내(안정+경계) 로트만
+        for k in SPEC_MARGIN_ORDER:
+            stack.append({"지표": _short(c), "_순서": SPEC_ORDER.get(c, 99), "분류": k,
+                          "건수": int(cnt.get(k, 0)), "비율(%)": round(cnt.get(k, 0) / n * 100, 1)})
+        mrows.append({
+            "계층": SPEC_TIER.get(c, "기타"), "지표": _short(c), "규격": spec_label(sp),
+            "안정(%)": round(cnt.get("안정", 0) / n * 100, 1),
+            "경계 주의(%)": round(cnt.get("경계 주의", 0) / n * 100, 1),
+            "이탈(%)": round(cnt.get("이탈", 0) / n * 100, 1),
+            "평균 여유": round(float(mgood.mean()), 3) if len(mgood) else None,
+            "최소 여유": round(float(mgood.min()), 3) if len(mgood) else None,
+            "n": n,
+            "비고": "참조폭 ≤ 0 — 경계 분류 불가" if (ref is not None and ref <= 0) else "",
+        })
+    if stack:
+        sdf = pd.DataFrame(stack).sort_values("_순서")
+        order = sdf["지표"].drop_duplicates().tolist()
+        st.altair_chart(
+            alt.Chart(sdf).mark_bar().encode(
+                x=alt.X("비율(%):Q", stack="normalize", title="비율"),
+                y=alt.Y("지표:N", sort=order, title=None,
+                        axis=alt.Axis(labelLimit=0, labelFontSize=11)),
+                color=alt.Color("분류:N", sort=SPEC_MARGIN_ORDER, title=None,
+                                scale=alt.Scale(domain=SPEC_MARGIN_ORDER,
+                                                range=[SPEC_MARGIN_COLOR[k] for k in SPEC_MARGIN_ORDER])),
+                order=alt.Order("분류:N", sort="ascending"),
+                tooltip=["지표", "분류", "건수", "비율(%)"],
+            ).properties(height=max(160, 34 * len(order))), use_container_width=True)
+        st.dataframe(pd.DataFrame(mrows), hide_index=True, use_container_width=True)
+        st.caption(f"τ={tau:.2f} · **여유** = 규격 경계까지의 정규화 거리(0 = 경계, 1 = 참조폭만큼 이격), "
+                   "규격 내(안정+경계) 로트만 집계. "
+                   "양측 규격은 가까운 쪽 한계, 편측 규격은 (중앙값−한계) 기준. "
+                   "**표시용 파라미터이며 확정 판정이 아니다.** 압축강도 단위 미확정(kgf/cm² 추정).")
+    else:
+        st.caption("선택한 계층에 판정 데이터가 없습니다.")
+
+    st.divider()
+
+    # ── 2. 선택 지표 분포 + 규격선
+    st.markdown("#### 지표 분포 · 규격선", unsafe_allow_html=True)
+    di1, di2 = st.columns([2, 3])
+    field = di1.selectbox("지표", all_specs, format_func=_short, key="sa_dist_field")
+    grp = di2.selectbox("그룹별 분포 (박스플롯)", ["없음", "배합", "표준shape", "생산월"],
+                        key="sa_dist_grp")
+    sp = SPECS[field]
+    lo, hi = sp.get("min"), sp.get("max")
+    vmask = pd.to_numeric(f[field], errors="coerce").notna()
+    keep_cols = [c for c in ["로트번호", "표준shape", "배합", "_월"] if c in f.columns]
+    dd = f.loc[vmask, keep_cols].copy()
+    dd["값"] = pd.to_numeric(f.loc[vmask, field], errors="coerce").values
+    dd["판정"] = dd["값"].map(lambda v: spec_verdict(v, sp))
+    n = len(dd)
+    if n == 0:
+        st.caption("선택 지표에 데이터가 없습니다.")
+    else:
+        dev = int((dd["판정"] == "이탈").sum())
+        hist = alt.Chart(dd).mark_bar(opacity=0.85).encode(
+            x=alt.X("값:Q", bin=alt.Bin(maxbins=40), title=_short(field)),
+            y=alt.Y("count():Q", title="로트 수"),
+            color=alt.Color("판정:N", title=None, scale=alt.Scale(
+                domain=["적합", "이탈", "미상"], range=["#4c78a8", "#e03131", "#adb5bd"])),
+            tooltip=[alt.Tooltip("count():Q", title="로트 수"), "판정"],
+        )
+        layers = [hist]
+        spec_pts = [(x, lab) for x, lab in [(lo, "하한"), (hi, "상한")] if x is not None]
+        if spec_pts:
+            layers.append(alt.Chart(pd.DataFrame([{"값": x, "종류": lab} for x, lab in spec_pts]))
+                          .mark_rule(color="#e03131", strokeDash=[6, 3], size=2)
+                          .encode(x=alt.X("값:Q", title=_short(field)),
+                                  tooltip=["종류", alt.Tooltip("값:Q", format=".4g")]))
+        layers.append(alt.Chart(pd.DataFrame(
+            [{"값": float(dd["값"].mean()), "종류": "평균"},
+             {"값": float(dd["값"].median()), "종류": "중앙값"}]))
+            .mark_rule(strokeDash=[2, 2], size=1.5).encode(
+                x=alt.X("값:Q", title=_short(field)),
+                tooltip=["종류", alt.Tooltip("값:Q", format=".4g")],
+                color=alt.Color("종류:N", title=None, scale=alt.Scale(
+                    domain=["평균", "중앙값"], range=["#2f9e44", "#f08c00"]))))
+        st.altair_chart(alt.layer(*layers).resolve_scale(color="independent")
+                        .properties(height=300), use_container_width=True)
+        st.caption(f"n={n:,} · 이탈 {dev:,} ({dev / n * 100:.1f} %) · "
+                   f"평균 {dd['값'].mean():.4g} · 중앙값 {dd['값'].median():.4g} · "
+                   f"표준편차 {dd['값'].std():.3g} · 범위 [{dd['값'].min():.4g}, {dd['값'].max():.4g}] · "
+                   f"규격 {spec_label(sp)} {sp.get('unit', '')}")
+
+        if grp != "없음":
+            gcol = {"배합": "배합", "표준shape": "표준shape", "생산월": "_월"}[grp]
+            if gcol not in dd.columns:
+                st.caption(f"'{grp}' 컬럼이 없습니다.")
+            else:
+                gd = dd.dropna(subset=[gcol]).copy()
+                gd[gcol] = gd[gcol].astype(str)
+                cnt = gd.groupby(gcol)["값"].count()
+                keep = cnt[cnt >= 10].sort_values(ascending=False).head(12).index.tolist()
+                gd = gd[gd[gcol].isin(keep)]
+                if gd.empty:
+                    st.caption("표본 10 이상인 그룹이 없습니다.")
+                else:
+                    box = alt.Chart(gd).mark_boxplot(extent="min-max").encode(
+                        x=alt.X("값:Q", title=_short(field), scale=alt.Scale(zero=False)),
+                        y=alt.Y(f"{gcol}:N", title=None, sort=keep), tooltip=[gcol])
+                    blayers = [box]
+                    if spec_pts:
+                        blayers.append(alt.Chart(pd.DataFrame([{"v": x} for x, _ in spec_pts]))
+                                       .mark_rule(color="#e03131", strokeDash=[6, 3]).encode(x="v:Q"))
+                    st.altair_chart(alt.layer(*blayers)
+                                    .properties(height=max(150, 26 * len(keep))),
+                                    use_container_width=True)
+                    st.caption(f"표본 10 이상 상위 {len(keep)} 개 {grp}. "
+                               "박스 = IQR, 수염 = 최소~최대, 빨간 점선 = 규격. "
+                               "그룹별 세부 비교는 **통계 분석** 화면.")
+
+    st.divider()
+
+    # ── 3. 그룹별 부적합률
+    st.markdown("#### 그룹별 부적합률 &nbsp; <small>(배합 · shape · 월)</small>",
+                unsafe_allow_html=True)
+    gc1, gc2, gc3 = st.columns([2, 2, 1])
+    gfield = gc1.selectbox("지표", all_specs, format_func=_short, key="sa_grp_field")
+    gaxis = gc2.selectbox("그룹 축", ["배합", "표준shape", "생산월", "배합 × shape (히트맵)"],
+                          key="sa_grp_axis")
+    gmin = int(gc3.number_input("최소 표본", 5, 100, 10, step=5, key="sa_grp_minn"))
+    gsp = SPECS[gfield]
+    gvmask = pd.to_numeric(f[gfield], errors="coerce").notna()
+    gkeep = [c for c in ["배합", "표준shape", "_월"] if c in f.columns]
+    gdd = f.loc[gvmask, gkeep].copy()
+    gdd["값"] = pd.to_numeric(f.loc[gvmask, gfield], errors="coerce").values
+    gdd["이탈"] = gdd["값"].map(lambda v: 1 if spec_verdict(v, gsp) == "이탈" else 0)
+    overall = gdd["이탈"].mean() * 100 if len(gdd) else 0.0
+
+    def _grp_rows(col):
+        g = gdd.dropna(subset=[col])
+        out = g.groupby(col)["이탈"].agg(["size", "sum"]).reset_index()
+        out.columns = [col, "판정대상", "부적합 건수"]
+        out = out[out["판정대상"] >= gmin].copy()
+        out["부적합률(%)"] = (out["부적합 건수"] / out["판정대상"] * 100).round(1)
+        out["적합률 하한(%)"] = out.apply(
+            lambda r: round((_wilson_lower(int(r["판정대상"] - r["부적합 건수"]),
+                                           int(r["판정대상"])) or 0) * 100, 1), axis=1)
+        return out.sort_values("부적합률(%)", ascending=False)
+
+    if len(gdd) == 0:
+        st.caption("선택 지표에 데이터가 없습니다.")
+    elif gaxis == "배합 × shape (히트맵)":
+        g = gdd.dropna(subset=["배합", "표준shape"])
+        piv = g.groupby(["배합", "표준shape"])["이탈"].agg(["size", "mean"]).reset_index()
+        piv = piv[piv["size"] >= gmin].copy()
+        if piv.empty:
+            st.caption(f"표본 {gmin} 이상인 배합 × shape 조합이 없습니다.")
+        else:
+            piv["부적합률(%)"] = (piv["mean"] * 100).round(1)
+            rb = piv.groupby("배합")["size"].sum().sort_values(ascending=False).head(12).index
+            cb = piv.groupby("표준shape")["size"].sum().sort_values(ascending=False).head(12).index
+            piv = piv[piv["배합"].isin(rb) & piv["표준shape"].isin(cb)]
+            st.altair_chart(
+                alt.Chart(piv).mark_rect().encode(
+                    x=alt.X("표준shape:N", title=None),
+                    y=alt.Y("배합:N", title=None),
+                    color=alt.Color("부적합률(%):Q", scale=alt.Scale(scheme="reds", domainMin=0),
+                                    title="부적합률(%)"),
+                    tooltip=["배합", "표준shape", alt.Tooltip("size:Q", title="판정대상"),
+                             "부적합률(%)"],
+                ).properties(height=max(160, 28 * piv["배합"].nunique())),
+                use_container_width=True)
+            st.caption(f"표본 {gmin} 이상 조합만 · 상위 배합·shape 각 12개 · "
+                       f"전체 부적합률 {overall:.1f} % · 빈칸 = 표본 부족.")
+    else:
+        col = {"배합": "배합", "표준shape": "표준shape", "생산월": "_월"}[gaxis]
+        if col not in gdd.columns:
+            st.caption(f"'{gaxis}' 컬럼이 없습니다.")
+        else:
+            gr = _grp_rows(col)
+            if gr.empty:
+                st.caption(f"표본 {gmin} 이상인 그룹이 없습니다.")
+            else:
+                show = gr.head(20) if gaxis != "생산월" else gr.sort_values(col)
+                show = show.assign(**{col: show[col].astype(str)})
+                order = show[col].tolist()
+                bars = alt.Chart(show).mark_bar(color="#c92a2a").encode(
+                    x=alt.X("부적합률(%):Q", scale=alt.Scale(domain=[0, 100])),
+                    y=alt.Y(f"{col}:N", sort=order, title=None,
+                            axis=alt.Axis(labelLimit=0, labelFontSize=11)),
+                    tooltip=[col, "판정대상", "부적합 건수", "부적합률(%)", "적합률 하한(%)"])
+                rule = alt.Chart(pd.DataFrame({"부적합률(%)": [overall]})).mark_rule(
+                    color="#868e96", strokeDash=[4, 3], size=1.5).encode(x="부적합률(%):Q")
+                st.altair_chart((bars + rule).properties(height=max(160, 26 * len(show))),
+                                use_container_width=True)
+                st.dataframe(show.rename(columns={col: gaxis}), hide_index=True,
+                             use_container_width=True)
+                st.caption(f"표본 {gmin} 이상 · {'상위 20개' if gaxis != '생산월' else '월별'} · "
+                           f"점선 = 전체 부적합률 {overall:.1f} % · "
+                           "적합률 하한 = Wilson 95% 근사(표본 적을수록 낮아짐). "
+                           "그룹 간 차이는 배합·shape 자체 외에 시기·설비 등과 교락될 수 있다.")
+
+    st.divider()
+
+    # ── 4. 월별 적합률 추세
+    st.markdown("#### 월별 적합률 추세", unsafe_allow_html=True)
+    tc1, tc2 = st.columns([2, 2])
+    tfield = tc1.selectbox("지표", all_specs, format_func=_short, key="sa_tr_field")
+    target = tc2.slider("적합률 목표 (%)", 50, 100, 95, 1, key="sa_tr_target")
+    tsp = SPECS[tfield]
+    if "_월" not in f.columns:
+        st.caption("생산월 정보가 없습니다.")
+    else:
+        tv = pd.to_numeric(f[tfield], errors="coerce")
+        td = f.loc[tv.notna(), ["_월"]].copy()
+        td["적합"] = [1 if spec_verdict(v, tsp) == "적합" else 0 for v in tv[tv.notna()]]
+        td = td.dropna(subset=["_월"])
+        if td.empty:
+            st.caption("선택 지표에 월별 데이터가 없습니다.")
+        else:
+            mg = td.groupby("_월")["적합"].agg(["size", "sum"]).reset_index()
+            mg.columns = ["월", "판정대상", "적합"]
+            mg["적합률(%)"] = (mg["적합"] / mg["판정대상"] * 100).round(1)
+            mg["목표달성"] = mg["적합률(%)"] >= target
+            mg["표본"] = mg["판정대상"].map(lambda x: "n≥10" if x >= 10 else "n<10")
+            mg = mg.sort_values("월").reset_index(drop=True)
+            overall = td["적합"].mean() * 100
+
+            xenc = alt.X("월:N", title=None, sort=mg["월"].tolist(),
+                         axis=alt.Axis(labelAngle=-45))
+            line = alt.Chart(mg).mark_line(color="#4c78a8").encode(
+                x=xenc, y=alt.Y("적합률(%):Q", scale=alt.Scale(domain=[0, 100])))
+            pts = alt.Chart(mg).mark_point(filled=True, color="#4c78a8").encode(
+                x=xenc, y="적합률(%):Q",
+                opacity=alt.Opacity("표본:N", scale=alt.Scale(
+                    domain=["n≥10", "n<10"], range=[1.0, 0.3]), legend=None),
+                size=alt.Size("표본:N", scale=alt.Scale(
+                    domain=["n≥10", "n<10"], range=[60, 18]), legend=None),
+                tooltip=["월", "판정대상", "적합", "적합률(%)"])
+            tgt = alt.Chart(pd.DataFrame({"적합률(%)": [float(target)]})).mark_rule(
+                color="#2f9e44", strokeDash=[6, 3]).encode(y="적합률(%):Q")
+            avg = alt.Chart(pd.DataFrame({"적합률(%)": [overall]})).mark_rule(
+                color="#868e96", strokeDash=[2, 2]).encode(y="적합률(%):Q")
+            st.altair_chart((line + pts + tgt + avg).properties(height=300),
+                            use_container_width=True)
+
+            recent = mg.tail(3)
+            r_ratio = (recent["적합"].sum() / recent["판정대상"].sum() * 100
+                       if recent["판정대상"].sum() else float("nan"))
+            delta = (mg["적합률(%)"].iloc[-1] - mg["적합률(%)"].iloc[-2]) if len(mg) >= 2 else None
+            miss = 0
+            for ok in reversed(mg["목표달성"].tolist()):
+                if ok:
+                    break
+                miss += 1
+            k1, k2, k3 = st.columns(3)
+            k1.metric("최근 3개월 적합률", f"{r_ratio:.1f} %" if r_ratio == r_ratio else "—")
+            k2.metric("전월 대비", f"{delta:+.1f} p" if delta is not None else "—")
+            k3.metric("최근 연속 목표 미달", f"{miss} 개월")
+            st.dataframe(mg[["월", "판정대상", "적합", "적합률(%)", "목표달성"]]
+                         .sort_values("월", ascending=False),
+                         hide_index=True, use_container_width=True, height=240)
+            st.caption(f"초록 점선 = 목표 {target} % · 회색 점선 = 전체 평균 {overall:.1f} % · "
+                       "표본 n<10 인 달은 작고 흐린 점. 적합률 = 규격 내 로트 / 값 있는 로트. "
+                       "관리도(SPC)가 아니며 목표선은 사용자 설정값.")
+
+
 def render_defect():
     st.title("불량 원인 분석")
     st.caption("**최종 불량 = G4 후공정(제품) 검사 기준**(핵심: 부피비중·기공률·압축강도). "
@@ -1501,6 +1947,11 @@ def render_predict():
     grp = f[(f["배합"] == recipe) & (f["표준shape"] == shape)]
     grp_n = len(grp)
     med_from_grp = grp_n >= 10
+
+    if "바인더유형" in f.columns:
+        _bt = f.loc[f["배합"] == recipe, "바인더유형"].dropna()
+        st.caption(f"바인더유형: **{_bt.mode().iloc[0] if not _bt.empty else '미상'}** "
+                   "(선택 배합에서 자동 결정 · 모델 범주형 입력)")
     rng_from_grp = grp_n >= 20
 
     def base_val(col):
@@ -1580,11 +2031,25 @@ def render_predict():
                    "혼련물온도·총혼련시간·Mixer전류는 계절·바인더 점도에 좌우되는 공정 응답이다.")
 
     # ---- 예측
+    def _cat_value(name):
+        """범주형 feature 값 — 배합은 선택값, 나머지는 그 배합의 최빈값(없으면 전체 최빈값)."""
+        if name == "배합":
+            return recipe
+        sub = f.loc[f["배합"] == recipe, name].dropna() if name in f.columns else pd.Series(dtype=object)
+        if sub.empty and name in f.columns:
+            sub = f[name].dropna()
+        return sub.mode().iloc[0] if not sub.empty else "미상"
+
     def predict_with(art_, value_map):
-        cols = art_["numeric"] + art_["categorical"]
+        cats = art_["categorical"]
+        cols = art_["numeric"] + cats
         row = {c: value_map.get(c, base_val(c)) for c in art_["numeric"]}
-        row[art_["categorical"][0]] = recipe
-        return float(art_["pipeline"].predict(pd.DataFrame([row], columns=cols))[0])
+        for cc in cats:
+            row[cc] = _cat_value(cc)
+        X = pd.DataFrame([row], columns=cols)
+        for cc in cats:
+            X[cc] = X[cc].astype("object")
+        return float(art_["pipeline"].predict(X)[0])
 
     base_vals = {c: base_val(c) for c in numeric}
     if is_model_b and chained and a_art and "error" not in a_art:
@@ -1697,10 +2162,7 @@ def render_predict():
 
 
 # ================================================================ 라우터
-PLACEHOLDER = {
-    "최적 조건 추천": "목표 품질에 대한 Control 변수 권장 범위를 제시하는 화면입니다(**Step 5**). "
-                   "현재 모델의 시간 일반화(홀드아웃 R²)가 약해, 데이터·변수 보강 후 진행합니다.",
-}
+PLACEHOLDER = {}
 
 RENDERERS = {
     "대시보드": render_dashboard,
@@ -1709,6 +2171,7 @@ RENDERERS = {
     "통계 분석": render_stats,
     "품질 예측": render_predict,
     "불량 원인 분석": render_defect,
+    "규격 적합 분석": render_spec_analysis,
     "모델 성능": render_model_perf,
     "시스템 관리": render_system,
 }
