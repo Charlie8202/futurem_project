@@ -25,7 +25,7 @@ from data_access import (
     run_paths,
 )
 
-st.set_page_config(page_title="MgO-C AI 품질분석", layout="wide", page_icon="🧱")
+st.set_page_config(page_title="내화물 제조 AI 품질분석", layout="wide", page_icon="🧱")
 
 QUALITY_VARS = [
     "혼련물온도_평균", "총혼련시간_평균초", "Mixer모터전류_평균",
@@ -193,21 +193,23 @@ def _fmt_cell(col, v):
 
 # ---------------------------------------------------------------- 사이드바
 with st.sidebar:
-    st.markdown("### MgO-C\n#### AI 품질분석 시스템")
+    st.markdown("### 내화물 제조\n#### AI 품질분석 시스템")
     st.caption("POC v1.0")
     menu = st.radio(
         "메뉴",
-        ["대시보드", "Lot 조회", "데이터 관리", "통계 분석", "품질 예측",
-         "불량 원인 분석", "규격 적합 분석", "모델 성능", "시스템 관리"],
+        ["대시보드", "Lot 조회", "통계 분석", "불량 원인 분석", "규격 적합 분석",
+         "품질 예측", "데이터 관리", "모델 성능", "시스템 관리"],
         label_visibility="collapsed",
     )
     st.divider()
     st.markdown("**필터 (공통)**")
 
+    st.selectbox("제품", ["M-25FR"], help="현재는 M-25FR 1종만 존재 — 향후 제품 추가 시 필터로 동작 예정")
+
     valid_dates = df["_생산시각"].dropna()
     dmin = valid_dates.min().date() if not valid_dates.empty else None
     dmax = valid_dates.max().date() if not valid_dates.empty else None
-    date_range = st.date_input("기간 선택", value=(dmin, dmax), min_value=dmin, max_value=dmax) if dmin else None
+    date_range = st.date_input("기간", value=(dmin, dmax), min_value=dmin, max_value=dmax) if dmin else None
 
     shapes = sorted(df["표준shape"].dropna().unique().tolist())
     sel_shapes = st.multiselect("Shape (형상)", shapes, default=[])
@@ -405,9 +407,12 @@ def kpi_row():
     k1, k2, k3, k4, k5 = st.columns(5)
     n = len(f)
     complete_ratio = (f["연결상태"] == "COMPLETE").mean() * 100 if n else 0
-    k1.metric("분석 데이터 건수", f"{n:,} Lot·shape")
-    k2.metric("COMPLETE 비율", f"{complete_ratio:.1f} %")
-    k3.metric("평균 데이터 품질 점수", f"{_fmt(f['데이터품질점수'].mean(), 1)} / 100")
+    k1.metric("분석 데이터 건수", f"{n:,} Lot.", help="전체 데이터 1,783개")
+    k2.metric("COMPLETE 비율", f"{complete_ratio:.1f} %",
+              help="혼련·성형·성형검사·후공정검사 4개 그룹이 모두 연결된 로트의 비율(COMPLETE). "
+                   "2~3개만 연결되면 PARTIAL, 1개면 MINIMAL")
+    k3.metric("평균 데이터 품질 점수", f"{_fmt(f['데이터품질점수'].mean(), 1)} / 100",
+              help="Traceability·Completeness·Consistency·Timeliness 4개 축을 종합한 점수")
     fr, fn = _spec_pass_ratio(f, CORE_FINAL_SPECS + AUX_FINAL_SPECS)
     gr, gn = _spec_pass_ratio(f, GATE_SPECS)
     ar, an = _spec_pass_ratio(f)  # 전항목(참고)
@@ -416,7 +421,8 @@ def kpi_row():
                     f"중간 관문(소지비중·입도) 통과: {gr:.1f} % / {gn:,}\n"
                     f"전 규격 항목(중간 포함): {ar:.1f} % / {an:,}"
                     if fr is not None else "판정 대상 없음"))
-    k5.metric("모델 버전", models.get("model_version", "미구축"))
+    k5.metric("모델 버전", models.get("model_version", "미구축"),
+              help="저장된 품질 예측 모델(회귀 4종)이 마지막으로 학습된 날짜. 상세는 \"모델 성능\" 화면 참고")
 
 
 # ================================================================ 대시보드
@@ -467,7 +473,7 @@ def render_dashboard():
             if gr is not None:
                 st.caption(f"중간 관문(소지비중·입도) 통과: {gr:.1f} % / {gn:,} lot "
                            "— **최종 합격 판정 아님**")
-        st.caption("지표별 부적합 건수·커버리지·Pareto → 아래 **규격 부적합 상세**.")
+        st.caption("지표별 부적합률·커버리지 → 아래 **규격 부적합 상세**.")
 
     st.divider()
 
@@ -480,46 +486,36 @@ def render_dashboard():
     else:
         ct = pd.DataFrame(_rows)
         ct["계층"] = pd.Categorical(ct["계층"], SPEC_TIER_ORDER, ordered=True)
-        sc1, sc2 = st.columns([3, 2])
-        tier_scope = sc1.radio("계층", ["전체"] + SPEC_TIER_ORDER, horizontal=True,
-                               key="spec_tier_scope", label_visibility="collapsed")
-        sort_by = sc2.radio("정렬", ["부적합 건수", "부적합률(%)"], horizontal=True,
-                            key="spec_sort", label_visibility="collapsed")
+        tier_scope = st.radio("계층", ["전체"] + SPEC_TIER_ORDER, horizontal=True,
+                              key="spec_tier_scope", label_visibility="collapsed")
         scoped = ct if tier_scope == "전체" else ct[ct["계층"] == tier_scope]
         if scoped.empty:
             st.caption(f"'{tier_scope}' 계층에 판정 데이터가 없습니다.")
         else:
-            view = scoped.sort_values(sort_by, ascending=False).reset_index(drop=True)
-            par = view[view["부적합 건수"] > 0].copy()
-            if sort_by == "부적합 건수" and not par.empty:
-                par["누적%"] = par["부적합 건수"].cumsum() / par["부적합 건수"].sum() * 100
-                xenc = alt.X("지표:N", sort=par["지표"].tolist(), title=None,
-                             axis=alt.Axis(labelAngle=-40))
-                bars = alt.Chart(par).mark_bar().encode(
-                    x=xenc, y=alt.Y("부적합 건수:Q"),
-                    color=alt.Color("계층:N", scale=alt.Scale(domain=SPEC_TIER_ORDER,
-                                    range=SPEC_TIER_COLOR), title=None),
-                    tooltip=["계층", "지표", "규격", "부적합 건수", "부적합률(%)",
-                             "판정대상", "커버리지(%)"])
-                cum = alt.Chart(par).mark_line(point=True, color="#666").encode(
-                    x=xenc, y=alt.Y("누적%:Q", scale=alt.Scale(domain=[0, 100]),
-                                    axis=alt.Axis(title="누적 %")))
-                st.altair_chart(alt.layer(bars, cum).resolve_scale(y="independent")
-                                .properties(height=300), use_container_width=True)
-                st.caption("Pareto — 막대: 부적합 건수, 선: 누적 비중. "
-                           "지표별 **판정대상 n 이 크게 달라(228~1,782)** 건수 직접 비교는 주의. "
-                           "**중간 관문 이탈은 불량이 아니라 관문 이탈.**")
-            else:
-                st.altair_chart(
-                    alt.Chart(view).mark_bar().encode(
-                        x=alt.X("부적합률(%):Q", scale=alt.Scale(domain=[0, 100])),
-                        y=alt.Y("지표:N", title=None, sort=view["지표"].tolist(),
-                                axis=alt.Axis(labelLimit=0, labelFontSize=11)),
-                        color=alt.Color("계층:N", scale=alt.Scale(domain=SPEC_TIER_ORDER,
-                                        range=SPEC_TIER_COLOR), title=None),
-                        tooltip=["계층", "지표", "규격", "부적합률(%)", "부적합 건수",
-                                 "판정대상", "커버리지(%)", "적합률 하한(%)"],
-                    ).properties(height=max(160, 30 * len(view))), use_container_width=True)
+            view = scoped.sort_values("부적합률(%)", ascending=False).reset_index(drop=True)
+            view = view.assign(
+                표본군=view["판정대상"].map(lambda x: "저표본" if x < LOW_N else "표본충분"),
+                라벨=view.apply(lambda r: f"{r['부적합률(%)']:.1f}% · n={int(r['판정대상']):,}", axis=1),
+            )
+            yenc = alt.Y("지표:N", title=None, sort=view["지표"].tolist(),
+                        axis=alt.Axis(labelLimit=0, labelFontSize=11))
+            xenc = alt.X("부적합률(%):Q", title="부적합률(%)", scale=alt.Scale(domain=[0, 112]),
+                        axis=alt.Axis(values=[0, 20, 40, 60, 80, 100]))
+            bars = alt.Chart(view).mark_bar().encode(
+                x=xenc, y=yenc,
+                color=alt.Color("계층:N", scale=alt.Scale(domain=SPEC_TIER_ORDER,
+                                range=SPEC_TIER_COLOR), title=None),
+                opacity=alt.Opacity("표본군:N", scale=alt.Scale(domain=["표본충분", "저표본"],
+                                    range=[1.0, 0.4]), legend=alt.Legend(title=None)),
+                tooltip=["계층", "지표", "규격", "부적합률(%)", "부적합 건수",
+                         "판정대상", "커버리지(%)", "적합률 하한(%)"])
+            labels = alt.Chart(view).mark_text(align="left", baseline="middle", dx=4, fontSize=11,
+                                               color="#444").encode(x=xenc, y=yenc, text="라벨:N")
+            st.altair_chart((bars + labels).properties(height=max(160, 30 * len(view))),
+                            use_container_width=True)
+            st.caption(f"막대 = 부적합률(%), 값이 큰 순 정렬 · 막대 끝 라벨 = 부적합률 · 판정대상(n) · "
+                       f"흐린 막대 = 판정대상 {LOW_N}건 미만(저표본, 참고용) · "
+                       "**중간 관문 이탈은 불량이 아니라 관문 이탈.**")
 
             disp = (scoped.sort_values(["계층", "_순서"])
                     [["계층", "지표", "규격", "중앙값", "부적합률(%)", "부적합 건수",
@@ -838,12 +834,31 @@ def render_data_mgmt():
 
 
 # ================================================================ 통계 분석
+# 평균과 동일 경향(최소·최대)이거나 품질과 무관한 순수 건수·행수·설비수·그룹수 계열은
+# 변수 선택 목록에서 제외한다(이 화면에만 적용, meta["numeric_cols"] 자체는 유지).
+STATS_EXCLUDE = {
+    # 평균과 동일 경향 → 최소/최대 제거, 평균만 유지
+    "소지비중_최소", "소지비중_최대",
+    "부피비중_최소", "부피비중_최대",
+    "기공률_최소", "기공률_최대",
+    "압축강도_최소", "압축강도_최대",
+    # 품질과 무관한 순수 건수/행수/설비수/그룹수
+    "연결그룹수", "G1혼련설비수", "G1원본행수",
+    "G2전체행수", "G2통계사용행수", "전체0행수",
+    "G3검사행수", "G3합격건수", "G3불합격건수",
+    "G4검사행수", "G4합격건수", "G4불합격건수", "G4재검사건수",
+    "제품화학_유효행수", "공장온도_측정행수",
+    "혼련입도_검사행수", "혼련입도_불합격건수",
+}
+
+
 def render_stats():
     st.title("통계 분석")
     st.caption("기술 통계(분포·요약·상관·그룹 비교)만 제공합니다. "
                "상관 Heatmap 은 대시보드와 동일한 이미 검증된 계산입니다.")
 
-    num_cols = [c for c in meta["numeric_cols"] if c in f.columns and f[c].notna().sum() >= 3]
+    num_cols = [c for c in meta["numeric_cols"]
+                if c in f.columns and f[c].notna().sum() >= 3 and c not in STATS_EXCLUDE]
     if not num_cols:
         st.info("필터 결과에 통계 낼 수치 데이터가 없습니다.")
         return
@@ -928,7 +943,8 @@ def render_stats():
         st.altair_chart(
             alt.Chart(grp).mark_bar().encode(
                 x=alt.X("평균:Q", title=f"{metric} 평균"),
-                y=alt.Y(f"{by}:N", title=None, sort="-x"),
+                y=alt.Y(f"{by}:N", title=None, sort="-x",
+                        axis=alt.Axis(labelLimit=0, labelOverlap=False)),
                 tooltip=[by, "건수", alt.Tooltip("평균:Q", format=".3g"),
                          alt.Tooltip("표준편차:Q", format=".3g")],
             ).properties(height=min(400, 24 * len(grp) + 40)), use_container_width=True)
