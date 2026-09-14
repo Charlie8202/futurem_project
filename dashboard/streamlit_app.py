@@ -931,7 +931,7 @@ def render_stats():
     st.divider()
     st.markdown("#### 그룹별 비교")
     g1, g2 = st.columns(2)
-    by = g1.selectbox("그룹 기준", ["배합", "바인더유형", "표준shape", "연결상태", "_월", "온습도_출처"], key="gb_by")
+    by = g1.selectbox("그룹 기준", ["배합", "바인더유형", "표준shape", "G2설비코드"], key="gb_by")
     metric = g2.selectbox("지표", [c for c in num_cols], key="gb_metric",
                           index=num_cols.index("소지비중_평균") if "소지비중_평균" in num_cols else 0)
     grp = (f.dropna(subset=[metric]).groupby(by)[metric]
