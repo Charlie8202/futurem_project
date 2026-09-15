@@ -1,0 +1,451 @@
+# 발표용 데모 영상 시나리오 초안 (목표 약 2분: 챕터 포함 약 130초)
+# 대상: 로컬 Streamlit 대시보드(내화물 제조 AI 품질분석)
+# 실행 전 준비: 대시보드 서버가 http://localhost:8502 에서 이미 떠 있어야 함
+#
+# 2026-09-14: 1번(대시보드)·2번(Lot 조회) 구간을 기간 재설정(2024-10~2025-06)과
+# 불량 로트(250623P0033) 조회 + 규격 이탈 행 노란색 하이라이트 확인 시연으로 갱신.
+# 전체 재실행 검증 필요(아래 실행 로그로 확인).
+#
+# 슬라이더(경계 주의 임계값 τ, 품질예측 조절 노브) 이동은 여전히 "click"만으로
+# 처리돼 있음 — 에러 없이 실행은 되지만, BaseWeb 슬라이더가 트랙 클릭으로 실제
+# 값이 바뀌는지는 영상으로 직접 확인 필요(드래그가 필요하면 player.mjs에 drag
+# action 추가해야 함).
+
+output: dashboard_demo
+base_url: http://localhost:8502
+viewport: { width: 1920, height: 1080 }
+
+steps:
+  # ── 인트로 ────────────────────────────────────────────────
+  - action: chapter
+    title: "내화물 제조 AI 품질분석 시스템"
+    subtitle: "POC 시연 — 클릭 몇 번으로 보는 품질 분석"
+    duration: 2500
+
+  - action: navigate
+    url: /
+    settle_ms: 1200
+
+  - action: wait
+    ms: 3000
+
+  # ── 1. 대시보드 ───────────────────────────────────────────
+  # 아래 selector 는 2026-09-14 라이브 확인 완료(aria-label 기준, 안정적):
+  # - 기간 스핀버튼: [aria-label="year/month/day, 기간 start/end date"]
+  #   (종료일은 이미 데이터셋 최대값 2026/08/31 이라 시작일만 바꾸면 됨.
+  #    시작일 day 도 원래 01 이라 그대로 두고 year·month 만 변경)
+  # - 태그 제거: button[aria-label="Remove {라벨}"]
+  # - 지표 추가: input[aria-label="표시 지표"] (그래프1=0번째, 그래프2=1번째)
+  # - 정규화 체크박스: input[aria-label="정규화(0~1)"] (그래프1=0번째, 그래프2=1번째)
+  - action: chapter
+    title: "1. 대시보드"
+    subtitle: "필터 하나로 전체 현황이 바로 갱신됩니다"
+    duration: 1300
+
+  - action: caption
+    text: "기간을 2024년 10월 ~ 2025년 6월로 바꿔봅니다"
+    duration: 1800
+
+  - action: click
+    selector: "[aria-label='year, 기간 start date']"
+    settle_ms: 300
+
+  - action: type
+    selector: "[aria-label='year, 기간 start date']"
+    text: "2024"
+    settle_ms: 300
+
+  - action: click
+    selector: "[aria-label='month, 기간 start date']"
+    settle_ms: 300
+
+  - action: type
+    selector: "[aria-label='month, 기간 start date']"
+    text: "10"
+    settle_ms: 300
+
+  - action: click
+    selector: "[aria-label='year, 기간 end date']"
+    settle_ms: 300
+
+  - action: type
+    selector: "[aria-label='year, 기간 end date']"
+    text: "2025"
+    settle_ms: 300
+
+  - action: click
+    selector: "[aria-label='month, 기간 end date']"
+    settle_ms: 300
+
+  - action: type
+    selector: "[aria-label='month, 기간 end date']"
+    text: "06"
+    settle_ms: 300
+
+  - action: click
+    selector: "[aria-label='day, 기간 end date']"
+    settle_ms: 300
+
+  - action: type
+    selector: "[aria-label='day, 기간 end date']"
+    text: "30"
+    press: Tab
+    settle_ms: 600
+
+  - action: highlight
+    selector: "text=품질 Trend"
+    caption: "기간을 바꾸면 품질 Trend 그래프가 바로 갱신됩니다"
+    duration: 2500
+
+  - action: click
+    selector: "button[aria-label='Remove 소지비중']"
+    caption: "그래프 1에서 소지비중 항목을 제거합니다"
+    settle_ms: 600
+
+  - action: click
+    selector: ".st-key-trend_g1_norm label"
+    caption: "정규화를 켜면 스케일이 다른 지표도 한 그래프에서 비교됩니다"
+    caption_ms: 2200
+    settle_ms: 600
+
+  - action: scroll
+    selector: "text=그래프 2"
+    settle_ms: 600
+
+  - action: click
+    selector: "button[aria-label='Remove 열간곡강도']"
+    caption: "그래프 2에서 열간곡강도 항목을 제거하고"
+    settle_ms: 600
+
+  - action: click
+    selector: ".st-key-trend_g2_pick input"
+    settle_ms: 300
+
+  - action: type
+    selector: ".st-key-trend_g2_pick input"
+    text: "액상투입"
+    settle_ms: 500
+
+  - action: click
+    selector: "text=액상투입_소요시간"
+    caption: "액상투입 소요시간을 추가합니다"
+    settle_ms: 600
+
+  - action: click
+    selector: ".st-key-trend_g2_norm label"
+    caption: "그래프 2도 정규화하면 압축강도·액상투입 소요시간을 함께 비교할 수 있습니다"
+    caption_ms: 2200
+    settle_ms: 600
+
+  - action: wait
+    ms: 5000
+
+  # ── 2. Lot 조회 ───────────────────────────────────────────
+  - action: chapter
+    title: "2. Lot 조회"
+    subtitle: "불량이 발생한 로트, 이렇게 확인합니다"
+    duration: 1300
+
+  - action: click
+    selector: "text=Lot 조회"
+
+  - action: wait
+    ms: 800
+
+  - action: type
+    selector: "input[aria-label='로트번호 검색 (부분일치)']"
+    text: "250623P0033"
+    caption: "불량이 발생한 로트번호로 검색합니다"
+    press: Tab
+    settle_ms: 600
+
+  - action: highlight
+    selector: "text=검색 결과"
+    caption: "1,783건 중 해당 로트 1건으로 바로 좁혀집니다"
+    duration: 2000
+
+  - action: scroll
+    dy: 500
+    settle_ms: 500
+
+  - action: scroll
+    dy: 500
+    settle_ms: 500
+
+  - action: scroll
+    dy: 500
+    settle_ms: 600
+
+  - action: highlight
+    selector: "text=규격 판정"
+    caption: "규격을 벗어난 항목은 행 전체가 노란색으로 바로 표시됩니다"
+    duration: 3000
+
+  - action: caption
+    text: "불량 발생 시, 어느 공정 규격에서 이탈했는지 이렇게 한눈에 확인하고 원인을 추적합니다"
+    duration: 3500
+
+  - action: wait
+    ms: 5000
+
+  # ── 3. 통계 분석 (18초) ─────────────────────────────────
+  - action: chapter
+    title: "3. 통계 분석"
+    subtitle: "두 지표의 관계를 바로 그래프로"
+    duration: 1300
+
+  - action: click
+    selector: "text=통계 분석"
+
+  - action: wait
+    ms: 800
+
+  - action: scroll
+    dy: 500
+    settle_ms: 500
+
+  - action: scroll
+    dy: 500
+    settle_ms: 600
+
+  - action: highlight
+    selector: "text=두 변수 산점도"
+    caption: "단일 변수 분포·두 변수 산점도에서 지표를 직접 골라봅니다"
+    duration: 2000
+
+  - action: click
+    selector: ".st-key-hist_var input"
+    settle_ms: 300
+
+  - action: type
+    selector: ".st-key-hist_var input"
+    text: "부피비중_평균"
+    settle_ms: 650
+
+  - action: click
+    selector: "role=option[name='부피비중_평균']"
+    settle_ms: 650
+
+  - action: click
+    selector: ".st-key-sx input"
+    settle_ms: 300
+
+  - action: type
+    selector: ".st-key-sx input"
+    text: "부피비중_평균"
+    settle_ms: 650
+
+  - action: click
+    selector: "role=option[name='부피비중_평균']"
+    settle_ms: 650
+
+  - action: click
+    selector: ".st-key-sy input"
+    settle_ms: 300
+
+  - action: type
+    selector: ".st-key-sy input"
+    text: "기공률_평균"
+    settle_ms: 650
+
+  - action: click
+    selector: "role=option[name='기공률_평균']"
+    settle_ms: 650
+
+  - action: click
+    selector: ".st-key-sc input"
+    settle_ms: 300
+
+  - action: click
+    selector: "role=option[name='배합']"
+    caption: "부피비중 × 기공률, 배합별 색 구분으로 상관관계를 확인합니다"
+    settle_ms: 500
+
+  - action: wait
+    ms: 3000
+
+  - action: click
+    selector: ".st-key-sy input"
+    settle_ms: 300
+
+  - action: type
+    selector: ".st-key-sy input"
+    text: "압축강도_평균"
+    settle_ms: 650
+
+  - action: click
+    selector: "role=option[name='압축강도_평균']"
+    settle_ms: 650
+
+  - action: click
+    selector: ".st-key-hist_var input"
+    settle_ms: 300
+
+  - action: type
+    selector: ".st-key-hist_var input"
+    text: "압축강도_평균"
+    settle_ms: 650
+
+  - action: click
+    selector: "role=option[name='압축강도_평균']"
+    caption: "이번엔 부피비중 × 압축강도로 바꿔봅니다"
+    settle_ms: 500
+
+  - action: wait
+    ms: 3000
+
+  # ── 4. 불량 원인 분석 (22초) ────────────────────────────
+  - action: chapter
+    title: "4. 불량 원인 분석"
+    subtitle: "불량 lot과 정상 lot, 뭐가 다른가"
+    duration: 1300
+
+  - action: click
+    selector: "text=불량 원인 분석"
+
+  - action: wait
+    ms: 800
+
+  - action: highlight
+    selector: "text=최종 불량 개요"
+    caption: "원본 판정과 규격 재계산 판정을 함께 보여줍니다"
+    duration: 2200
+
+  - action: scroll
+    selector: "text=적합 vs 불량 로트의 변수 비교"
+
+  - action: highlight
+    selector: "text=적합 vs 불량 로트의 변수 비교"
+    caption: "불량과 함께 반복적으로 나타나는 조건을 우선순위로 확인합니다"
+    duration: 3200
+
+  - action: scroll
+    dy: 400
+    settle_ms: 500
+
+  # 2026-09-14 라이브 확인: 1번에서 바꾼 기간(2024-10~2025-06)이 이 화면까지
+  # 그대로 이어져 최종 불량 표본이 3건뿐이라(기본 최소 n=5) smd 표·"분포 비교할
+  # 변수" 위젯 자체가 안 그려짐. 그룹 최소 n을 최솟값(3)까지 내려서 표를 보이게 함.
+  - action: click
+    selector: "input[aria-label='그룹 최소 n']"
+    settle_ms: 300
+
+  - action: type
+    selector: "input[aria-label='그룹 최소 n']"
+    text: ""
+    press: ArrowDown
+    settle_ms: 300
+
+  - action: type
+    selector: "input[aria-label='그룹 최소 n']"
+    text: ""
+    press: ArrowDown
+    settle_ms: 600
+
+  - action: click
+    selector: "input[aria-label='분포 비교할 변수']"
+    caption: "효과크기 상위 변수를 하나씩 직접 골라 분포를 비교할 수 있습니다"
+    settle_ms: 300
+
+  - action: type
+    selector: "input[aria-label='분포 비교할 변수']"
+    text: "고압측정_평균"
+    settle_ms: 650
+
+  - action: click
+    selector: "role=option[name='고압측정_평균']"
+    settle_ms: 600
+
+  - action: wait
+    ms: 2000
+
+  # ── 5. 규격 적합 분석 (22초) ────────────────────────────
+  - action: chapter
+    title: "5. 규격 적합 분석"
+    subtitle: "경계에 얼마나 가까운지 한눈에"
+    duration: 1300
+
+  - action: click
+    selector: "text=규격 적합 분석"
+
+  - action: wait
+    ms: 800
+
+  - action: highlight
+    selector: "text=규격 경계 여유"
+    caption: "안정·경계주의·이탈 3단계로 규격까지 남은 여유를 보여줍니다"
+    duration: 2500
+
+  - action: click
+    selector: "button[aria-label='Remove 중간 관문']"
+    caption: "계층을 좁혀서 핵심·보조 최종 규격만 볼 수도 있습니다"
+    settle_ms: 1500
+
+  - action: wait
+    ms: 1000
+
+  # 2026-09-14 라이브 확인: input[aria-label=...] (네이티브 range) 클릭 시
+  # 값이 실제로 바뀜(스텝 단위라 정확한 목표값 점프는 아니지만 변화는 확실).
+  # 단, 바로 앞 태그 제거로 인한 레이아웃 리플로우 도중 클릭하면 요소가
+  # 재마운트되며 30초 타임아웃이 남 — 위 wait로 rerun 완료를 먼저 기다림.
+  # 라이브 확인 결과: 이 native range input 위를 Streamlit의 스타일 wrapper div가
+  # 덮고 있어 일반 클릭은 actionability 체크에서 30초 타임아웃 남 → force 필요.
+  - action: click
+    selector: "input[aria-label='경계 주의 임계값 τ']"
+    caption: "임계값을 조정하면 경계 기준이 바로 바뀝니다"
+    force: true
+    settle_ms: 800
+
+  - action: wait
+    ms: 1500
+
+  # ── 6. 품질 예측 (25초) ─────────────────────────────────
+  - action: chapter
+    title: "6. 품질 예측 (대화형)"
+    subtitle: "아이디어 단계 — 데이터 보완 후 운영 예정"
+    duration: 1500
+
+  - action: click
+    selector: "text=품질 예측"
+
+  - action: wait
+    ms: 1200
+
+  - action: caption
+    text: "조절 노브를 움직이면 예측값이 바로 갱신됩니다"
+    duration: 2000
+
+  # 2026-09-14 라이브 확인: input[aria-label=...] 클릭 시 값이 클릭 위치에
+  # 가깝게 바로 반영됨(연속형이라 τ 슬라이더보다 반응이 매끄러움).
+  - action: click
+    selector: "input[aria-label='고압측정(성형압력)']"
+    force: true
+    settle_ms: 800
+
+  - action: highlight
+    selector: "text=예측 결과"
+    caption: "향후 데이터를 보완해 운영할 예정으로, 지금은 아이디어를 화면으로 구현만 해놓은 단계입니다"
+    duration: 2500
+
+  - action: click
+    selector: ".st-key-pp_target input"
+    settle_ms: 300
+
+  - action: type
+    selector: ".st-key-pp_target input"
+    text: "압축강도"
+    settle_ms: 650
+
+  - action: click
+    selector: "role=option[name='압축강도']"
+    caption: "예측 지표를 압축강도로 바꿔도 같은 방식으로 바로 확인됩니다"
+    settle_ms: 800
+
+  - action: wait
+    ms: 3000
+
+  # ── 마무리 ────────────────────────────────────────────────
+  - action: chapter
+    title: "감사합니다"
+    subtitle: "내화물 제조 AI 품질분석 시스템 · POC"
+    duration: 1800

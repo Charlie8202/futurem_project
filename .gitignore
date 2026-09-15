@@ -9,3 +9,4 @@ outputs/current.txt
 ~$*
 .streamlit/
 dashboard/__pycache__/
+.claude/skills/demo-video/out/

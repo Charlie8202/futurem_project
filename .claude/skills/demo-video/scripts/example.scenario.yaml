@@ -1,0 +1,34 @@
+# 데모 영상 시나리오 예시. 이 파일을 복사해서 실제 시연 내용으로 바꿔 쓰면 된다.
+# 실행: node player.mjs example.scenario.yaml --out example
+
+output: example          # out/example.mp4 로 저장 (없으면 파일명에서 유추)
+base_url: https://example.com   # url 이 http(s):// 로 시작 안 하면 이 값과 합쳐짐
+viewport: { width: 1920, height: 1080 }
+
+steps:
+  - action: chapter
+    title: "1. 예시 챕터"
+    subtitle: "간지(타이틀 카드) 예시"
+    duration: 2000
+
+  - action: navigate
+    url: /            # base_url 과 합쳐져 https://example.com/ 로 이동
+
+  - action: caption
+    text: "페이지가 로드되면 이렇게 하단 자막을 띄울 수 있다"
+    duration: 2000
+
+  - action: highlight
+    selector: "h1"
+    caption: "제목 영역을 강조하는 예시"
+    duration: 2000
+
+  - action: click
+    selector: "a"
+    caption: "링크를 클릭하는 예시 (가상 커서가 곡선으로 이동 후 클릭)"
+
+  - action: scroll
+    dy: 400
+
+  - action: wait
+    ms: 500

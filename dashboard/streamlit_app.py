@@ -735,7 +735,13 @@ def render_lot_query():
         st.caption(f"최종 제품 규격 이탈 {fin_iss}건 · 중간 관문 이탈 {gate_iss}건 "
                    f"(판정 {int((svd['판정'] != '미상').sum())}건 / 규격 {len(sv)}개). "
                    "중간 관문(소지비중·입도)은 최종 합격 판정이 아님.")
-        st.dataframe(svd, hide_index=True, use_container_width=True)
+
+        def _highlight_deviation(row):
+            style = "background-color: #FFF59D" if row["판정"] == "이탈" else ""
+            return [style] * len(row)
+
+        st.dataframe(svd.style.apply(_highlight_deviation, axis=1),
+                     hide_index=True, use_container_width=True)
 
     for title, cols in LOT_GROUPS.items():
         present = [c for c in cols if c in df.columns]
