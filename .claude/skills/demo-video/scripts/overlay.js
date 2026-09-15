@@ -27,7 +27,7 @@
     style.textContent = `
       #__demo_root { position: fixed; inset: 0; z-index: 2147483000; pointer-events: none; }
       #__demo_cursor {
-        position: fixed; left: 0; top: 0; width: 26px; height: 26px;
+        position: fixed; left: 0; top: 0; width: 52px; height: 52px;
         background: url('data:image/svg+xml;utf8,\
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">\
 <path d="M1 1 L1 15.5 L5 12 L7.5 18 L10 17 L7.5 11 L13 11 Z" \
