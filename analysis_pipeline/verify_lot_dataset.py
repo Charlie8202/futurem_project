@@ -26,11 +26,11 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from analysis_pipeline.core import config as core_config  # noqa: E402
+from analysis_pipeline.core import config as core_config
+from analysis_pipeline.core import products as core_products  # noqa: E402
 from analysis_pipeline.core import sources as core_sources  # noqa: E402
 
 LOT = re.compile(r"^\d{6}P\d{4}$")
-SHAPE = re.compile(r"^M-25FR_(.+)$")
 WCSV = {"station": 0, "time": 2, "temp": 3, "humidity": 11}
 
 
@@ -88,7 +88,7 @@ def stat3(vals):
 
 
 def read_group_lotshape(cfg, name, value_roles):
-    """G3/G4 를 (로트,shape)->{role:[값...]} 로 독립 수집."""
+    """G3/G4 를 (로트,제품,shape)->{role:[값...]} 로 독립 수집."""
     schema = core_config.load_schema(name)
     tables = core_sources.load_source(core_config.source_files(cfg, name), schema, log=lambda m: None)
     out = defaultdict(lambda: defaultdict(list))
@@ -99,8 +99,8 @@ def read_group_lotshape(cfg, name, value_roles):
             lot = txt(row[ci["lot"]])
             if not LOT.fullmatch(lot):
                 continue
-            m = SHAPE.match(txt(row[ci["material"]]))
-            key = (lot, m.group(1) if m else "")
+            prod, shp = core_products.split_material(cfg, txt(row[ci["material"]]))
+            key = (lot, prod, shp)
             counts[key] += 1
             for role in value_roles:
                 out[key][role].append(num(row[ci[role]]))
@@ -144,7 +144,7 @@ def read_g1_lot(cfg):
 
 
 def read_knead_psd_lot(cfg):
-    """혼련물 입도 로트 단위 독립 재계산: 1.00mm+·0.075mm- 평균, 연결 검사행수."""
+    """혼련물 입도 (로트+제품) 단위 독립 재계산: 1.00mm+·0.075mm- 평균, 연결 검사행수."""
     if "knead_psd" not in cfg.get("sources", {}):
         return None
     schema = core_config.load_schema("knead_psd")
@@ -154,14 +154,15 @@ def read_knead_psd_lot(cfg):
         cm, cl = t.index("material"), t.index("lot")
         c100, c0075 = t.index("psd_100p"), t.index("psd_0075m")
         for _er, row in t.iter_rows():
-            if txt(row[cm]) != "MM-25FR":
+            prod = core_products.product_of_psd(cfg, txt(row[cm]))
+            if not prod:
                 continue
             lot = txt(row[cl])
             if not LOT.fullmatch(lot):
                 continue
-            per[lot]["rows"] += 1
-            per[lot]["p100"].append(num(row[c100]))
-            per[lot]["p0075"].append(num(row[c0075]))
+            per[(lot, prod)]["rows"] += 1
+            per[(lot, prod)]["p100"].append(num(row[c100]))
+            per[(lot, prod)]["p0075"].append(num(row[c0075]))
     out = {}
     for lot, e in per.items():
         out[lot] = {
@@ -319,19 +320,20 @@ def read_weather(cfg):
 def g2_shot_weather(cfg, by_hour):
     """(로트,shape)-> [성형샷 시각의 기온] (mapping 은 dataset 이 아닌 G2 특성에서)."""
     schema = core_config.load_schema("group2")
-    t = core_sources.load_source(core_config.source_files(cfg, "group2"), schema, log=lambda m: None)[0]
-    cl, cc, ct = t.index("lot"), t.index("code"), t.index("time")
+    tables = core_sources.load_source(core_config.source_files(cfg, "group2"), schema, log=lambda m: None)
     raw = defaultdict(lambda: {"code": None, "temps": []})
-    for _er, row in t.iter_rows():
-        lot = txt(row[cl])
-        if not lot:
-            continue
-        when = dt(row[ct])
-        if when is None:
-            continue
-        wx = by_hour.get(when.replace(minute=0, second=0, microsecond=0))
-        raw[(lot, txt(row[cc]))]["code"] = txt(row[cc])
-        raw[(lot, txt(row[cc]))]["temps"].append(wx[0] if wx else None)
+    for t in tables:
+        cl, cc, ct = t.index("lot"), t.index("code"), t.index("time")
+        for _er, row in t.iter_rows():
+            lot = txt(row[cl])
+            if not lot:
+                continue
+            when = dt(row[ct])
+            if when is None:
+                continue
+            wx = by_hour.get(when.replace(minute=0, second=0, microsecond=0))
+            raw[(lot, txt(row[cc]))]["code"] = txt(row[cc])
+            raw[(lot, txt(row[cc]))]["temps"].append(wx[0] if wx else None)
     return raw
 
 
@@ -345,10 +347,11 @@ def main():
     cfg = core_config.load_config(args.config)
     data = json.loads(Path(args.input_json).read_text(encoding="utf-8"))
     H = {n: i for i, n in enumerate(data["dataset_headers"])}
-    rows = {(r[H["로트번호"]], r[H["표준shape"]]): r for r in data["dataset"]}
+    rows = {(r[H["로트번호"]], r[H["제품"]], r[H["표준shape"]]): r for r in data["dataset"]}
 
     g2map = json.loads(Path(args.group2_json).read_text(encoding="utf-8"))
     shape_by_code = {r[0]: r[4] for r in g2map["mapping"]}
+    product_by_code = {r[0]: r[1] for r in g2map["mapping"]}
 
     checks = []
     filtered = data["scope"]["filtered_out"]
@@ -359,7 +362,8 @@ def main():
     g1 = read_g1_lot(cfg)
     by_hour = read_weather(cfg)
     g2raw = g2_shot_weather(cfg, by_hour)
-    g2_keys = {(lot, shape_by_code.get(v["code"], "")) for (lot, _c), v in g2raw.items()}
+    g2_keys = {(lot, product_by_code.get(v["code"], ""), shape_by_code.get(v["code"], ""))
+               for (lot, _c), v in g2raw.items()}
 
     # 1. universe
     universe = set(g2_keys) | set(g3) | set(g4)
@@ -443,8 +447,7 @@ def main():
         for key, r in rows.items():
             if r[H["혼련입도연결"]] != "Y":
                 continue
-            lot = key[0]
-            k = kp.get(lot)
+            k = kp.get((key[0], key[1]))
             if not k:
                 bad.append((key, "재계산 없음"))
                 continue
@@ -455,10 +458,10 @@ def main():
         by_lot = defaultdict(set)
         for key, r in rows.items():
             if r[H["혼련입도연결"]] == "Y":
-                by_lot[key[0]].add(r[H["혼련입도_검사행수"]])
+                by_lot[(key[0], key[1])].add(r[H["혼련입도_검사행수"]])
         mult_ok = all(len(v) == 1 for v in by_lot.values())  # 한 로트의 모든 shape 행이 같은 검사행수
         checks.append(["혼련물 입도 재현 (로트 단위)", "PASS" if not bad and mult_ok else "FAIL",
-                       f"연결로트 {len(by_lot)}, 원본검사행 {raw_sum}; "
+                       f"연결(로트+제품) {len(by_lot)}, 원본검사행 {raw_sum}; "
                        + ("전부 일치, shape 복제 일관" if not bad and mult_ok else f"불일치 {bad[:3]}")])
 
     # 5c. 원료(CFMG) 대표값 재현 (시간창 표본, 소스 있을 때만)
@@ -509,7 +512,7 @@ def main():
     # 6. 성형시점 기상 재현 (기상 CSV + G2 샷 시각)
     wx_by_key = defaultdict(list)
     for (lot, code), v in g2raw.items():
-        wx_by_key[(lot, shape_by_code.get(code, ""))].extend(v["temps"])
+        wx_by_key[(lot, product_by_code.get(code, ""), shape_by_code.get(code, ""))].extend(v["temps"])
     bad = []
     for key, r in rows.items():
         if r[H["G2연결"]] != "Y":
@@ -548,21 +551,31 @@ def main():
         bfiles = core_config.source_files(cfg, "binder_type")
         if bfiles:
             bschema = core_config.load_schema("binder_type")
-            btable = core_sources.load_xlsx(bfiles[0], bschema, log=lambda m: None)
-            bri, bbi = btable.index("recipe_code"), btable.index("binder_type")
+            # 같은 배합코드가 제품에 따라 유형이 다르므로 제품별로 분리해 독립 재구성
+            default_product = next(iter(core_products.product_table(cfg)), "")
             bmap = {}
-            for _, br in btable.iter_rows():
-                c, t = core_sources.norm(br[bri]), core_sources.norm(br[bbi])
-                if c and t:
-                    bmap[c] = t
+            for bpath in bfiles:
+                btable = core_sources.load_xlsx(bpath, bschema, log=lambda m: None)
+                bri, bbi = btable.index("recipe_code"), btable.index("binder_type")
+                bpi = btable.index("product") if btable.has_role("product") else None
+                for _, br in btable.iter_rows():
+                    c, t = core_sources.norm(br[bri]), core_sources.norm(br[bbi])
+                    pr = core_sources.norm(br[bpi]) if bpi is not None else ""
+                    if not pr:
+                        pr = default_product
+                    if c and t:
+                        bmap.setdefault(pr, {})[c] = t
             aliases = {"96": "9"}
 
-            def _cls(recipe):
+            def _cls(recipe, product):
                 s = (recipe or "").strip()
                 if not s:
                     return "미상"
+                table = bmap.get(product)
+                if table is None:
+                    return "미매핑"
                 toks = [aliases.get(x.strip(), x.strip()) for x in s.split("|") if x.strip()]
-                ts = {bmap.get(x) for x in toks}
+                ts = {table.get(x) for x in toks}
                 if None in ts:
                     return "미매핑"
                 if ts == {"일액형"}:
@@ -571,8 +584,9 @@ def main():
                     return "이액형"
                 return "혼재"
 
-            bbad = [(r[H["로트번호"]], r[H["표준shape"]], r[H["배합"]], r[H["바인더유형"]])
-                    for r in data["dataset"] if _cls(r[H["배합"]]) != r[H["바인더유형"]]]
+            bbad = [(r[H["로트번호"]], r[H["제품"]], r[H["표준shape"]], r[H["배합"]], r[H["바인더유형"]])
+                    for r in data["dataset"]
+                    if _cls(r[H["배합"]], r[H["제품"]]) != r[H["바인더유형"]]]
             dist = {}
             for r in data["dataset"]:
                 dist[r[H["바인더유형"]]] = dist.get(r[H["바인더유형"]], 0) + 1
@@ -586,7 +600,7 @@ def main():
         links = (r[H["G1연결"]] == "Y") + (r[H["G2연결"]] == "Y") + (r[H["G3연결"]] == "Y") + (r[H["G4연결"]] == "Y")
         exp_state = "COMPLETE" if links == 4 else "PARTIAL" if links >= 2 else "MINIMAL"
         if r[H["연결그룹수"]] != links or r[H["연결상태"]] != exp_state:
-            bad.append((r[H["로트번호"]], r[H["표준shape"]]))
+            bad.append((r[H["로트번호"]], r[H["제품"]], r[H["표준shape"]]))
         q = r[H["데이터품질점수"]]
         if q is None or not (0 <= q <= 100):
             bad.append(("품질범위", r[H["로트번호"]]))

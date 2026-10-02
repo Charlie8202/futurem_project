@@ -5,9 +5,11 @@
 - 검사유형(일반검사/TEST): 건수·대표·혼재
 - 배합코드: 대표(최빈)·혼재 / 설비: B6·B7·혼재
 - 채취일자: 최초·최종
-집계 키: 생산 LotNo. (혼련물 검사이므로 shape 없음. 통합 단계에서 로트의 각 표준shape 행에 복제.)
+집계 키: 생산 LotNo. + 제품 (혼련물 검사이므로 shape 없음. 통합 단계에서 같은 제품 로트의 각 표준shape 행에 복제.)
+같은 로트번호를 다른 제품이 쓸 수 있어 제품을 키에 포함한다.
 생산 LotNo. 가 없는 행(입력 누락)은 '미연결_입도기록' 으로 보존하되 집계·조인에서 제외한다.
-재질코드 != MM-25FR (시트 하단 SPC 요약행) 은 무효로 버린다.
+재질코드가 config.products 의 psd 접두어(MM-25FR·MMY-H53 등)와 맞지 않는 행
+(시트 하단 SPC 요약행 등) 은 무효로 버린다.
 """
 from __future__ import annotations
 
@@ -24,10 +26,10 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from analysis_pipeline.core import config as core_config  # noqa: E402
+from analysis_pipeline.core import products as core_products  # noqa: E402
 from analysis_pipeline.core import sources as core_sources  # noqa: E402
 
 LOT_PATTERN = re.compile(r"^\d{6}P\d{4}$")
-PRODUCT = "MM-25FR"
 
 # role → 출력 컬럼 접두어
 PSD_POINTS = [
@@ -94,11 +96,13 @@ def load_records(cfg):
                 if table.has_role(role):
                     col[role] = table.index(role)
         for excel_row, row in table.iter_rows():
-            if text(row[col["material"]]) != PRODUCT:
+            product = core_products.product_of_psd(cfg, text(row[col["material"]]))
+            if not product:
                 invalid["재질코드"] += 1  # 시트 하단 SPC 요약행 등
                 continue
             rec = {
                 "file": table.file, "excel_row": excel_row,
+                "product": product,
                 "lot": text(row[col["lot"]]),
                 "recipe_code": text(row[col["recipe_code"]]),
                 "equipment": text(row[col["equipment"]]),
@@ -120,10 +124,10 @@ def load_records(cfg):
 def aggregate(linked):
     groups = defaultdict(list)
     for rec in linked:
-        groups[rec["lot"]].append(rec)
+        groups[(rec["lot"], rec["product"])].append(rec)
 
     summary, measures = [], []
-    for lot, group in sorted(groups.items()):
+    for (lot, product), group in sorted(groups.items()):
         group.sort(key=lambda r: (r["sample_date"] or datetime.min, r["excel_row"]))
         evals = Counter(r["evaluation"] for r in group)
         pass_n = evals.get("합격", 0)
@@ -140,7 +144,7 @@ def aggregate(linked):
         samples = [r["sample_date"] for r in group if r["sample_date"]]
 
         blocks = {}
-        row = [lot, len(group), pass_n, fail_n,
+        row = [lot, product, len(group), pass_n, fail_n,
                round(fail_n / len(group), 6) if group else None,
                " | ".join(f"{k}:{c}" for k, c in sorted(evals.items())),
                gen_n, test_n, type_tag,
@@ -157,12 +161,12 @@ def aggregate(linked):
 
         for role, prefix in PSD_POINTS:
             b = blocks[prefix]
-            measures.append([lot, prefix, b[0], b[1], b[2]])
+            measures.append([lot, product, prefix, b[0], b[1], b[2]])
     return summary, measures
 
 
 def _summary_headers():
-    h = ["로트번호", "혼련입도_검사행수", "합격건수", "불합격건수", "불합격비율", "평가_건수",
+    h = ["로트번호", "제품", "혼련입도_검사행수", "합격건수", "불합격건수", "불합격비율", "평가_건수",
          "일반검사건수", "TEST건수", "혼련입도_검사유형",
          "혼련입도_대표배합", "혼련입도_배합혼재", "혼련입도_배합코드전체",
          "혼련입도_설비라인", "혼련입도_설비전체"]
@@ -200,14 +204,14 @@ def main():
     data = {
         "summary_headers": _summary_headers(),
         "summary": summary,
-        "measure_headers": ["로트번호", "관리점", "유효행수", "평균", "표준편차"],
+        "measure_headers": ["로트번호", "제품", "관리점", "유효행수", "평균", "표준편차"],
         "measures": measures,
         "unlinked_headers": ["배합코드", "설비명", "검사유형", "평가", "채취일자",
                              "3.35mm+", "2.80mm+", "1.00mm+", "0.300mm-", "0.075mm-"],
         "unlinked": unlinked_rows,
         "rule_headers": ["구분", "적용기준"],
         "rules": [
-            ["집계 키", "생산 LotNo. (혼련물 검사, shape 없음 → 통합 시 로트의 각 표준shape 행에 복제)"],
+            ["집계 키", "생산 LotNo. + 제품 (혼련물 검사, shape 없음 → 통합 시 같은 제품 로트의 각 표준shape 행에 복제)"],
             ["관리점", "5개 누적 체분석(3.35mm+·2.80mm+·1.00mm+·0.300mm-·0.075mm-). 원본 값 보존, 평균·표준편차"],
             ["검사유형", "일반검사·TEST 모두 집계, 검사유형 컬럼으로 구분(일반검사/TEST/혼재)"],
             ["평가", "불량률 아님. 검사 기록 건수·비율(합격/불합격)"],

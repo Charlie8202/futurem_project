@@ -177,32 +177,36 @@ def recompute_group1(cfg, by_hour):
     return out, {"rows": rows, "matched": matched, "miss_time": miss_time, "miss_hour": miss_hour}
 
 
-def recompute_group2(cfg, by_hour, shape_by_code):
+def recompute_group2(cfg, by_hour, shape_by_code, product_by_code=None):
     schema = core_config.load_schema("group2")
-    table = core_sources.load_source(core_config.source_files(cfg, "group2"), schema, log=lambda m: None)[0]
-    cl, ce, cc, ct = (table.index("lot"), table.index("equipment"),
-                      table.index("code"), table.index("time"))
+    tables = core_sources.load_source(core_config.source_files(cfg, "group2"), schema, log=lambda m: None)
+    product_by_code = product_by_code or {}
     groups = defaultdict(list)
     matched = miss_time = miss_hour = rows = 0
-    for _er, row in table.iter_rows():
-        lot = norm(row[cl])
-        if not lot:
-            continue
-        rows += 1
-        when = to_dt(row[ct])
-        if when is None:
-            miss_time += 1
-            continue
-        wx = by_hour.get(when.replace(minute=0, second=0, microsecond=0))
-        if wx is None:
-            miss_hour += 1
-            continue
-        matched += 1
-        groups[(lot, norm(row[ce]), shape_by_code.get(norm(row[cc]), ""))].append(wx)
+    for table in tables:
+        cl, ce, cc, ct = (table.index("lot"), table.index("equipment"),
+                          table.index("code"), table.index("time"))
+        for _er, row in table.iter_rows():
+            lot = norm(row[cl])
+            if not lot:
+                continue
+            rows += 1
+            when = to_dt(row[ct])
+            if when is None:
+                miss_time += 1
+                continue
+            wx = by_hour.get(when.replace(minute=0, second=0, microsecond=0))
+            if wx is None:
+                miss_hour += 1
+                continue
+            matched += 1
+            code = norm(row[cc])
+            groups[(lot, norm(row[ce]), product_by_code.get(code, ""),
+                    shape_by_code.get(code, ""))].append(wx)
     out = []
-    for (lot, eq, shp), recs in sorted(groups.items()):
+    for (lot, eq, prod, shp), recs in sorted(groups.items()):
         a = agg(recs)
-        out.append([lot, eq, shp, len(recs)] + [a[k] for k in AGG_KEYS])
+        out.append([lot, eq, prod, shp, len(recs)] + [a[k] for k in AGG_KEYS])
     return out, {"rows": rows, "matched": matched, "miss_time": miss_time, "miss_hour": miss_hour}
 
 
@@ -253,12 +257,13 @@ def main():
 
     # 4. Group 2 로트·설비·shape 재현
     if shape_by_code:
-        g2_exp, g2_rep = recompute_group2(cfg, by_hour, shape_by_code)
+        g2_exp, g2_rep = recompute_group2(cfg, by_hour, shape_by_code,
+                                          data.get("g2_product_by_code", {}))
         ok, detail = compare(data["g2_weather"], g2_exp, 3, "G2 기상집계")
-        checks.append(["Group 2 로트·설비·shape 기상 집계 재현", "PASS" if ok else "FAIL", detail])
+        checks.append(["Group 2 로트·설비·제품·shape 기상 집계 재현", "PASS" if ok else "FAIL", detail])
     else:
         g2_rep = recompute_group2(cfg, by_hour, defaultdict(str))[1]
-        checks.append(["Group 2 로트·설비·shape 기상 집계 재현", "FAIL", "g2_shape_by_code 없음"])
+        checks.append(["Group 2 로트·설비·제품·shape 기상 집계 재현", "FAIL", "g2_shape_by_code 없음"])
     checks.append(["Group 2 매칭율", "PASS" if g2_rep["miss_hour"] == 0 else "FAIL",
                    f"연결 {g2_rep['rows']}, 매칭 {g2_rep['matched']}, 시각공란 {g2_rep['miss_time']}(원본), 기상없음 {g2_rep['miss_hour']}"])
 

@@ -151,18 +151,19 @@ def read_group2(cfg, group2_json: Path, lots: set[str]):
     mapping_source = json.loads(group2_json.read_text(encoding="utf-8"))
     shape_by_code = {row[0]: row[4] for row in mapping_source["mapping"]}
     schema = core_config.load_schema("group2")
-    table = core_sources.load_source(core_config.source_files(cfg, "group2"), schema, log=lambda m: None)[0]
-    ci = {r: table.index(r) for r in ("lot", "equipment", "code", "time")}
+    tables = core_sources.load_source(core_config.source_files(cfg, "group2"), schema, log=lambda m: None)
     by_lot = defaultdict(list)
-    for row in table.rows:
-        lot = text(row[ci["lot"]])
-        if lot not in lots:
-            continue
-        by_lot[lot].append({
-            "equipment": text(row[ci["equipment"]]),
-            "shape": shape_by_code.get(text(row[ci["code"]]), ""),
-            "time": as_datetime(row[ci["time"]]),
-        })
+    for table in tables:
+        ci = {r: table.index(r) for r in ("lot", "equipment", "code", "time")}
+        for row in table.rows:
+            lot = text(row[ci["lot"]])
+            if lot not in lots:
+                continue
+            by_lot[lot].append({
+                "equipment": text(row[ci["equipment"]]),
+                "shape": shape_by_code.get(text(row[ci["code"]]), ""),
+                "time": as_datetime(row[ci["time"]]),
+            })
     return by_lot
 
 

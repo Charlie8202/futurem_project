@@ -8,10 +8,17 @@
     "group3": "3_성형_B*.xlsx",
     "group4": "4_검사_B*.xlsx",
     "weather": "*_weather_data.csv",
-    "knead_psd": "1b_혼련_입도.xlsx",
+    "knead_psd": "1b_혼련_입도*.xlsx",
     "material_cfmg": "0_원료_CFMG.xlsx",
     "dry_furnace": "3b_건조_로온도.xlsx",
-    "binder_type": "1_혼련_배합_바인더.xlsx"
+    "binder_type": "1_혼련_배합_바인더*.xlsx"
+  },
+  "products": {
+    "M-25FR": { "g34": "M-25FR", "g2": "F25FR", "psd": "MM-25FR", "knead": "MM-25FR_2" },
+    "MY-H53": { "g34": "MY-H53", "g2": "FYH53", "psd": "MMY-H53", "knead": "MMY-H53_2" }
+  },
+  "excluded_products": {
+    "MY-H53R": { "g34": "MY-H53R", "psd": "MMY-H53R" }
   },
   "period": {
     "start": null,

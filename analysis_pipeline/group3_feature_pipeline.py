@@ -4,7 +4,7 @@
 - 성형 시점 공장 온도·습도 (기록값, MEASURED): 평균·최소·최대·유효행수
 - 평가(합격/불합격): 검사 기록 건수·비율 (불량률 아님)
 - 채취일시: 최초·최종
-집계 키: 생산 LotNo. + 표준shape (자재코드 M-25FR_<shape>).
+집계 키: 생산 LotNo. + 제품 + 표준shape (자재코드 <제품>_<shape>).
 """
 from __future__ import annotations
 
@@ -21,10 +21,10 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from analysis_pipeline.core import config as core_config  # noqa: E402
+from analysis_pipeline.core import products as core_products  # noqa: E402
 from analysis_pipeline.core import sources as core_sources  # noqa: E402
 
 LOT_PATTERN = re.compile(r"^\d{6}P\d{4}$")
-SHAPE_PATTERN = re.compile(r"^M-25FR_(.+)$")
 
 MEASURE_ROLES = {
     "소지비중": "green_density",
@@ -102,13 +102,12 @@ def load_group3(cfg):
                 invalid["로트형식"] += 1
                 continue
             material = text(row[col["material"]])
-            m = SHAPE_PATTERN.match(material)
-            shape = m.group(1) if m else ""
+            product, shape = core_products.split_material(cfg, material)
             if not shape:
                 invalid["shape없음"] += 1
             records.append({
                 "file": table.file, "excel_row": excel_row, "lot": lot,
-                "material": material, "shape": shape,
+                "material": material, "product": product, "shape": shape,
                 "green_density": number(row[col["green_density"]]),
                 "green_volume": number(row[col["green_volume"]]),
                 "unit_weight": number(row[col["unit_weight"]]),
@@ -128,10 +127,10 @@ def load_group3(cfg):
 def aggregate(records):
     groups = defaultdict(list)
     for rec in records:
-        groups[(rec["lot"], rec["shape"])].append(rec)
+        groups[(rec["lot"], rec["product"], rec["shape"])].append(rec)
 
     summary, measures = [], []
-    for (lot, shape), group in sorted(groups.items()):
+    for (lot, product, shape), group in sorted(groups.items()):
         group.sort(key=lambda r: (r["sample_time"] or datetime.min, r["excel_row"]))
         evals = Counter(r["evaluation"] for r in group)
         pass_n = evals.get("합격", 0)
@@ -145,7 +144,7 @@ def aggregate(records):
         samples = [r["sample_time"] for r in group if r["sample_time"]]
         rounds = [r["round"] for r in group if r["round"] is not None]
         summary.append([
-            lot, shape,
+            lot, product, shape,
             " | ".join(sorted({r["material"] for r in group})),
             " | ".join(sorted({r["recipe_code"] for r in group if r["recipe_code"]})),
             len(group), pass_n, fail_n,
@@ -163,7 +162,7 @@ def aggregate(records):
         ])
         for label, role in MEASURE_ROLES.items():
             block = stat_block([r[role] for r in group])
-            measures.append([lot, shape, label] + block)
+            measures.append([lot, product, shape, label] + block)
     return summary, measures
 
 
@@ -187,7 +186,7 @@ def main():
 
     data = {
         "summary_headers": [
-            "로트번호", "표준shape", "G3자재코드", "G3배합코드",
+            "로트번호", "제품", "표준shape", "G3자재코드", "G3배합코드",
             "G3검사행수", "합격건수", "불합격건수", "불합격비율", "평가_건수", "검사유형",
             "최대차수", "차수종류수",
             "소지비중_유효행수", "소지비중_평균", "소지비중_표준편차", "소지비중_최소",
@@ -199,11 +198,11 @@ def main():
             "G3최초채취", "G3최종채취",
         ],
         "summary": summary,
-        "measure_headers": ["로트번호", "표준shape", "측정항목", "유효행수", "평균", "표준편차", "최소", "중앙값", "P95", "최대"],
+        "measure_headers": ["로트번호", "제품", "표준shape", "측정항목", "유효행수", "평균", "표준편차", "최소", "중앙값", "P95", "최대"],
         "measures": measures,
         "rule_headers": ["구분", "적용기준"],
         "rules": [
-            ["집계 키", "생산 LotNo. + 표준shape (자재코드 M-25FR_<shape>)"],
+            ["집계 키", "생산 LotNo. + 제품 + 표준shape (자재코드 <제품>_<shape>)"],
             ["소지비중", "Green Density. 원본 값 보존, 평균·표준편차·최소·중앙값·P95·최대"],
             ["공장 온도·습도", "성형 시점 기록값(MEASURED). 결측 시 통합 단계에서 기상청 값으로 보완"],
             ["평가", "불량률로 해석하지 않고 검사 기록 건수·비율(합격/불합격)로 표시"],

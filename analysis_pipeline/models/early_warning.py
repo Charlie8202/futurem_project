@@ -27,6 +27,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
+from analysis_pipeline.core import products as core_products  # noqa: E402
 from analysis_pipeline.models.train_models import CORE_NUMERIC, DATE_COL, RANDOM_STATE  # noqa: E402
 
 FINAL_PHYS = ["부피비중_평균", "기공률_평균", "압축강도_평균"]
@@ -49,30 +50,46 @@ def _verdict(v, sp):
     return "적합"
 
 
-def _prep(df, specs):
+def _prep(df, specs, spec_doc=None):
     d = df.copy()
-    num = [c for c in ["로트번호", "표준shape"]]
+    # 통계제외(확인필요) 제품은 학습·판정에서 뺀다
+    if "통계제외" in d.columns:
+        d = d[d["통계제외"] != "Y"].reset_index(drop=True)
     for c in d.columns:
-        if c not in ("로트번호", "표준shape", "배합", "바인더유형", "연결상태", "온습도_출처",
+        if c not in ("로트번호", "제품", "통계제외", "표준shape", "배합", "바인더유형", "연결상태", "온습도_출처",
                      "재질", "G1연결", "G2연결", "G3연결", "G4연결", "4그룹완비", "미수집변수",
                      "G2설비코드", "G2원본코드", "혼련최초시작", "혼련최종배출",
                      "생산시작", "생산종료", "G3최초채취", "G4최초채취"):
             d[c] = pd.to_numeric(d[c], errors="coerce")
 
+    # 행별 적용 규격 (제품별로 다를 수 있다)
+    if spec_doc and "제품" in d.columns:
+        row_specs = [core_products.resolve_specs(spec_doc, p) for p in d["제품"].fillna("")]
+    else:
+        row_specs = [specs] * len(d)
+
+    def _col_verdict(field):
+        return pd.Series(
+            [_verdict(v, rs.get(field) or {}) for v, rs in zip(d[field], row_specs)],
+            index=d.index)
+
     g4j = d["G4검사행수"].fillna(0) > 0
     g4d = (d["G4불합격건수"].fillna(0) > 0) & g4j
-    verd = pd.DataFrame({c: d[c].map(lambda v, sp=specs[c]: _verdict(v, sp)) for c in FINAL_PHYS})
+    verd = pd.DataFrame({c: _col_verdict(c) for c in FINAL_PHYS})
     core_judged = (verd != "미상").any(axis=1)
     core_defect = (verd == "이탈").any(axis=1) & core_judged
 
     d = d[g4j].copy()
     d["_불량"] = ((g4d | core_defect) & (g4j | core_judged))[g4j].astype(int)
+    # g4j 로 행이 줄었으므로 규격 목록도 같은 행만 남긴다
+    row_specs = [rs for rs, keep in zip(row_specs, g4j) if keep]
 
     # 중간 관문 이탈 플래그
     for flag, field in GATE_FIELDS.items():
-        sp = specs.get(field)
-        if sp is not None and field in d.columns:
-            d[flag] = d[field].map(lambda v, s=sp: _verdict(v, s)).map({"이탈": 1.0, "적합": 0.0})
+        if field in d.columns and any(rs.get(field) for rs in row_specs):
+            vals = [_verdict(v, rs.get(field) or {}) if rs.get(field) else "미상"
+                    for v, rs in zip(d[field], row_specs)]
+            d[flag] = pd.Series(vals, index=d.index).map({"이탈": 1.0, "적합": 0.0})
         else:
             d[flag] = np.nan
 
@@ -136,8 +153,8 @@ def _pipe(est, numeric, categorical):
     return Pipeline([("pre", pre), ("m", est)])
 
 
-def run(df, specs):
-    d = _prep(df, specs)
+def run(df, specs, spec_doc=None):
+    d = _prep(df, specs, spec_doc)
     y_all = d["_불량"].to_numpy()
     numeric = [c for c in CORE_NUMERIC if c in d.columns] + ["소지비중_평균", "건조로_피크_평균"] \
         + list(GATE_FIELDS) + ["_겨울", "_바인더_이액"]
@@ -236,7 +253,8 @@ def main():
 
     raw = json.loads(Path(args.dataset_json).read_text(encoding="utf-8"))
     df = pd.DataFrame(raw["dataset"], columns=raw["dataset_headers"])
-    specs = json.loads(Path(args.specs_json).read_text(encoding="utf-8"))["specs"]
+    spec_doc = json.loads(Path(args.specs_json).read_text(encoding="utf-8"))
+    specs = spec_doc["specs"]
 
     out = {"model_version": date.today().isoformat(),
            "generated_at": datetime.now().isoformat(timespec="seconds"),
@@ -244,7 +262,7 @@ def main():
            "note": ("최종 불량 조기 경보(분류). 정확한 예측이 아니라 위험 로트 순위. "
                     "회귀 예측이 현재 데이터로 안 되므로(train_models B-2) 도입. "
                     "성능 약함 — 검사 우선순위 참고용, 안전망 아님."),
-           **run(df, specs)}
+           **run(df, specs, spec_doc)}
     Path(args.output_json).write_text(json.dumps(out, ensure_ascii=False, indent=1, allow_nan=False),
                                       encoding="utf-8")
     print(json.dumps({"n": out["n"], "불량": out["불량"], "채택": out["채택_모델"],

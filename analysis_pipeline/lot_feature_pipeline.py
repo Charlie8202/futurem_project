@@ -14,10 +14,10 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from analysis_pipeline.core import config as core_config  # noqa: E402
+from analysis_pipeline.core import products as core_products  # noqa: E402
 from analysis_pipeline.core import sources as core_sources  # noqa: E402
 
 LOT_PATTERN = re.compile(r"^\d{6}P\d{4}$")
-STANDARD_PRODUCT = "M-25FR"
 SETTING_COLUMNS = [
     "저압__1", "저압__2", "저압__3", "저압__4", "저압__5", "저압__6", "고압출력압__설정치"
 ]
@@ -39,10 +39,18 @@ def _cfg_from(project_or_cfg):
 def load_group2(project_or_cfg) -> tuple[pd.DataFrame, list[str]]:
     cfg = _cfg_from(project_or_cfg)
     schema = core_config.load_schema("group2")
-    table = core_sources.load_source(core_config.source_files(cfg, "group2"), schema, log=lambda m: None)[0]
-    headers = table.headers
-    frame = pd.DataFrame(list(table.rows), columns=headers)
-    frame["_excel_row"] = list(table.excel_rows)
+    tables = core_sources.load_source(core_config.source_files(cfg, "group2"), schema, log=lambda m: None)
+    headers = tables[0].headers
+    parts = []
+    for table in tables:
+        if table.headers != headers:
+            raise ValueError(f"Group 2 머리글 구조가 다릅니다: {table.file}")
+        part = pd.DataFrame(list(table.rows), columns=headers)
+        part["_excel_row"] = list(table.excel_rows)
+        part["_file"] = table.file
+        parts.append(part)
+    frame = pd.concat(parts, ignore_index=True) if len(parts) > 1 else parts[0]
+    table = tables[0]
     hdr = {role: headers[table.index(role)] for role in
            ("lot", "code", "time", "mold_seq", "equipment", "equipment_name", "ng")}
     frame["_lot"] = frame[hdr["lot"]].astype(str).str.strip()
@@ -76,11 +84,13 @@ def load_inspections(project_or_cfg, schema_name: str, sample_role: str) -> pd.D
             })
     frame = pd.DataFrame(records)
     frame["sample_time"] = pd.to_datetime(frame["sample_raw"], errors="coerce")
-    frame["shape"] = frame["code"].str.extract(r"^M-25FR_(.+)$", expand=False)
+    split = frame["code"].map(lambda c: core_products.split_material(cfg, c))
+    frame["product"] = [p for p, _ in split]
+    frame["shape"] = [s or None for _, s in split]
     return frame
 
 
-def build_mapping(g2: pd.DataFrame, g3: pd.DataFrame, g4: pd.DataFrame):
+def build_mapping(cfg, g2: pd.DataFrame, g3: pd.DataFrame, g4: pd.DataFrame):
     lot2 = {k: set(v) for k, v in g2.groupby("_lot")["_code"]}
     lot3 = {k: set(v) for k, v in g3.groupby("lot")["code"]}
     lot4 = {k: set(v) for k, v in g4.groupby("lot")["code"]}
@@ -89,6 +99,7 @@ def build_mapping(g2: pd.DataFrame, g3: pd.DataFrame, g4: pd.DataFrame):
     count4 = g4.groupby("code").agg(rows=("code", "size"), lots=("lot", "nunique")).to_dict("index")
     rows, mapping, mapped3, mapped4 = [], {}, set(), set()
     for code2 in sorted(count2):
+        product2, raw_shape, extra = core_products.split_recipe(cfg, code2)
         paired3, paired4 = Counter(), Counter()
         for lot, codes in lot2.items():
             if code2 not in codes:
@@ -97,15 +108,14 @@ def build_mapping(g2: pd.DataFrame, g3: pd.DataFrame, g4: pd.DataFrame):
                 paired3[code] += 1
             for code in lot4.get(lot, set()):
                 paired4[code] += 1
-        codes3, codes4 = sorted(paired3), sorted(paired4)
+        # 제품이 다른 코드는 근거로 쓰지 않는다 (같은 로트번호를 다른 제품이 쓸 수 있음).
+        codes3 = sorted(c for c in paired3 if core_products.split_material(cfg, c)[0] == product2)
+        codes4 = sorted(c for c in paired4 if core_products.split_material(cfg, c)[0] == product2)
         shapes = set()
         for code in codes3 + codes4:
-            match = re.match(r"^M-25FR_(.+)$", code)
-            if match:
-                shapes.add(match.group(1))
-        code_match = re.match(r"^F25FR-(.+)-(PH12|KY12)$", code2)
-        raw_shape = code_match.group(1) if code_match else ""
-        extra = code_match.group(2) if code_match else ""
+            _, shape_part = core_products.split_material(cfg, code)
+            if shape_part:
+                shapes.add(shape_part)
         shape = next(iter(shapes)) if len(shapes) == 1 else ""
         if shape and codes3 and codes4:
             status = "정확히 대응"
@@ -117,7 +127,7 @@ def build_mapping(g2: pd.DataFrame, g3: pd.DataFrame, g4: pd.DataFrame):
             status = "확인 필요"
         mapping[code2] = {
             "shape": shape, "status": status, "g3": codes3, "g4": codes4,
-            "rawshape": raw_shape, "extra": extra,
+            "rawshape": raw_shape, "extra": extra, "product": product2,
         }
         mapped3.update(codes3)
         mapped4.update(codes4)
@@ -126,7 +136,7 @@ def build_mapping(g2: pd.DataFrame, g3: pd.DataFrame, g4: pd.DataFrame):
             + [f"G4 {c}:{paired4[c]}개 공통로트" for c in codes4]
         )
         rows.append([
-            code2, STANDARD_PRODUCT, raw_shape, extra, shape, " | ".join(codes3), " | ".join(codes4),
+            code2, product2, raw_shape, extra, shape, " | ".join(codes3), " | ".join(codes4),
             int(count2[code2]["rows"]), int(count2[code2]["lots"]), int(sum(paired3.values())),
             int(sum(paired4.values())), status, evidence,
         ])
@@ -136,11 +146,11 @@ def build_mapping(g2: pd.DataFrame, g3: pd.DataFrame, g4: pd.DataFrame):
             unclear.append(["G2", row[0], row[4], row[11], row[12]])
     for code, stat in sorted(count3.items()):
         if code not in mapped3:
-            unclear.append(["G3", code, code.split("M-25FR_", 1)[1] if "M-25FR_" in code else "",
+            unclear.append(["G3", code, core_products.split_material(cfg, code)[1],
                             "G2 대응 코드 없음", f"{int(stat['rows'])}행, {int(stat['lots'])}로트"])
     for code, stat in sorted(count4.items()):
         if code not in mapped4:
-            unclear.append(["G4", code, code.split("M-25FR_", 1)[1] if "M-25FR_" in code else "",
+            unclear.append(["G4", code, core_products.split_material(cfg, code)[1],
                             "G2 대응 코드 없음", f"{int(stat['rows'])}행, {int(stat['lots'])}로트"])
     return rows, mapping, unclear
 
@@ -149,23 +159,34 @@ def fnum(value):
     return None if pd.isna(value) else float(value)
 
 
+def first(values):
+    """유효값이 없으면 None (제품 분리로 유효행 0 인 그룹이 생길 수 있다)."""
+    return None if len(values) == 0 else fnum(values.iloc[0])
+
+
+def last(values):
+    return None if len(values) == 0 else fnum(values.iloc[-1])
+
+
 def aggregate(g2: pd.DataFrame, g3: pd.DataFrame, g4: pd.DataFrame, mapping: dict, lots: list[str]):
     g2 = g2.copy()
     g2["_shape"] = g2["_code"].map(lambda x: mapping.get(x, {}).get("shape", ""))
     g2["_map_status"] = g2["_code"].map(lambda x: mapping.get(x, {}).get("status", "확인 필요"))
+    g2["_product"] = g2["_code"].map(lambda x: mapping.get(x, {}).get("product", ""))
     summary, measured, settings, links = [], [], [], []
     for lot in lots:
         lot_rows = g2[g2["_lot"] == lot].copy()
         if lot_rows.empty:
             continue
         shape_count = int(lot_rows["_shape"].nunique())
-        for (equipment, shape), group in lot_rows.groupby(["_equipment", "_shape"], dropna=False):
+        for (equipment, product, shape), group in lot_rows.groupby(
+                ["_equipment", "_product", "_shape"], dropna=False):
             group = group.sort_values(["_time", "_excel_row"])
             valid = group[~group["_all_zero"]]
             codes2 = " | ".join(sorted(group["_code"].unique()))
             map_status = " | ".join(sorted(group["_map_status"].unique()))
-            target3 = g3[(g3["lot"] == lot) & (g3["shape"] == shape)]
-            target4 = g4[(g4["lot"] == lot) & (g4["shape"] == shape)]
+            target3 = g3[(g3["lot"] == lot) & (g3["product"] == product) & (g3["shape"] == shape)]
+            target4 = g4[(g4["lot"] == lot) & (g4["product"] == product) & (g4["shape"] == shape)]
             codes3 = " | ".join(sorted(target3["code"].unique()))
             codes4 = " | ".join(sorted(target4["code"].unique()))
             early3 = target3["sample_time"].min() if len(target3) else pd.NaT
@@ -188,7 +209,7 @@ def aggregate(g2: pd.DataFrame, g3: pd.DataFrame, g4: pd.DataFrame, mapping: dic
             mean = lambda c: fnum(pd.to_numeric(valid[c], errors="coerce").mean())
             p95 = lambda c: fnum(pd.to_numeric(valid[c], errors="coerce").quantile(0.95))
             summary.append([
-                lot, str(equipment), str(group["_equipment_name"].iloc[0]), STANDARD_PRODUCT, shape, codes2, codes3, codes4,
+                lot, str(equipment), str(group["_equipment_name"].iloc[0]), product, shape, codes2, codes3, codes4,
                 map_status, shape_count, "Y" if shape_count > 1 else "N", len(group), len(valid),
                 int(group["_all_zero"].sum()), float(group["_all_zero"].mean()),
                 group["_time"].min().strftime("%Y-%m-%d %H:%M:%S"),
@@ -203,7 +224,7 @@ def aggregate(g2: pd.DataFrame, g3: pd.DataFrame, g4: pd.DataFrame, mapping: dic
                 if len(target):
                     latest = target["sample_time"].max()
                     links.append([
-                        lot, str(equipment), shape, codes2, target_name, " | ".join(sorted(target["file"].unique())),
+                        lot, str(equipment), product, shape, codes2, target_name, " | ".join(sorted(target["file"].unique())),
                         " | ".join(sorted(target["code"].unique())), int(target["request"].nunique()), len(target),
                         cutoff.strftime("%Y-%m-%d %H:%M:%S") if pd.notna(cutoff) else "",
                         latest.strftime("%Y-%m-%d %H:%M:%S") if pd.notna(latest) else "",
@@ -211,7 +232,7 @@ def aggregate(g2: pd.DataFrame, g3: pd.DataFrame, g4: pd.DataFrame, mapping: dic
                         int((group["_time"] <= latest).sum()) if pd.notna(latest) else 0, "일치", "연결 가능",
                     ])
                 else:
-                    links.append([lot, str(equipment), shape, codes2, target_name, "", "", 0, 0, "", "", 0, 0,
+                    links.append([lot, str(equipment), product, shape, codes2, target_name, "", "", 0, 0, "", "", 0, 0,
                                   "대상 없음", "연결 대상 없음"])
             for column in MEASURE_COLUMNS:
                 series = pd.to_numeric(valid[column], errors="coerce")
@@ -221,14 +242,14 @@ def aggregate(g2: pd.DataFrame, g3: pd.DataFrame, g4: pd.DataFrame, mapping: dic
                 if len(values) >= 2 and sequence.nunique() > 1:
                     slope = float(np.polyfit(sequence, values.astype(float), 1)[0] * 100)
                 measured.append([
-                    lot, str(equipment), shape, column, len(values), fnum(values.mean()),
+                    lot, str(equipment), product, shape, column, len(values), fnum(values.mean()),
                     fnum(values.std(ddof=1)) if len(values) > 1 else 0.0, fnum(values.min()), fnum(values.median()),
-                    fnum(values.quantile(0.95)), fnum(values.max()), fnum(values.iloc[0]), fnum(values.iloc[-1]), slope,
+                    fnum(values.quantile(0.95)), fnum(values.max()), first(values), last(values), slope,
                 ])
             for column in SETTING_COLUMNS:
                 values = pd.to_numeric(valid[column], errors="coerce").dropna()
                 settings.append([
-                    lot, str(equipment), shape, column, len(values), fnum(values.iloc[0]), fnum(values.iloc[-1]),
+                    lot, str(equipment), product, shape, column, len(values), first(values), last(values),
                     fnum(values.min()), fnum(values.max()), int(values.nunique()),
                     int((values.diff().fillna(0) != 0).sum()),
                 ])
@@ -271,7 +292,7 @@ def verify(data, reference_path: Path):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="M-25FR Group 2·3·4 로트·설비·shape 특성 집계")
+    parser = argparse.ArgumentParser(description="Group 2·3·4 로트·설비·제품·shape 특성 집계")
     parser.add_argument("--config", help="config.json 경로.")
     parser.add_argument("--project-dir", help="config 대신 직접 지정.")
     parser.add_argument("--output-json", required=True)
@@ -292,7 +313,7 @@ def main():
     g2, _ = load_group2(cfg)
     g3 = load_inspections(cfg, "group3", "sample_time")
     g4 = load_inspections(cfg, "group4", "sample_date")
-    mapping_rows, mapping, unclear = build_mapping(g2, g3, g4)
+    mapping_rows, mapping, unclear = build_mapping(cfg, g2, g3, g4)
     lots = sorted(g2["_lot"].unique()) if args.all_lots else list(args.pilot_lots or [])
     if not lots:
         parser.error("--pilot-lots 또는 --all-lots가 필요합니다.")
@@ -317,7 +338,7 @@ def main():
                         "G3_원본코드", "G4_원본코드", "G2_행수", "G2_로트수", "G3_공통로트근거",
                         "G4_공통로트근거", "대응상태", "판단근거"],
         "mapping": mapping_rows,
-        "summary_headers": ["로트번호", "설비코드", "설비명", "표준제품명", "표준shape", "G2_원본코드",
+        "summary_headers": ["로트번호", "설비코드", "설비명", "제품", "표준shape", "G2_원본코드",
                             "G3_원본코드", "G4_원본코드", "shape대응상태", "로트내shape수", "shape혼재",
                             "G2_전체행수", "G2_통계사용행수", "전체0행수", "전체0행비율", "생산시작", "생산종료",
                             "순번공백사건", "추정누락순번", "NG구분기록수", "NG구분기록률", "G3_검사행수",
@@ -325,22 +346,23 @@ def main():
                             "G4채취이전_G2행수", "연결상태", "고압측정_평균", "진공도_평균", "성형치수_평균",
                             "충진깊이_평균", "성형시간_평균", "성형시간_P95"],
         "summary": summary,
-        "link_headers": ["로트번호", "설비코드", "표준shape", "G2_원본코드", "대상그룹", "검사파일",
+        "link_headers": ["로트번호", "설비코드", "제품", "표준shape", "G2_원본코드", "대상그룹", "검사파일",
                          "검사_원본코드", "의뢰번호수", "검사행수", "최초채취일시", "최종채취일시",
                          "최초채취이전_G2행수", "최종채취이전_G2행수", "shape검증", "연결결과"],
         "links": links,
-        "measure_headers": ["로트번호", "설비코드", "표준shape", "측정항목", "유효행수", "평균", "표준편차",
+        "measure_headers": ["로트번호", "설비코드", "제품", "표준shape", "측정항목", "유효행수", "평균", "표준편차",
                             "최소", "중앙값", "P95", "최대", "최초값", "최종값", "성형순번100당_추세"],
         "measured": measured,
-        "setting_headers": ["로트번호", "설비코드", "표준shape", "설정항목", "유효행수", "최초값", "최종값",
+        "setting_headers": ["로트번호", "설비코드", "제품", "표준shape", "설정항목", "유효행수", "최초값", "최종값",
                             "최소", "최대", "고유값수", "변경횟수"],
         "settings": settings,
         "unclear_headers": ["그룹", "원본코드", "shape후보", "상태", "근거"],
         "unclear": unclear,
         "rule_headers": ["구분", "적용기준"],
         "rules": [
-            ["기준 제품명", "M-25FR"], ["G2 코드", "F25FR-<원본 shape>-<PH12 또는 KY12> 구조를 원본 그대로 보존"],
-            ["G3·G4 코드", "M-25FR_<shape> 구조를 원본 그대로 보존"],
+            ["대상 제품", "config.products 선언 (M-25FR·MY-H53)"],
+            ["G2 코드", "<배합접두어>-<원본 shape>-<접미사> 구조를 원본 그대로 보존 (접미사 PH12·KY12·KY22·PMT2 등)"],
+            ["G3·G4 코드", "<자재접두어>_<shape> 구조를 원본 그대로 보존"],
             ["표준 shape", "같은 로트에 존재하는 G3·G4 자재코드의 shape로 확정"],
             ["구분기호", "G2의 / 및 문자 표기를 임의 치환하지 않고 로트 공존 근거로 대응"],
             ["집계키", "로트번호 + 설비코드 + 표준 shape"],

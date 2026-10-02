@@ -17,10 +17,10 @@ import openpyxl
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from analysis_pipeline.core import config as core_config  # noqa: E402
+from analysis_pipeline.core import config as core_config
+from analysis_pipeline.core import products as core_products  # noqa: E402
 
 LOT_RE = re.compile(r"^\d{6}P\d{4}$")
-PRODUCT = "MM-25FR"
 # 원본 열 인덱스 (0-base) — schemas/knead_psd.json 과 동일
 C = {"material": 1, "equipment": 3, "recipe": 5, "lot": 7,
      "p335": 14, "p280": 15, "p100": 19, "p0300": 22, "p0075": 25,
@@ -50,7 +50,8 @@ def read_raw(cfg):
         for i, row in enumerate(ws.iter_rows(values_only=True)):
             if i < 2:
                 continue
-            if txt(row[C["material"]]) != PRODUCT:
+            product = core_products.product_of_psd(cfg, txt(row[C["material"]]))
+            if not product:
                 invalid += 1
                 continue
             lot = txt(row[C["lot"]])
@@ -59,7 +60,7 @@ def read_raw(cfg):
             for k, _ in POINTS:
                 rec[k] = num(row[C[k]])
             if LOT_RE.fullmatch(lot):
-                linked[lot].append(rec)
+                linked[(lot, product)].append(rec)
             else:
                 unlinked += 1
     return linked, unlinked, invalid
@@ -74,7 +75,7 @@ def main():
     cfg = core_config.load_config(args.config)
     data = json.loads(Path(args.input_json).read_text(encoding="utf-8"))
     h = {name: i for i, name in enumerate(data["summary_headers"])}
-    pipe = {row[h["로트번호"]]: row for row in data["summary"]}
+    pipe = {(row[h["로트번호"]], row[h["제품"]]): row for row in data["summary"]}
 
     linked, unlinked, invalid = read_raw(cfg)
     checks = []
@@ -86,7 +87,7 @@ def main():
           and scope["invalid"].get("재질코드", 0) == invalid
           and scope["lot_keys"] == len(linked) == len(pipe))
     checks.append(["scope 재현", "PASS" if ok else "FAIL",
-                   f"연결행 {sum(len(v) for v in linked.values())}, 미연결 {unlinked}, 무효 {invalid}, 로트 {len(linked)}"])
+                   f"연결행 {sum(len(v) for v in linked.values())}, 미연결 {unlinked}, 무효 {invalid}, 로트+제품 {len(linked)}"])
 
     # 2. 로트별 5개 관리점 평균·표준편차 + 검사행수·불합격 + 검사유형
     bad = []

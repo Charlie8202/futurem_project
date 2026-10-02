@@ -43,7 +43,7 @@ CORE_NUMERIC = [
     # 계절 대리 1개 (성형_기온_범위·공장습도와 중복 제거)
     "공장온도_종합",
 ]
-CATEGORICAL = ["배합", "바인더유형"]
+CATEGORICAL = ["제품", "배합", "바인더유형"]
 DATE_COL = "생산시작"
 ONEHOT_MIN_FREQ = 15  # B-1: 10 → 15 (희소 배합을 조금 더 묶음)
 
@@ -244,8 +244,15 @@ def main():
 
     raw = json.loads(Path(args.dataset_json).read_text(encoding="utf-8"))
     df = pd.DataFrame(raw["dataset"], columns=raw["dataset_headers"])
+
+    # 통계제외 제품(확인필요)은 학습에서 뺀다. 어떤 제품으로 학습했는지는 결과에 기록한다.
+    if "통계제외" in df.columns:
+        df = df[df["통계제외"] != "Y"].reset_index(drop=True)
+    trained_products = (sorted(df["제품"].dropna().unique().tolist())
+                        if "제품" in df.columns else [])
+
     for c in df.columns:
-        if c not in (CATEGORICAL + ["로트번호", "표준shape", "연결상태", "온습도_출처", "재질",
+        if c not in (CATEGORICAL + ["로트번호", "제품", "통계제외", "표준shape", "연결상태", "온습도_출처", "재질",
                                     "G1연결", "G2연결", "G3연결", "G4연결", "4그룹완비", "미수집변수",
                                     "G2설비코드", "G2원본코드", "혼련최초시작", "혼련최종배출",
                                     "생산시작", "생산종료", "G3최초채취", "G4최초채취"]):
@@ -258,6 +265,7 @@ def main():
 
     out = {
         "model_version": date.today().isoformat(),
+        "trained_products": trained_products,
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "random_state": RANDOM_STATE,
         "algorithm_pool": list(_estimators().keys()),
@@ -271,6 +279,8 @@ def main():
             "예측 신뢰구간은 CV RMSE 기반 경험적 구간(±1.96·RMSE), 정식 예측구간 아님.",
             "혼련 변수는 일부 로트에만 존재 → 해당 모델의 n_train 이 줄어든다.",
             "압축강도는 원본 단위(kgf/cm² 계열 추정).",
+            "trained_products 에 없는 제품은 예측 범위 밖 — 대시보드가 경고를 표시한다.",
+            "통계제외=Y (확인필요 제품) 행은 학습에서 제외한다.",
         ],
     }
     output = Path(args.output_json)

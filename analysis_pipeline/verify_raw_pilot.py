@@ -14,6 +14,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from analysis_pipeline.core import config as core_config  # noqa: E402
+from analysis_pipeline.core import products as core_products  # noqa: E402
 from analysis_pipeline.core import sources as core_sources  # noqa: E402
 
 MEASURE_NAMES = [
@@ -90,7 +91,8 @@ def compare_rows(actual, expected, key_indexes):
 
 def read_g2(cfg, wanted):
     schema = core_config.load_schema("group2")
-    table = core_sources.load_source(core_config.source_files(cfg, "group2"), schema, log=lambda m: None)[0]
+    tables = core_sources.load_source(core_config.source_files(cfg, "group2"), schema, log=lambda m: None)
+    table = tables[0]
     C.clear()
     for role in schema["roles"]:
         if table.has_role(role):
@@ -104,11 +106,12 @@ def read_g2(cfg, wanted):
     PROCESS_NUMERIC_IDX[:] = [table.header_index(n) for n in PROCESS_NUMERIC_NAMES]
 
     groups = defaultdict(list)
-    for excel_row, row in table.iter_rows():
-        lot = txt(row[C["lot"]])
-        if lot not in wanted:
-            continue
-        groups[(lot, txt(row[C["equipment"]]), txt(row[C["code"]]))].append((excel_row, row))
+    for tbl in tables:
+        for excel_row, row in tbl.iter_rows():
+            lot = txt(row[C["lot"]])
+            if lot not in wanted:
+                continue
+            groups[(lot, txt(row[C["equipment"]]), txt(row[C["code"]]))].append((excel_row, row))
     return groups
 
 
@@ -130,13 +133,15 @@ def read_inspections(cfg, wanted, schema_name, sample_role):
     return result
 
 
-def shape_from_code(code):
-    match = re.fullmatch(r"M-25FR_(.+)", code)
-    return match.group(1) if match else ""
+def split_code(cfg, code):
+    """(제품, shape). 제품 접두어는 config.products 선언을 따른다."""
+    return core_products.split_material(cfg, code)
 
 
 def stats(values, sequences):
     arr = np.asarray(values, dtype=float)
+    if len(arr) == 0:
+        return [0, None, 0.0, None, None, None, None, None, None, None]
     slope = None
     if len(arr) >= 2 and len(set(sequences)) > 1:
         slope = float(np.polyfit(np.asarray(sequences, dtype=float), arr, 1)[0] * 100)
@@ -152,12 +157,14 @@ def build_expected(cfg, data):
     g4 = read_inspections(cfg, wanted, "group4", "sample_date")
     by3, by4 = defaultdict(list), defaultdict(list)
     for item in g3:
-        by3[(item["lot"], shape_from_code(item["code"]))].append(item)
+        prod, shp = split_code(cfg, item["code"])
+        by3[(item["lot"], prod, shp)].append(item)
     for item in g4:
-        by4[(item["lot"], shape_from_code(item["code"]))].append(item)
+        prod, shp = split_code(cfg, item["code"])
+        by4[(item["lot"], prod, shp)].append(item)
 
     mapping_by_code = {
-        row[0]: {"shape": row[4], "status": row[11]}
+        row[0]: {"shape": row[4], "status": row[11], "product": row[1]}
         for row in data["mapping"]
     }
     lot_shapes = defaultdict(set)
@@ -166,14 +173,25 @@ def build_expected(cfg, data):
         if shape:
             lot_shapes[lot].add(shape)
 
+    # 집계 단위는 (로트, 설비, 제품, 표준shape) — 한 shape 이 여러 배합코드를 쓸 수 있다
+    # (예: MY-H53 2376 은 FYH53-2376-PH12 와 -KY12 를 함께 쓴다).
+    merged = defaultdict(list)
+    codes_of = defaultdict(set)
+    status_of = defaultdict(set)
+    for (lot, equipment, code), raw in groups.items():
+        mapped = mapping_by_code.get(code, {"shape": "", "status": "확인 필요", "product": ""})
+        key = (lot, equipment, mapped.get("product", ""), mapped["shape"])
+        merged[key].extend(raw)
+        codes_of[key].add(code)
+        status_of[key].add(mapped["status"])
+
     expected_summary, expected_links, expected_measured, expected_settings = [], [], [], []
     evidence = []
-    for (lot, equipment, code2), raw in sorted(groups.items()):
+    for (lot, equipment, product, shape), raw in sorted(merged.items()):
         raw.sort(key=lambda item: (dt(item[1][C["time"]]) or datetime.min, item[0]))
-        mapped = mapping_by_code.get(code2, {"shape": "", "status": "확인 필요"})
-        shape = mapped["shape"]
-        map_status = mapped["status"]
-        target3, target4 = by3[(lot, shape)], by4[(lot, shape)]
+        code2 = " | ".join(sorted(codes_of[(lot, equipment, product, shape)]))
+        map_status = " | ".join(sorted(status_of[(lot, equipment, product, shape)]))
+        target3, target4 = by3[(lot, product, shape)], by4[(lot, product, shape)]
         rows = [item[1] for item in raw]
         all_zero = []
         for row in rows:
@@ -207,7 +225,7 @@ def build_expected(cfg, data):
         form_time = [number(row[MEASURE_COLUMNS["성형시간 (sec)"]]) for row in valid]
         form_time = [v for v in form_time if v is not None]
         expected_summary.append([
-            lot, equipment, txt(rows[0][C["equipment_name"]]), "M-25FR", shape, code2, code3, code4,
+            lot, equipment, txt(rows[0][C["equipment_name"]]), product, shape, code2, code3, code4,
             map_status, len(lot_shapes[lot]), "Y" if len(lot_shapes[lot]) > 1 else "N",
             len(rows), len(valid), sum(all_zero), sum(all_zero) / len(rows),
             fmt(min(t for t in times if t)), fmt(max(t for t in times if t)), len(gaps), int(sum(x - 1 for x in gaps)),
@@ -223,13 +241,13 @@ def build_expected(cfg, data):
         for target_name, target, cutoff in (("G3", target3, early3), ("G4", target4, early4)):
             if not target:
                 expected_links.append([
-                    lot, equipment, shape, code2, target_name, "", "", 0, 0, "", "", 0, 0,
+                    lot, equipment, product, shape, code2, target_name, "", "", 0, 0, "", "", 0, 0,
                     "대상 없음", "연결 대상 없음",
                 ])
                 continue
             latest = max((x["sample"] for x in target if x["sample"]), default=None)
             expected_links.append([
-                lot, equipment, shape, code2, target_name,
+                lot, equipment, product, shape, code2, target_name,
                 " | ".join(sorted({x["file"] for x in target})),
                 " | ".join(sorted({x["code"] for x in target})),
                 len({x["request"] for x in target}), len(target), fmt(cutoff), fmt(latest),
@@ -243,13 +261,15 @@ def build_expected(cfg, data):
             pairs = [(v, s) for v, s in pairs if v is not None]
             values = [v for v, _ in pairs]
             sequences = [s for _, s in pairs]
-            expected_measured.append([lot, equipment, shape, name] + stats(values, sequences))
+            expected_measured.append([lot, equipment, product, shape, name] + stats(values, sequences))
         for name, col in SETTING_COLUMNS.items():
             values = [number(row[col]) for row in valid]
             values = [v for v in values if v is not None]
             changes = sum(a != b for a, b in zip(values, values[1:]))
             expected_settings.append([
-                lot, equipment, shape, name, len(values), values[0], values[-1], min(values), max(values),
+                lot, equipment, product, shape, name, len(values),
+                values[0] if values else None, values[-1] if values else None,
+                min(values) if values else None, max(values) if values else None,
                 len(set(values)), changes,
             ])
     return expected_summary, expected_links, expected_measured, expected_settings, evidence
@@ -275,10 +295,10 @@ def main():
 
     checks = []
     for label, actual, expected, keys in [
-        ("원본 행·shape·0행·순번·NG 요약", data["summary"], summary, [0, 1, 4]),
-        ("G3·G4 검사 행과 채취시각 cutoff", data["links"], links, [0, 1, 2, 4]),
-        ("11개 측정항목 통계", data["measured"], measured, [0, 1, 2, 3]),
-        ("7개 설정항목 통계", data["settings"], settings, [0, 1, 2, 3]),
+        ("원본 행·제품·shape·0행·순번·NG 요약", data["summary"], summary, [0, 1, 3, 4]),
+        ("G3·G4 검사 행과 채취시각 cutoff", data["links"], links, [0, 1, 2, 3, 5]),
+        ("11개 측정항목 통계", data["measured"], measured, [0, 1, 2, 3, 4]),
+        ("7개 설정항목 통계", data["settings"], settings, [0, 1, 2, 3, 4]),
     ]:
         ok, detail = compare_rows(actual, expected, keys)
         checks.append([label, "PASS" if ok else "FAIL", detail])

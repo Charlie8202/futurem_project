@@ -35,6 +35,10 @@ QUALITY_VARS = [
 ]
 STATE_LABELS = ["COMPLETE", "PARTIAL", "MINIMAL"]
 
+# 품질 Trend 분리 기준 후보 (존재하는 컬럼만 쓴다)
+SPLIT_CANDIDATES = ["배합", "제품", "바인더유형", "표준shape", "G2설비코드"]
+MAX_TREND_SERIES = 12  # 계열이 이보다 많으면 읽기 어렵다는 안내만 (제한하지는 않는다)
+
 # 규격 3계층 (quality_specs.json). 최종 합격 판정 = G4 후공정 검사만.
 # 소지비중(G3 성형검사)·혼련입도는 중간 검수 관문이며 최종 판정이 아니다.
 CORE_FINAL_SPECS = ["부피비중_평균", "기공률_평균", "압축강도_평균"]              # 핵심 최종 (G4 물성, 전수)
@@ -134,7 +138,33 @@ df, meta = _load()
 manifest = _manifest()
 models = _models()
 SPEC_DOC = _specs()
-SPECS = SPEC_DOC.get("specs", {})
+BASE_SPECS = SPEC_DOC.get("specs", {})
+SPEC_BY_PRODUCT = SPEC_DOC.get("by_product") or {}
+PRODUCT_PENDING = SPEC_DOC.get("product_pending") or {}
+# 기준 제품 = specs 가 확정된 제품 (by_product 에 빈 dict 로 선언된 첫 제품)
+BASE_PRODUCT = next(iter(SPEC_BY_PRODUCT), "M-25FR")
+
+
+def specs_for(product: str) -> dict:
+    """제품에 적용할 규격. 규격이 확정되지 않은 제품은 {} (적합 판정하지 않음).
+
+    판정 규칙은 analysis_pipeline.core.products.resolve_specs 와 동일해야 한다
+    (조기경보·대시보드가 같은 기준을 쓰도록). 그 모듈을 쓸 수 없는 환경에서도
+    돌도록 같은 규칙을 여기에 둔다.
+    """
+    if product in (None, "", "(전체)"):
+        return BASE_SPECS
+    if product not in SPEC_BY_PRODUCT:
+        return {} if product in PRODUCT_PENDING else BASE_SPECS
+    override = SPEC_BY_PRODUCT.get(product) or {}
+    if not override:
+        return {} if product in PRODUCT_PENDING else BASE_SPECS
+    merged = dict(BASE_SPECS)
+    merged.update(override)
+    return merged
+
+
+SPECS = BASE_SPECS
 
 
 def spec_verdict(value, spec):
@@ -204,26 +234,52 @@ with st.sidebar:
     st.divider()
     st.markdown("**필터 (공통)**")
 
-    st.selectbox("제품", ["M-25FR"], help="현재는 M-25FR 1종만 존재 — 향후 제품 추가 시 필터로 동작 예정")
+    products = sorted(df["제품"].dropna().unique().tolist()) if "제품" in df else []
+    excluded = (sorted(df.loc[df["통계제외"] == "Y", "제품"].dropna().unique().tolist())
+                if "통계제외" in df else [])
+    main_products = [p for p in products if p not in excluded]
+    sel_product = st.selectbox(
+        "제품", ["(전체)"] + products,
+        help=("제품별 자재코드 체계로 구분 (config.products). "
+              + (f"통계 제외 대상: {', '.join(excluded)}" if excluded else "")),
+    )
+    hide_excluded = True
+    if excluded:
+        hide_excluded = st.checkbox(
+            f"통계제외 제품 숨기기 ({', '.join(excluded)})", value=True,
+            help="근거가 확실하지 않아 '확인필요'로 남긴 제품. 행은 보존하되 수치 통계에서 제외합니다.",
+        )
 
-    valid_dates = df["_생산시각"].dropna()
+    shape_pool = df if sel_product == "(전체)" else df[df["제품"] == sel_product]
+    valid_dates = shape_pool["_생산시각"].dropna()
     dmin = valid_dates.min().date() if not valid_dates.empty else None
     dmax = valid_dates.max().date() if not valid_dates.empty else None
     date_range = st.date_input("기간", value=(dmin, dmax), min_value=dmin, max_value=dmax) if dmin else None
 
-    shapes = sorted(df["표준shape"].dropna().unique().tolist())
+    shapes = sorted(shape_pool["표준shape"].dropna().unique().tolist())
     sel_shapes = st.multiselect("Shape (형상)", shapes, default=[])
-    recipes = sorted(x for x in df["배합"].dropna().unique().tolist() if x)
+    recipes = sorted(x for x in shape_pool["배합"].dropna().unique().tolist() if x)
     sel_recipes = st.multiselect("Recipe (배합)", recipes, default=[])
 
     sel_states = st.multiselect("Lot 상태", STATE_LABELS, default=STATE_LABELS)
     min_quality = st.slider("데이터 품질 점수 (최소)", 0, 100, 0, step=5)
 
+    # 선택 제품의 규격으로 교체 (미확정 제품은 빈 규격 → 적합 판정하지 않음)
+    SPECS = specs_for(sel_product)
+    pending_note = PRODUCT_PENDING.get(sel_product) if sel_product != "(전체)" else None
+    if pending_note:
+        st.warning(f"**{sel_product} 규격 미확정** — 적합 판정을 하지 않고 측정값만 표시합니다.", icon="⚠️")
     with st.expander(f"품질 규격 ({len(SPECS)}개 확정 · quality_specs.json)"):
+        if pending_note:
+            st.caption(pending_note)
+        elif sel_product == "(전체)" and PRODUCT_PENDING:
+            st.caption("_전체 보기의 적합 판정은 "
+                       f"{BASE_PRODUCT} 규격 기준입니다._ 규격 미확정 제품: "
+                       + ", ".join(PRODUCT_PENDING))
         for field, sp in SPECS.items():
             st.caption(f"**{field.replace('_평균', '')}** {spec_label(sp)} {sp.get('unit', '')}  ·  {sp.get('kind', '')}")
         if SPEC_DOC.get("pending"):
-            st.caption("_미확정:_ " + " / ".join(SPEC_DOC["pending"]))
+            st.caption("_미확정 항목:_ " + " / ".join(SPEC_DOC["pending"]))
 
     st.divider()
     steps = manifest.get("steps", [])
@@ -234,6 +290,11 @@ with st.sidebar:
 
 # ---------------------------------------------------------------- 필터 적용
 f = df.copy()
+if sel_product != "(전체)":
+    f = f[f["제품"] == sel_product]
+elif hide_excluded and "통계제외" in f:
+    # 전체 보기에서도 '확인필요' 제품은 기본 제외 (수치 통계 오염 방지)
+    f = f[f["통계제외"] != "Y"]
 if date_range and isinstance(date_range, (list, tuple)) and len(date_range) == 2 and date_range[0]:
     lo, hi = pd.Timestamp(date_range[0]), pd.Timestamp(date_range[1]) + pd.Timedelta(days=1)
     f = f[(f["_생산시각"].isna()) | ((f["_생산시각"] >= lo) & (f["_생산시각"] < hi))]
@@ -256,11 +317,14 @@ def _trend_label(c):
 
 
 def _quality_trend():
-    """품질 Trend — 두 라인 차트. 각 차트에 다중선택(전체 수치 지표 풀) + 정규화(0~1) 토글.
+    """품질 Trend — 두 라인 차트. 각 차트에 다중선택(전체 수치 지표 풀) + 분리 기준 + 정규화(0~1) 토글.
 
     기본: 그래프1 = 소지비중·부피비중·기공률 / 그래프2 = 압축강도·열간곡강도.
     규격·품질 파생치·공정 변수를 어느 그래프에든 추가/제거 가능. 정규화를 켜면
     스케일이 다른 지표들의 월별 경향을 한 그래프에서 직접 비교한다.
+
+    분리 기준: 기본 '평균(합산)' 은 선택 지표를 월 평균 하나로 그린다. 배합·제품 등을
+    고르면 그 값별로 선을 나눠, 여러 배합이 한 평균에 섞여 추세처럼 보이는 것을 막는다.
     """
     st.markdown("#### 품질 Trend &nbsp; <small>(생산월 평균 · 사이드바 필터 적용)</small>",
                 unsafe_allow_html=True)
@@ -284,28 +348,61 @@ def _quality_trend():
 
     def _one(default, key, note=None):
         default = [c for c in default if c in pool]
-        cc1, cc2 = st.columns([3, 2])
+        cc1, cc2, cc3 = st.columns([3, 1.3, 1.1])
         picked = cc1.multiselect("표시 지표", pool, default=default, format_func=lambda c: lbl_map.get(c, c),
                                  key=f"{key}_pick", label_visibility="collapsed")
-        norm = cc2.checkbox("정규화(0~1)", value=False, key=f"{key}_norm",
+        split_opts = ["평균(합산)"] + [c for c in SPLIT_CANDIDATES if c in f.columns]
+        split = cc2.selectbox("분리 기준", split_opts, key=f"{key}_split",
+                              label_visibility="collapsed",
+                              help="평균(합산) = 선택 지표를 월 평균 하나로. "
+                                   "분리 기준을 고르면 그 값별로 선을 나눠 그린다 "
+                                   "(여러 배합·제품이 한 평균에 섞이는 것을 피할 때).")
+        norm = cc3.checkbox("정규화(0~1)", value=False, key=f"{key}_norm",
                             help="지표별 최소~최대를 0~1로 스케일. 스케일이 다른 지표를 한 그래프에서 비교할 때 사용")
         use = picked or default
         if not use:
             st.caption("표시할 지표를 선택하세요.")
             return
 
+        by = None if split == "평균(합산)" else split
         base = f.dropna(subset=["_월"])
+        dropped_note = None
+        if by:
+            base = base.dropna(subset=[by])
+            # 고유값이 많으면(배합 79·shape 147) 전부 그리면 읽을 수 없다.
+            # 행수 상위 N개만 그리고 무엇이 빠졌는지 명시한다.
+            counts = base[by].value_counts()
+            if len(counts) > MAX_TREND_SERIES:
+                keep = counts.head(MAX_TREND_SERIES).index
+                kept_rows = int(counts.head(MAX_TREND_SERIES).sum())
+                dropped_note = (
+                    f"{by} {len(counts)}개 중 데이터가 많은 상위 {MAX_TREND_SERIES}개만 표시합니다 "
+                    f"(해당 {kept_rows:,}/{len(base):,} 행). "
+                    f"특정 {by} 를 보려면 사이드바 필터에서 골라 주세요.")
+                base = base[base[by].isin(keep)]
         recs = []
         for c in use:
-            grp = base.dropna(subset=[c]).groupby("_월")[c]
+            sub = base.dropna(subset=[c])
+            keys = ["_월"] + ([by] if by else [])
+            grp = sub.groupby(keys)[c]
             m, n = grp.mean(), grp.count()
-            for month in m.index:
-                recs.append({"_월": month, "지표": lbl_map.get(c, c), "값": float(m[month]), "n": int(n[month])})
+            for idx in m.index:
+                month, grp_val = (idx, None) if by is None else (idx[0], idx[1])
+                label = lbl_map.get(c, c)
+                series = label if by is None else f"{label} · {grp_val}"
+                recs.append({"_월": month, "지표": label, "계열": series,
+                             "분리": "(합산)" if by is None else str(grp_val),
+                             "값": float(m[idx]), "n": int(n[idx])})
         tr = pd.DataFrame(recs)
         if tr.empty:
             st.caption("월별 데이터가 없습니다.")
             return
+        if dropped_note:
+            st.caption(dropped_note)
+        elif by and tr["계열"].nunique() > MAX_TREND_SERIES:
+            st.caption(f"계열 {tr['계열'].nunique()}개 — 읽기 어려우면 지표 수를 줄여 주세요.")
         if norm:
+            # 정규화는 지표 단위로 (분리된 계열끼리 같은 축에서 비교되도록)
             for lab in tr["지표"].unique():
                 mask = tr["지표"] == lab
                 lo, hi = tr.loc[mask, "값"].min(), tr.loc[mask, "값"].max()
@@ -313,16 +410,22 @@ def _quality_trend():
                     tr.loc[mask, "값"] = (tr.loc[mask, "값"] - lo) / (hi - lo)
         tr["표본"] = tr["n"].map(lambda x: "n≥3" if x >= 3 else "n<3")
 
+        tooltip = ["_월", "지표"] + ([alt.Tooltip("분리:N", title=by)] if by else []) + [
+            alt.Tooltip("값:Q", format=".3g"), alt.Tooltip("n:Q", title="표본수")]
         x = alt.X("_월:N", title=None)
         y = alt.Y("값:Q", title="정규화 (0~1)" if norm else None, scale=alt.Scale(zero=False))
-        color = alt.Color("지표:N", title=None)
-        line = alt.Chart(tr).mark_line().encode(x=x, y=y, color=color)
+        color = alt.Color("계열:N", title=None)
+        enc = {"x": x, "y": y, "color": color}
+        if by and len(use) > 1:
+            # 지표가 여러 개면 선 모양으로도 구분해 색만으로 읽지 않게 한다
+            enc["strokeDash"] = alt.StrokeDash("지표:N", title=None)
+        line = alt.Chart(tr).mark_line().encode(**enc)
         pts = alt.Chart(tr).mark_point(filled=True).encode(
             x=x, y=y, color=color,
             opacity=alt.Opacity("표본:N", scale=alt.Scale(domain=["n≥3", "n<3"], range=[1.0, 0.25]),
                                 legend=None),
             size=alt.Size("표본:N", scale=alt.Scale(domain=["n≥3", "n<3"], range=[50, 16]), legend=None),
-            tooltip=["_월", "지표", alt.Tooltip("값:Q", format=".3g"), alt.Tooltip("n:Q", title="표본수")],
+            tooltip=tooltip,
         )
         st.altair_chart((line + pts).properties(height=280), use_container_width=True)
         if note:
@@ -407,7 +510,9 @@ def kpi_row():
     k1, k2, k3, k4, k5 = st.columns(5)
     n = len(f)
     complete_ratio = (f["연결상태"] == "COMPLETE").mean() * 100 if n else 0
-    k1.metric("분석 데이터 건수", f"{n:,} Lot.", help="전체 데이터 1,783개")
+    scope_label = "전체 제품" if sel_product == "(전체)" else sel_product
+    k1.metric("분석 데이터 건수", f"{n:,} Lot.",
+              help=f"필터 적용 결과 ({scope_label}). 전체 Dataset {len(df):,}개")
     k2.metric("COMPLETE 비율", f"{complete_ratio:.1f} %",
               help="혼련·성형·성형검사·후공정검사 4개 그룹이 모두 연결된 로트의 비율(COMPLETE). "
                    "2~3개만 연결되면 PARTIAL, 1개면 MINIMAL")
@@ -420,7 +525,9 @@ def kpi_row():
               help=(f"G4 물성·화학 규격 모두 적합 / 판정대상 {fn:,}\n"
                     f"중간 관문(소지비중·입도) 통과: {gr:.1f} % / {gn:,}\n"
                     f"전 규격 항목(중간 포함): {ar:.1f} % / {an:,}"
-                    if fr is not None else "판정 대상 없음"))
+                    if fr is not None else
+                    (f"{sel_product} 규격 미확정 — 적합 판정하지 않음"
+                     if pending_note else "판정 대상 없음")))
     k5.metric("모델 버전", models.get("model_version", "미구축"),
               help="저장된 품질 예측 모델(회귀 4종)이 마지막으로 학습된 날짜. 상세는 \"모델 성능\" 화면 참고")
 
@@ -553,16 +660,20 @@ def render_dashboard():
             short = {c: c.replace("_평균", "").replace("_종합", "") for c in present}
             cm["var1"] = cm["var1"].map(short)
             cm["var2"] = cm["var2"].map(short)
+            order = list(short.values())
+            # 통계 분석 탭과 같은 처리 — Step 으로 정사각 셀 + 라벨 전부 표시.
+            # 여기는 좁은 컬럼 안이라 셀 상한을 조금 낮춘다.
+            cell = max(16, min(32, int(520 / len(order))))
+            axis = alt.Axis(labelLimit=0, labelOverlap=False)
             st.altair_chart(
                 alt.Chart(cm).mark_rect().encode(
-                    x=alt.X("var1:N", title=None, sort=list(short.values())),
-                    y=alt.Y("var2:N", title=None, sort=list(short.values())),
+                    x=alt.X("var1:N", title=None, sort=order, axis=axis),
+                    y=alt.Y("var2:N", title=None, sort=order, axis=axis),
                     color=alt.Color("corr:Q", scale=alt.Scale(scheme="redblue", domain=[-1, 1])),
                     tooltip=["var1", "var2", alt.Tooltip("corr:Q", format=".2f")],
-                ).properties(height=300),
-                use_container_width=True,
+                ).properties(width=alt.Step(cell), height=alt.Step(cell)), width="content",
             )
-            st.caption("Pearson 상관. 값이 5개 미만인 변수는 제외.")
+            st.caption(f"Pearson 상관 · 변수 {len(order)}개. 값이 5개 미만인 변수는 제외.")
         else:
             st.caption("상관 분석에 필요한 변수 데이터가 부족합니다 (필터 확인).")
 
@@ -595,7 +706,7 @@ def render_dashboard():
         st.markdown("#### 최근 Lot 요약")
         recent = (f.sort_values("_생산시각", ascending=False, na_position="last")
                   .head(15)
-                  [["로트번호", "표준shape", "배합", "연결상태", "데이터품질점수",
+                  [["로트번호", "제품", "표준shape", "배합", "연결상태", "데이터품질점수",
                     "소지비중_평균", "부피비중_평균", "기공률_평균", "압축강도_평균"]]
                   .rename(columns={"로트번호": "Lot ID", "표준shape": "Shape", "배합": "Recipe",
                                    "연결상태": "상태", "데이터품질점수": "품질점수"}))
@@ -690,7 +801,7 @@ def render_lot_query():
         st.info("조건에 맞는 Lot·shape 이 없습니다.")
         return
 
-    view = cand[["로트번호", "표준shape", "배합", "연결상태", "데이터품질점수", "_생산시각"]].head(300).rename(
+    view = cand[["로트번호", "제품", "표준shape", "배합", "연결상태", "데이터품질점수", "_생산시각"]].head(300).rename(
         columns={"표준shape": "Shape", "배합": "Recipe", "연결상태": "상태",
                  "데이터품질점수": "품질점수", "_생산시각": "생산시각"})
     st.dataframe(view, hide_index=True, use_container_width=True, height=240,
@@ -698,17 +809,18 @@ def render_lot_query():
     if len(cand) > 300:
         st.caption("상위 300건만 표시. 검색어로 좁혀 주세요.")
 
-    labels = [f"{r.로트번호}  ·  {r.표준shape}  ·  {r.연결상태}" for r in cand.head(300).itertuples()]
+    labels = [f"{r.로트번호}  ·  {r.제품}  ·  {r.표준shape}  ·  {r.연결상태}" for r in cand.head(300).itertuples()]
     pick = st.selectbox("상세 볼 Lot·shape 선택", labels)
     row = cand.head(300).iloc[labels.index(pick)]
 
     st.divider()
-    h1, h2, h3, h4, h5 = st.columns(5)
+    h1, h2, h3, h4, h5, h6 = st.columns(6)
     h1.metric("로트번호", str(row["로트번호"]))
-    h2.metric("Shape", str(row["표준shape"]))
-    h3.metric("배합", str(row["배합"]) or "—")
-    h4.metric("연결상태", str(row["연결상태"]))
-    h5.metric("데이터 품질 점수", _fmt(row["데이터품질점수"], 1))
+    h2.metric("제품", str(row["제품"]) if "제품" in row else "—")
+    h3.metric("Shape", str(row["표준shape"]))
+    h4.metric("배합", str(row["배합"]) or "—")
+    h5.metric("연결상태", str(row["연결상태"]))
+    h6.metric("데이터 품질 점수", _fmt(row["데이터품질점수"], 1))
 
     g1, g2, g3, g4 = (str(row[c]) for c in ["G1연결", "G2연결", "G3연결", "G4연결"])
     binder = str(row["바인더유형"]) if "바인더유형" in df.columns and row.get("바인더유형") else "—"
@@ -784,7 +896,7 @@ def _lot_predictions(row):
 def render_data_mgmt():
     st.title("데이터 관리")
     sc = meta["scope"]
-    st.caption(f"통합 Dataset · {len(df):,} 행 × {len(meta['headers'])} 열 · grain = 로트+표준shape")
+    st.caption(f"통합 Dataset · {len(df):,} 행 × {len(meta['headers'])} 열 · grain = 로트+제품+표준shape")
 
     a, b, c, d = st.columns(4)
     a.metric("전체 Lot·shape", sc.get("universe_keys", len(df)))
@@ -899,7 +1011,7 @@ def render_stats():
                           index=num_cols.index("혼련물온도_평균") if "혼련물온도_평균" in num_cols else 0)
         yv = st.selectbox("Y 축", num_cols, key="sy",
                           index=num_cols.index("소지비중_평균") if "소지비중_평균" in num_cols else min(1, len(num_cols) - 1))
-        cv = st.selectbox("색 구분", ["(없음)", "연결상태", "표준shape", "배합", "바인더유형"], key="sc")
+        cv = st.selectbox("색 구분", ["(없음)", "제품", "연결상태", "표준shape", "배합", "바인더유형"], key="sc")
         sub = f[[xv, yv] + ([] if cv == "(없음)" else [cv])].dropna()
         if not sub.empty:
             enc = dict(x=alt.X(f"{xv}:Q", scale=alt.Scale(zero=False)),
@@ -923,21 +1035,27 @@ def render_stats():
         short = {c: c.replace("_평균", "").replace("_종합", "") for c in present}
         cm["var1"] = cm["var1"].map(short)
         cm["var2"] = cm["var2"].map(short)
+        order = list(short.values())
+        # 셀을 정사각으로: alt.Step 으로 '한 칸' 크기를 직접 지정한다.
+        # width/height 에 px 를 주면 그건 플롯 영역 크기여서 축 라벨·범례가 차지하는
+        # 공간만큼 셀 비율이 틀어진다. Step 은 칸 크기를 고정하므로 항상 정사각이다.
+        cell = max(18, min(40, int(720 / len(order))))
+        axis = alt.Axis(labelLimit=0, labelOverlap=False)
         st.altair_chart(
             alt.Chart(cm).mark_rect().encode(
-                x=alt.X("var1:N", title=None, sort=list(short.values())),
-                y=alt.Y("var2:N", title=None, sort=list(short.values())),
+                x=alt.X("var1:N", title=None, sort=order, axis=axis),
+                y=alt.Y("var2:N", title=None, sort=order, axis=axis),
                 color=alt.Color("corr:Q", scale=alt.Scale(scheme="redblue", domain=[-1, 1])),
                 tooltip=["var1", "var2", alt.Tooltip("corr:Q", format=".2f")],
-            ).properties(height=340), use_container_width=True)
-        st.caption("Pearson 상관. 값이 5개 미만인 변수는 제외.")
+            ).properties(width=alt.Step(cell), height=alt.Step(cell)), width="content")
+        st.caption(f"Pearson 상관 · 변수 {len(order)}개. 값이 5개 미만인 변수는 제외.")
     else:
         st.caption("상관 분석에 필요한 변수 데이터가 부족합니다.")
 
     st.divider()
     st.markdown("#### 그룹별 비교")
     g1, g2 = st.columns(2)
-    by = g1.selectbox("그룹 기준", ["배합", "바인더유형", "표준shape", "G2설비코드"], key="gb_by")
+    by = g1.selectbox("그룹 기준", ["제품", "배합", "바인더유형", "표준shape", "G2설비코드"], key="gb_by")
     metric = g2.selectbox("지표", [c for c in num_cols], key="gb_metric",
                           index=num_cols.index("소지비중_평균") if "소지비중_평균" in num_cols else 0)
     grp = (f.dropna(subset=[metric]).groupby(by)[metric]
@@ -1312,7 +1430,11 @@ def render_spec_analysis():
 
     all_specs = [c for c in SPECS if c in f.columns and f[c].notna().sum() > 0]
     if not all_specs:
-        st.info("규격 판정할 데이터가 없습니다 (필터 확인).")
+        if pending_note:
+            st.warning(f"**{sel_product} 규격이 확정되지 않아** 적합 분석을 하지 않습니다.\n\n"
+                       f"{pending_note}", icon="⚠️")
+        else:
+            st.info("규격 판정할 데이터가 없습니다 (필터 확인).")
         return
 
     # ── 1. 규격 경계 여유 (안정 / 경계 주의 / 이탈)
@@ -1377,12 +1499,12 @@ def render_spec_analysis():
     st.markdown("#### 지표 분포 · 규격선", unsafe_allow_html=True)
     di1, di2 = st.columns([2, 3])
     field = di1.selectbox("지표", all_specs, format_func=_short, key="sa_dist_field")
-    grp = di2.selectbox("그룹별 분포 (박스플롯)", ["없음", "배합", "표준shape", "생산월"],
+    grp = di2.selectbox("그룹별 분포 (박스플롯)", ["없음", "제품", "배합", "표준shape", "생산월"],
                         key="sa_dist_grp")
     sp = SPECS[field]
     lo, hi = sp.get("min"), sp.get("max")
     vmask = pd.to_numeric(f[field], errors="coerce").notna()
-    keep_cols = [c for c in ["로트번호", "표준shape", "배합", "_월"] if c in f.columns]
+    keep_cols = [c for c in ["로트번호", "제품", "표준shape", "배합", "_월"] if c in f.columns]
     dd = f.loc[vmask, keep_cols].copy()
     dd["값"] = pd.to_numeric(f.loc[vmask, field], errors="coerce").values
     dd["판정"] = dd["값"].map(lambda v: spec_verdict(v, sp))
@@ -1421,7 +1543,7 @@ def render_spec_analysis():
                    f"규격 {spec_label(sp)} {sp.get('unit', '')}")
 
         if grp != "없음":
-            gcol = {"배합": "배합", "표준shape": "표준shape", "생산월": "_월"}[grp]
+            gcol = {"제품": "제품", "배합": "배합", "표준shape": "표준shape", "생산월": "_월"}[grp]
             if gcol not in dd.columns:
                 st.caption(f"'{grp}' 컬럼이 없습니다.")
             else:
@@ -1454,12 +1576,12 @@ def render_spec_analysis():
                 unsafe_allow_html=True)
     gc1, gc2, gc3 = st.columns([2, 2, 1])
     gfield = gc1.selectbox("지표", all_specs, format_func=_short, key="sa_grp_field")
-    gaxis = gc2.selectbox("그룹 축", ["배합", "표준shape", "생산월", "배합 × shape (히트맵)"],
+    gaxis = gc2.selectbox("그룹 축", ["제품", "배합", "표준shape", "생산월", "배합 × shape (히트맵)"],
                           key="sa_grp_axis")
     gmin = int(gc3.number_input("최소 표본", 5, 100, 10, step=5, key="sa_grp_minn"))
     gsp = SPECS[gfield]
     gvmask = pd.to_numeric(f[gfield], errors="coerce").notna()
-    gkeep = [c for c in ["배합", "표준shape", "_월"] if c in f.columns]
+    gkeep = [c for c in ["제품", "배합", "표준shape", "_월"] if c in f.columns]
     gdd = f.loc[gvmask, gkeep].copy()
     gdd["값"] = pd.to_numeric(f.loc[gvmask, gfield], errors="coerce").values
     gdd["이탈"] = gdd["값"].map(lambda v: 1 if spec_verdict(v, gsp) == "이탈" else 0)
@@ -1491,8 +1613,10 @@ def render_spec_analysis():
             piv = piv[piv["배합"].isin(rb) & piv["표준shape"].isin(cb)]
             st.altair_chart(
                 alt.Chart(piv).mark_rect().encode(
-                    x=alt.X("표준shape:N", title=None),
-                    y=alt.Y("배합:N", title=None),
+                    x=alt.X("표준shape:N", title=None,
+                            axis=alt.Axis(labelLimit=0, labelOverlap=False)),
+                    y=alt.Y("배합:N", title=None,
+                            axis=alt.Axis(labelLimit=0, labelOverlap=False)),
                     color=alt.Color("부적합률(%):Q", scale=alt.Scale(scheme="reds", domainMin=0),
                                     title="부적합률(%)"),
                     tooltip=["배합", "표준shape", alt.Tooltip("size:Q", title="판정대상"),
@@ -1947,6 +2071,15 @@ def render_predict():
     if f.empty or not f["배합"].dropna().any():
         st.warning("필터 결과에 배합·shape 데이터가 없습니다. 사이드바 필터를 넓혀 주세요.")
         return
+
+    trained_on = models.get("trained_products") or [BASE_PRODUCT]
+    if sel_product != "(전체)" and sel_product not in trained_on:
+        st.warning(
+            f"**저장된 모델은 {', '.join(trained_on)} 데이터로 학습되었습니다.** "
+            f"{sel_product} 예측에는 적용할 수 없습니다 — 아래 결과를 {sel_product} 의 예측으로 "
+            "해석하지 마세요. 제품을 포함해 재학습이 필요합니다.", icon="⚠️")
+    elif sel_product == "(전체)" and len(trained_on) < df["제품"].nunique():
+        st.caption(f"모델 학습 대상: {', '.join(trained_on)}. 다른 제품은 예측 범위를 벗어납니다.")
 
     a_art = arts.get("소지비중_평균")
 

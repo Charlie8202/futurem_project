@@ -5,7 +5,7 @@
 - 화학성분(MgO, SiO2 등): 보조지표
 - 평가(합격/불합격), 재검사: 검사 기록 건수·비율
 - 채취일자: 최초·최종
-집계 키: 생산 LotNo. + 표준shape (자재코드 M-25FR_<shape>).
+집계 키: 생산 LotNo. + 제품 + 표준shape (자재코드 <제품>_<shape>).
 주의: 이 데이터에는 성형 시점 공장 온도·습도가 기록돼 있지 않다(전 행 결측). 통합 단계에서 기상청 값 사용.
 """
 from __future__ import annotations
@@ -23,10 +23,10 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from analysis_pipeline.core import config as core_config  # noqa: E402
+from analysis_pipeline.core import products as core_products  # noqa: E402
 from analysis_pipeline.core import sources as core_sources  # noqa: E402
 
 LOT_PATTERN = re.compile(r"^\d{6}P\d{4}$")
-SHAPE_PATTERN = re.compile(r"^M-25FR_(.+)$")
 
 MEASURE_ROLES = {
     "부피비중": "bulk_density",
@@ -98,13 +98,12 @@ def load_group4(cfg):
                 invalid["로트형식"] += 1
                 continue
             material = text(row[tcol["material"]])
-            m = SHAPE_PATTERN.match(material)
-            shape = m.group(1) if m else ""
+            product, shape = core_products.split_material(cfg, material)
             if not shape:
                 invalid["shape없음"] += 1
             rec = {
                 "file": table.file, "excel_row": excel_row, "lot": lot,
-                "material": material, "shape": shape,
+                "material": material, "product": product, "shape": shape,
                 "evaluation": text(row[tcol["evaluation"]]),
                 "retest": text(row[tcol["retest"]]),
                 "round": number(row[tcol.get("round", -1)]) if "round" in tcol else None,
@@ -124,11 +123,11 @@ def load_group4(cfg):
 def aggregate(records):
     groups = defaultdict(list)
     for rec in records:
-        groups[(rec["lot"], rec["shape"])].append(rec)
+        groups[(rec["lot"], rec["product"], rec["shape"])].append(rec)
 
     summary, measures, chem = [], [], []
     env_recorded = 0
-    for (lot, shape), group in sorted(groups.items()):
+    for (lot, product, shape), group in sorted(groups.items()):
         group.sort(key=lambda r: (r["sample_date"] or datetime.min, r["excel_row"]))
         evals = Counter(r["evaluation"] for r in group)
         pass_n, fail_n = evals.get("합격", 0), evals.get("불합격", 0)
@@ -144,7 +143,7 @@ def aggregate(records):
         samples = [r["sample_date"] for r in group if r["sample_date"]]
         rounds = [r["round"] for r in group if r["round"] is not None]
         summary.append([
-            lot, shape,
+            lot, product, shape,
             " | ".join(sorted({r["material"] for r in group})),
             " | ".join(sorted({r["recipe_name"] for r in group if r["recipe_name"]})),
             len(group), pass_n, fail_n,
@@ -158,11 +157,11 @@ def aggregate(records):
             fmt(min(samples)) if samples else "", fmt(max(samples)) if samples else "",
         ])
         for label, role in MEASURE_ROLES.items():
-            measures.append([lot, shape, label] + stat_block([r[role] for r in group]))
+            measures.append([lot, product, shape, label] + stat_block([r[role] for r in group]))
         for label, role in CHEM_ROLES.items():
             block = stat_block([r[role] for r in group])
             if block[0]:
-                chem.append([lot, shape, label] + block)
+                chem.append([lot, product, shape, label] + block)
     return summary, measures, chem, env_recorded
 
 
@@ -186,7 +185,7 @@ def main():
 
     data = {
         "summary_headers": [
-            "로트번호", "표준shape", "G4자재코드", "G4배합명",
+            "로트번호", "제품", "표준shape", "G4자재코드", "G4배합명",
             "G4검사행수", "합격건수", "불합격건수", "불합격비율", "재검사건수", "평가_건수", "최대차수",
             "부피비중_유효행수", "부피비중_평균", "부피비중_표준편차", "부피비중_최소", "부피비중_최대",
             "기공률_유효행수", "기공률_평균", "기공률_표준편차", "기공률_최소", "기공률_최대",
@@ -195,13 +194,13 @@ def main():
             "G4최초채취", "G4최종채취",
         ],
         "summary": summary,
-        "measure_headers": ["로트번호", "표준shape", "측정항목", "유효행수", "평균", "표준편차", "최소", "중앙값", "P95", "최대"],
+        "measure_headers": ["로트번호", "제품", "표준shape", "측정항목", "유효행수", "평균", "표준편차", "최소", "중앙값", "P95", "최대"],
         "measures": measures,
-        "chem_headers": ["로트번호", "표준shape", "성분", "유효행수", "평균", "표준편차", "최소", "중앙값", "P95", "최대"],
+        "chem_headers": ["로트번호", "제품", "표준shape", "성분", "유효행수", "평균", "표준편차", "최소", "중앙값", "P95", "최대"],
         "chem": chem,
         "rule_headers": ["구분", "적용기준"],
         "rules": [
-            ["집계 키", "생산 LotNo. + 표준shape (자재코드 M-25FR_<shape>)"],
+            ["집계 키", "생산 LotNo. + 제품 + 표준shape (자재코드 <제품>_<shape>)"],
             ["최종 Target", "부피비중·기공률·압축강도. 원본 값 보존"],
             ["화학성분", "보조지표. 값이 있는 로트만 별도 시트에 기록"],
             ["공장 온도·습도", "이 데이터에는 기록 없음(전 행 결측). 통합 단계에서 기상청 값 사용"],

@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import csv
+import re
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
@@ -20,11 +21,20 @@ class SchemaError(RuntimeError):
     """원본 구조가 스키마 계약과 맞지 않을 때."""
 
 
+# MES 에서 정렬한 채 내려받으면 헤더 끝에 '▲1'·'▼2' 같은 정렬 표시가 붙는다.
+_SORT_MARK = re.compile(r"\s*[▲▼]\s*\d*\s*$")
+
+
 def norm(value) -> str:
-    """헤더/셀 텍스트 정규화: 모든 공백(줄바꿈 포함)을 단일 공백으로."""
+    """헤더/셀 텍스트 정규화: 모든 공백(줄바꿈 포함)을 단일 공백으로.
+
+    헤더 끝의 정렬 표시(MES 화면에서 정렬한 채 내려받으면 '▲1'·'▼2' 가 붙는다)는
+    같은 열을 다른 이름으로 만들므로 제거한다.
+    """
     if value is None:
         return ""
-    return " ".join(str(value).split())
+    text = " ".join(str(value).split())
+    return _SORT_MARK.sub("", text).strip()
 
 
 def combine_headers(header_rows: list) -> list[str]:

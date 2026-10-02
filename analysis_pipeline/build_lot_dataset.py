@@ -1,6 +1,6 @@
-"""층 1(G1·G2·G3·G4·기상) 로트 집계 결과 → 로트+표준shape 통합 Dataset (층 2).
+"""층 1(G1·G2·G3·G4·기상) 로트 집계 결과 → 로트+제품+표준shape 통합 Dataset (층 2).
 
-- 키: 로트번호 + 표준shape (universe = G2·G3·G4 키의 합집합)
+- 키: 로트번호 + 제품 + 표준shape (universe = G2·G3·G4 키의 합집합)
 - G1(혼련)은 로트 단위로 합쳐 그 로트의 각 shape 행에 반영
 - 공장 온·습도: G3 기록값(MEASURED) 우선, 없으면 기상청 성형시점 값(ESTIMATED)
 - Traceability 상태 / data_source / 데이터 품질 점수
@@ -23,6 +23,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from analysis_pipeline.core import config as core_config  # noqa: E402
+from analysis_pipeline.core import products as core_products  # noqa: E402
 from analysis_pipeline.core import sources as core_sources  # noqa: E402
 
 UNCOLLECTED = ["원료투입온도", "흑연·바인더·산화방지제품질"]
@@ -51,33 +52,49 @@ RECIPE_ALIASES = {"96": "9"}  # 입력 오타 (2026-09-10 사용자 확인)
 
 
 def load_binder_map(cfg):
-    """config.sources.binder_type 파일 → {배합코드: 바인더유형}. 없으면 {}."""
+    """config.sources.binder_type 파일들 → {제품: {배합코드: 바인더유형}}. 없으면 {}.
+
+    같은 배합코드가 제품에 따라 유형이 다르다(예: 2T2 는 M-25FR 일액형, MY-H53 이액형).
+    따라서 제품별로 분리해 담고, 재질코드 열이 없는 파일은 config.products 의 첫 제품으로 본다.
+    """
     if "binder_type" not in cfg.get("sources", {}):
         return {}
     files = core_config.source_files(cfg, "binder_type")
     if not files:
         return {}
     schema = core_config.load_schema("binder_type")
-    table = core_sources.load_xlsx(files[0], schema, log=lambda m: None)
-    ri, bi = table.index("recipe_code"), table.index("binder_type")
-    out = {}
-    for _, row in table.iter_rows():
-        code = core_sources.norm(row[ri])
-        btype = core_sources.norm(row[bi])
-        if code and btype:
-            out[code] = btype
+    default_product = next(iter(core_products.product_table(cfg)), "")
+    out: dict = {}
+    for path in files:
+        table = core_sources.load_xlsx(path, schema, log=lambda m: None)
+        ri, bi = table.index("recipe_code"), table.index("binder_type")
+        pi = table.index("product") if table.has_role("product") else None
+        for _, row in table.iter_rows():
+            code = core_sources.norm(row[ri])
+            btype = core_sources.norm(row[bi])
+            product = core_sources.norm(row[pi]) if pi is not None else ""
+            if not product:
+                product = default_product
+            if code and btype:
+                out.setdefault(product, {})[code] = btype
     return out
 
 
-def classify_binder(recipe, bmap):
-    """배합 문자열(" | " 결합 가능) → 일액형 / 이액형 / 혼재 / 미상 / 미매핑."""
+def classify_binder(recipe, bmap, product=""):
+    """배합 문자열(" | " 결합 가능) → 일액형 / 이액형 / 혼재 / 미상 / 미매핑.
+
+    매핑은 제품별로 조회한다(배합코드가 제품 간 중복되며 유형이 다를 수 있다).
+    """
     r = (recipe or "").strip()
     if not r:
         return "미상"
     if not bmap:
         return ""
+    table = bmap.get(product)
+    if table is None:
+        return "미매핑"
     toks = [RECIPE_ALIASES.get(t.strip(), t.strip()) for t in r.split("|") if t.strip()]
-    types = {bmap.get(t) for t in toks}
+    types = {table.get(t) for t in toks}
     if None in types:
         return "미매핑"
     if types == {"일액형"}:
@@ -178,11 +195,11 @@ def g1_by_lot(g1):
 
 
 def knead_psd_by_lot(kp):
-    """혼련물 입도 로트 특성 (이미 로트 단위, 한 로트 한 행)."""
+    """혼련물 입도 (로트+제품 단위, 한 키 한 행)."""
     h = idx(kp["summary_headers"])
     out = {}
     for row in kp["summary"]:
-        out[row[h["로트번호"]]] = {name: row[i] for name, i in h.items()}
+        out[(row[h["로트번호"]], row[h["제품"]])] = {name: row[i] for name, i in h.items()}
     return out
 
 
@@ -282,7 +299,7 @@ def g2_by_lot_shape(g2):
     h = idx(g2["summary_headers"])
     out = {}
     for row in g2["summary"]:
-        key = (row[h["로트번호"]], row[h["표준shape"]])
+        key = (row[h["로트번호"]], row[h["제품"]], row[h["표준shape"]])
         n = row[h["G2_전체행수"]]
         vn = row[h["G2_통계사용행수"]]
         e = out.setdefault(key, {
@@ -292,7 +309,7 @@ def g2_by_lot_shape(g2):
         })
         e["설비코드"].add(str(row[h["설비코드"]]))
         e["원본코드"].add(row[h["G2_원본코드"]])
-        e["재질"].add(row[h["표준제품명"]])
+        e["재질"].add(row[h["제품"]])
         e["전체행수"] += n
         e["통계행수"] += vn
         e["전체0행수"] += row[h["전체0행수"]]
@@ -319,7 +336,7 @@ def g2_by_lot_shape(g2):
 
 def g3_by_lot_shape(g3):
     h = idx(g3["summary_headers"])
-    return {(r[h["로트번호"]], r[h["표준shape"]]): {h_name: r[i] for h_name, i in h.items()}
+    return {(r[h["로트번호"]], r[h["제품"]], r[h["표준shape"]]): {h_name: r[i] for h_name, i in h.items()}
             for r in g3["summary"]}
 
 
@@ -339,7 +356,7 @@ def g4_chem_by_lot_shape(g4):
         comp = row[h["성분"]]
         if comp not in want:
             continue
-        key = (row[h["로트번호"]], row[h["표준shape"]])
+        key = (row[h["로트번호"]], row[h["제품"]], row[h["표준shape"]])
         e = out.setdefault(key, {"_n": 0})
         mean = row[h["평균"]]
         if mean is not None:
@@ -350,7 +367,7 @@ def g4_chem_by_lot_shape(g4):
 
 def g4_by_lot_shape(g4):
     h = idx(g4["summary_headers"])
-    return {(r[h["로트번호"]], r[h["표준shape"]]): {h_name: r[i] for h_name, i in h.items()}
+    return {(r[h["로트번호"]], r[h["제품"]], r[h["표준shape"]]): {h_name: r[i] for h_name, i in h.items()}
             for r in g4["summary"]}
 
 
@@ -373,7 +390,7 @@ def weather_g2_by_lot_shape(wx):
     h = idx(wx["g2_weather_headers"])
     out = {}
     for row in wx["g2_weather"]:
-        key = (row[h["로트번호"]], row[h["표준shape"]])
+        key = (row[h["로트번호"]], row[h["제품"]], row[h["표준shape"]])
         w = row[h["매칭성형샷수"]]
         e = out.setdefault(key, {"_t": [], "_h": [], "_tr": [], "_hr": [], "_p": [], "_d": []})
         e["_t"].append((row[h["temp_평균"]], w))
@@ -451,7 +468,7 @@ def quality_scores(row_get, links_count, has):
 # ---------------------------------------------------------------------------
 
 DATASET_HEADERS = [
-    "로트번호", "표준shape", "재질", "배합", "바인더유형",
+    "로트번호", "제품", "통계제외", "표준shape", "재질", "배합", "바인더유형",
     "G1연결", "G2연결", "G3연결", "G4연결", "연결그룹수", "연결상태", "4그룹완비",
     "데이터품질점수", "품질_Traceability", "품질_Completeness", "품질_Consistency", "품질_Timeliness",
     # 혼련
@@ -518,14 +535,14 @@ def build(cfg, g1, g2, g3, g4, wx, kp=None, mc=None, dr=None):
 
     keys = sorted(set(G2) | set(G3) | set(G4))
     rows = []
-    for (lot, shape) in keys:
+    for (lot, product, shape) in keys:
         g1e = G1.get(lot)
-        g2e = G2.get((lot, shape))
-        g3e = G3.get((lot, shape))
-        g4e = G4.get((lot, shape))
+        g2e = G2.get((lot, product, shape))
+        g3e = G3.get((lot, product, shape))
+        g4e = G4.get((lot, product, shape))
         w1e = W1.get(lot)
-        w2e = W2.get((lot, shape))
-        kpe = KP.get(lot)
+        w2e = W2.get((lot, product, shape))
+        kpe = KP.get((lot, product))
 
         has_g1, has_g2, has_g3, has_g4 = bool(g1e), bool(g2e), bool(g3e), bool(g4e)
         links = has_g1 + has_g2 + has_g3 + has_g4
@@ -544,10 +561,12 @@ def build(cfg, g1, g2, g3, g4, wx, kp=None, mc=None, dr=None):
 
         recipe_val = (g3e["G3배합코드"] if g3e else "") or (g4e["G4배합명"] if g4e else "")
         record = {
-            "로트번호": lot, "표준shape": shape,
-            "재질": " | ".join(sorted(g2e["재질"])) if g2e else "M-25FR",
+            "로트번호": lot, "제품": product,
+            "통계제외": "Y" if core_products.is_excluded(cfg, product) else "N",
+            "표준shape": shape,
+            "재질": " | ".join(sorted(g2e["재질"])) if g2e else product,
             "배합": recipe_val,
-            "바인더유형": classify_binder(recipe_val, BMAP),
+            "바인더유형": classify_binder(recipe_val, BMAP, product),
             "G1연결": "Y" if has_g1 else "N", "G2연결": "Y" if has_g2 else "N",
             "G3연결": "Y" if has_g3 else "N", "G4연결": "Y" if has_g4 else "N",
             "연결그룹수": links, "연결상태": state,
@@ -605,13 +624,13 @@ def build(cfg, g1, g2, g3, g4, wx, kp=None, mc=None, dr=None):
             "소지비중Max_평균": g4e["소지비중Max_평균"] if g4e else None,
             "건조시간_평균": g4e["건조시간_평균"] if g4e else None,
             "G4최초채취": g4e["G4최초채취"] if g4e else "",
-            "제품화학_유효행수": (G4C.get((lot, shape), {}).get("_n") or None),
-            "제품_MgO_평균": G4C.get((lot, shape), {}).get("제품_MgO_평균"),
-            "제품_TC_평균": G4C.get((lot, shape), {}).get("제품_TC_평균"),
-            "제품_Al2O3_평균": G4C.get((lot, shape), {}).get("제품_Al2O3_평균"),
-            "제품_SiO2_평균": G4C.get((lot, shape), {}).get("제품_SiO2_평균"),
-            "제품_CaO_평균": G4C.get((lot, shape), {}).get("제품_CaO_평균"),
-            "제품_Fe2O3_평균": G4C.get((lot, shape), {}).get("제품_Fe2O3_평균"),
+            "제품화학_유효행수": (G4C.get((lot, product, shape), {}).get("_n") or None),
+            "제품_MgO_평균": G4C.get((lot, product, shape), {}).get("제품_MgO_평균"),
+            "제품_TC_평균": G4C.get((lot, product, shape), {}).get("제품_TC_평균"),
+            "제품_Al2O3_평균": G4C.get((lot, product, shape), {}).get("제품_Al2O3_평균"),
+            "제품_SiO2_평균": G4C.get((lot, product, shape), {}).get("제품_SiO2_평균"),
+            "제품_CaO_평균": G4C.get((lot, product, shape), {}).get("제품_CaO_평균"),
+            "제품_Fe2O3_평균": G4C.get((lot, product, shape), {}).get("제품_Fe2O3_평균"),
             "공장온도_측정_평균": temp_meas, "공장습도_측정_평균": hum_meas,
             "공장온도_측정행수": g3e["공장온도_유효행수"] if g3e else None,
             "성형_기온_평균": temp_est, "성형_기온_범위": w2e["기온_범위"] if w2e else None,
@@ -718,7 +737,7 @@ def apply_filters(rows, cfg):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="로트+표준shape 통합 Dataset 생성")
+    parser = argparse.ArgumentParser(description="로트+제품+표준shape 통합 Dataset 생성")
     parser.add_argument("--config", default="analysis_pipeline/config.json")
     parser.add_argument("--group1-json", required=True)
     parser.add_argument("--group2-json", required=True)
@@ -756,7 +775,8 @@ def main():
         ],
         "rule_headers": ["구분", "적용기준"],
         "rules": [
-            ["집계 키", "로트번호 + 표준shape (G2·G3·G4 키의 합집합)"],
+            ["집계 키", "로트번호 + 제품 + 표준shape (G2·G3·G4 키의 합집합)"],
+            ["통계제외", "config.excluded_products 의 제품(MY-H53R 등)은 행을 보존하되 Y 로 표시하고 수치 통계·모델에서 제외"],
             ["4그룹완비", "G1·G2·G3·G4 가 모두 연결된 (로트,shape) = Y (연결상태 COMPLETE 와 동일)"],
             ["혼련(G1)", "로트 단위로 합산(다설비는 원본행수 가중평균) 후 각 shape 행에 반영. 바인더온도·원료투입소요·액상투입소요는 stats 블록에서 유효행수 가중평균"],
             ["혼련 응답변수", "총혼련시간·혼련물온도는 공정 결과(계절·바인더 점도에 좌우). 조절 노브 아님. 조절 가능: 바인더온도"],

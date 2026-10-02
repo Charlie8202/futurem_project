@@ -1,7 +1,7 @@
 """공정 시점(혼련시작 / 성형 작업일자)을 정시로 내림해 기상에 연결하고 로트 단위로 집계.
 
 - Group 1: 로트 + 혼련설비 (복수 로트 행은 각 로트 토큰에 연결)
-- Group 2: 로트 + 설비코드 + 표준shape (shape 은 --group2-json 의 mapping 사용)
+- Group 2: 로트 + 설비코드 + 제품 + 표준shape (제품·shape 은 --group2-json 의 mapping 사용)
 
 온도·습도는 평균·최소·최대·범위, 나머지는 평균. 미매칭 건수·사유 기록.
 
@@ -132,40 +132,44 @@ def link_group1(cfg, weather_by_hour, log=print):
     return header, out_rows, report
 
 
-def link_group2(cfg, weather_by_hour, shape_by_code, log=print):
+def link_group2(cfg, weather_by_hour, shape_by_code, product_by_code=None, log=print):
     schema = core_config.load_schema("group2")
-    table = core_sources.load_source(core_config.source_files(cfg, "group2"), schema, log=log)[0]
-    c_lot = table.index("lot")
-    c_equip = table.index("equipment")
-    c_code = table.index("code")
-    c_time = table.index("time")
-    groups = defaultdict(list)          # (lot, equip, shape) -> [weather record]
+    tables = core_sources.load_source(core_config.source_files(cfg, "group2"), schema, log=log)
+    product_by_code = product_by_code or {}
+    groups = defaultdict(list)          # (lot, equip, product, shape) -> [weather record]
     matched = missing_time = missing_hour = rows = 0
     unmatched_samples = []
-    for excel_row, row in table.iter_rows():
-        lot = norm(row[c_lot])
-        if not lot:
-            continue
-        rows += 1
-        when = to_dt(row[c_time])
-        if when is None:
-            missing_time += 1
-            continue
-        wx = weather_by_hour.get(floor_hour(when))
-        if wx is None:
-            missing_hour += 1
-            if len(unmatched_samples) < 10:
-                unmatched_samples.append([table.file, excel_row, when.strftime("%Y-%m-%d %H:%M")])
-            continue
-        matched += 1
-        shape = shape_by_code.get(norm(row[c_code]), "")
-        groups[(lot, norm(row[c_equip]), shape)].append(wx)
+    for table in tables:
+        c_lot = table.index("lot")
+        c_equip = table.index("equipment")
+        c_code = table.index("code")
+        c_time = table.index("time")
+        for excel_row, row in table.iter_rows():
+            lot = norm(row[c_lot])
+            if not lot:
+                continue
+            rows += 1
+            when = to_dt(row[c_time])
+            if when is None:
+                missing_time += 1
+                continue
+            wx = weather_by_hour.get(floor_hour(when))
+            if wx is None:
+                missing_hour += 1
+                if len(unmatched_samples) < 10:
+                    unmatched_samples.append([table.file, excel_row, when.strftime("%Y-%m-%d %H:%M")])
+                continue
+            matched += 1
+            code = norm(row[c_code])
+            shape = shape_by_code.get(code, "")
+            product = product_by_code.get(code, "")
+            groups[(lot, norm(row[c_equip]), product, shape)].append(wx)
 
-    header = ["로트번호", "설비코드", "표준shape", "매칭성형샷수"] + AGG_KEYS
+    header = ["로트번호", "설비코드", "제품", "표준shape", "매칭성형샷수"] + AGG_KEYS
     out_rows = []
-    for (lot, equip, shape), recs in sorted(groups.items()):
+    for (lot, equip, product, shape), recs in sorted(groups.items()):
         agg = _agg(recs)
-        out_rows.append([lot, equip, shape, len(recs)] + [agg[k] for k in AGG_KEYS])
+        out_rows.append([lot, equip, product, shape, len(recs)] + [agg[k] for k in AGG_KEYS])
     report = {
         "연결행수": rows, "매칭": matched, "시각공란": missing_time, "기상시간없음": missing_hour,
         "매칭율": round(matched / rows, 6) if rows else None,
@@ -200,9 +204,11 @@ def main():
 
     g2_data = json.loads(Path(args.group2_json).read_text(encoding="utf-8"))
     shape_by_code = {row[0]: row[4] for row in g2_data["mapping"]}
+    product_by_code = {row[0]: row[1] for row in g2_data["mapping"]}
 
     g1_header, g1_rows, g1_report = link_group1(cfg, weather_by_hour, log=lambda m: print("경고:", m))
-    g2_header, g2_rows, g2_report = link_group2(cfg, weather_by_hour, shape_by_code, log=lambda m: print("경고:", m))
+    g2_header, g2_rows, g2_report = link_group2(cfg, weather_by_hour, shape_by_code,
+                                                product_by_code, log=lambda m: print("경고:", m))
 
     wx_times = sorted(weather_by_hour)
     coverage = {
@@ -216,13 +222,14 @@ def main():
         "coverage": coverage,
         "field_labels": {f: FIELD_LABELS[f] for f in FIELDS},
         "g2_shape_by_code": shape_by_code,
+        "g2_product_by_code": product_by_code,
         "g1_weather_headers": g1_header, "g1_weather": g1_rows,
         "g2_weather_headers": g2_header, "g2_weather": g2_rows,
         "rules": [
             ["지점", f"기상청 {weather_report.get('station')} (config.weather_station)"],
             ["매칭", "공정 시각을 정시로 내림해 그 시각 관측값에 연결"],
             ["Group 1", "혼련시작시각 기준, 복수 로트 행은 각 로트 토큰에 연결"],
-            ["Group 2", "성형 작업일자(샷 단위) 기준, 로트+설비코드+표준shape 로 집계"],
+            ["Group 2", "성형 작업일자(샷 단위) 기준, 로트+설비코드+제품+표준shape 로 집계"],
             ["집계", "기온·습도는 평균·최소·최대·범위, 그 외는 평균"],
             ["출처", "기상청 지점값 → data_source=ESTIMATED. G3/G4 기록 온습도(MEASURED)와 병기 예정"],
         ],

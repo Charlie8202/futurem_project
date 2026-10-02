@@ -97,7 +97,7 @@ def build_snapshot(cfg: dict) -> dict:
         g2, _ = lf.load_group2(cfg)
         g3 = lf.load_inspections(cfg, "group3", "sample_time")
         g4 = lf.load_inspections(cfg, "group4", "sample_date")
-        rows, mapping, unclear = lf.build_mapping(g2, g3, g4)
+        rows, mapping, unclear = lf.build_mapping(cfg, g2, g3, g4)
         shapes = sorted({v["shape"] for v in mapping.values() if v["shape"]})
         unclear_codes = sorted(c for c, v in mapping.items() if v["status"] == "확인 필요")
         g2["_shape"] = g2["_code"].map(lambda x: mapping.get(x, {}).get("shape", ""))
