@@ -108,6 +108,10 @@ def load_group3(cfg):
             records.append({
                 "file": table.file, "excel_row": excel_row, "lot": lot,
                 "material": material, "product": product, "shape": shape,
+                # 성형기·공장: 이 원본에는 B5·B6·B7 이 함께 들어 있다(B7 은 약 40%).
+                # 로트가 공장 간에 섞이지는 않으므로 로트 단위 집계는 안전하다.
+                "molder": text(row[col["molder"]]) if "molder" in col else "",
+                "plant": core_products.plant_of(text(row[col["molder"]])) if "molder" in col else "",
                 "green_density": number(row[col["green_density"]]),
                 "green_volume": number(row[col["green_volume"]]),
                 "unit_weight": number(row[col["unit_weight"]]),
@@ -143,8 +147,12 @@ def aggregate(records):
         mixt = env_block([r["mix_temp"] for r in group])
         samples = [r["sample_time"] for r in group if r["sample_time"]]
         rounds = [r["round"] for r in group if r["round"] is not None]
+        plants = sorted({r["plant"] for r in group if r.get("plant")})
+        molders = sorted({r["molder"] for r in group if r.get("molder")})
         summary.append([
             lot, product, shape,
+            " | ".join(plants) if plants else "",
+            " | ".join(molders) if molders else "",
             " | ".join(sorted({r["material"] for r in group})),
             " | ".join(sorted({r["recipe_code"] for r in group if r["recipe_code"]})),
             len(group), pass_n, fail_n,
@@ -186,7 +194,7 @@ def main():
 
     data = {
         "summary_headers": [
-            "로트번호", "제품", "표준shape", "G3자재코드", "G3배합코드",
+            "로트번호", "제품", "표준shape", "공장", "성형기", "G3자재코드", "G3배합코드",
             "G3검사행수", "합격건수", "불합격건수", "불합격비율", "평가_건수", "검사유형",
             "최대차수", "차수종류수",
             "소지비중_유효행수", "소지비중_평균", "소지비중_표준편차", "소지비중_최소",
@@ -203,6 +211,7 @@ def main():
         "rule_headers": ["구분", "적용기준"],
         "rules": [
             ["집계 키", "생산 LotNo. + 제품 + 표준shape (자재코드 <제품>_<shape>)"],
+            ["공장", "성형기명 앞머리(B5·B6·B7)로 판별. 이 원본에는 3개 공장이 함께 들어 있다(B7 약 40%). 한 로트가 두 공장에 걸친 사례는 없어 로트 단위 집계는 안전하다. 규격은 공장별로 다르지 않다(2026-10-07 사용자 확인)"],
             ["소지비중", "Green Density. 원본 값 보존, 평균·표준편차·최소·중앙값·P95·최대"],
             ["공장 온도·습도", "성형 시점 기록값(MEASURED). 결측 시 통합 단계에서 기상청 값으로 보완"],
             ["평가", "불량률로 해석하지 않고 검사 기록 건수·비율(합격/불합격)로 표시"],

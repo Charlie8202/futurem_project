@@ -20,6 +20,7 @@ from data_access import (
     load_manifest,
     load_model_artifacts,
     load_model_results,
+    load_knead_wait,
     load_quality_specs,
     read_source_hashes,
     run_paths,
@@ -29,14 +30,18 @@ st.set_page_config(page_title="내화물 제조 AI 품질분석", layout="wide",
 
 QUALITY_VARS = [
     "혼련물온도_평균", "총혼련시간_평균초", "Mixer모터전류_평균",
+    # 혼련물 입도 — 충진깊이 설명력 상위(0.300mm↓ +0.45 / 0.075mm↓ -0.37)
+    "혼련입도_0.300mm이하_평균", "혼련입도_0.075mm이하_평균",
     "고압측정_평균", "진공도_평균", "성형시간_평균",
+    # 충진깊이와 그 형상 보정값 — 혼련 상태를 성형 단계에서 바로 비추는 지표
+    "충진깊이_평균", "충진비율",
     "공장온도_종합", "공장습도_종합",
     "소지비중_평균", "부피비중_평균", "기공률_평균", "압축강도_평균",
 ]
 STATE_LABELS = ["COMPLETE", "PARTIAL", "MINIMAL"]
 
 # 품질 Trend 분리 기준 후보 (존재하는 컬럼만 쓴다)
-SPLIT_CANDIDATES = ["배합", "제품", "바인더유형", "표준shape", "G2설비코드"]
+SPLIT_CANDIDATES = ["배합", "제품", "공장", "바인더유형", "표준shape", "G2설비코드"]
 MAX_TREND_SERIES = 12  # 계열이 이보다 많으면 읽기 어렵다는 안내만 (제한하지는 않는다)
 
 # 규격 3계층 (quality_specs.json). 최종 합격 판정 = G4 후공정 검사만.
@@ -117,6 +122,11 @@ def _manifest():
 @st.cache_data
 def _models():
     return load_model_results()
+
+
+@st.cache_data(show_spinner="혼련 대기시간 불러오는 중…")
+def _knead_wait():
+    return load_knead_wait()
 
 
 @st.cache_data
@@ -250,7 +260,19 @@ with st.sidebar:
             help="근거가 확실하지 않아 '확인필요'로 남긴 제품. 행은 보존하되 수치 통계에서 제외합니다.",
         )
 
+    # 공장(B5·B6·B7): 성형검사 원본에 3개 공장이 함께 들어 있다(B7 약 40%).
+    # 성형 모니터링은 B7 전용이라 충진깊이·성형치수가 있는 로트는 모두 B7 이다.
+    plants = sorted(p for p in df["공장"].dropna().unique().tolist() if p) if "공장" in df else []
+    sel_plant = "(전체)"
+    if len(plants) > 1:
+        sel_plant = st.selectbox(
+            "공장", ["(전체)"] + plants,
+            help="G3 성형기명으로 판별. 한 로트가 두 공장에 걸친 사례는 없습니다. "
+                 "충진깊이·성형치수는 B7 에만 기록됩니다(모니터링이 B7 전용).")
+
     shape_pool = df if sel_product == "(전체)" else df[df["제품"] == sel_product]
+    if sel_plant != "(전체)":
+        shape_pool = shape_pool[shape_pool["공장"] == sel_plant]
     valid_dates = shape_pool["_생산시각"].dropna()
     dmin = valid_dates.min().date() if not valid_dates.empty else None
     dmax = valid_dates.max().date() if not valid_dates.empty else None
@@ -295,6 +317,8 @@ if sel_product != "(전체)":
 elif hide_excluded and "통계제외" in f:
     # 전체 보기에서도 '확인필요' 제품은 기본 제외 (수치 통계 오염 방지)
     f = f[f["통계제외"] != "Y"]
+if sel_plant != "(전체)":
+    f = f[f["공장"] == sel_plant]
 if date_range and isinstance(date_range, (list, tuple)) and len(date_range) == 2 and date_range[0]:
     lo, hi = pd.Timestamp(date_range[0]), pd.Timestamp(date_range[1]) + pd.Timedelta(days=1)
     f = f[(f["_생산시각"].isna()) | ((f["_생산시각"] >= lo) & (f["_생산시각"] < hi))]
@@ -309,6 +333,105 @@ f = f[f["데이터품질점수"].fillna(0) >= min_quality]
 
 def _mean(col):
     return f[col].dropna().mean() if col in f else None
+
+
+# 상관 분석에서 형상·설비 효과를 제거할 때 쓰는 그룹 키.
+# 충진깊이는 형상에 따라 62~291 로 4.7배 차이나므로, 형상을 섞은 상관은
+# "무엇을 만들었는지"가 만든 값이 된다(깊이↔압축강도가 -0.08 로 부호까지 뒤집힘).
+# 같은 형상·설비 안에서의 편차만 보면 공정 변동끼리의 관계가 드러난다(+0.34).
+# 공장(B5·B6·B7)도 넣는다 — 소지비중 적합률이 공장별로 50~62% 로 갈려
+# 공장을 섞으면 설비 능력 차이가 상관에 실린다. 규격 자체는 공장별로 같다.
+GROUP_KEYS = [k for k in ("공장", "표준shape", "G2설비코드") if k in df.columns]
+MIN_GROUP_N = 5  # 이보다 작은 그룹은 편차가 불안정해 제외
+
+
+def _group_demean(frame, cols, min_n=MIN_GROUP_N):
+    """형상·설비 그룹 평균을 뺀 편차 프레임. (편차프레임, 사용행수, 그룹수) 반환."""
+    keys = [k for k in GROUP_KEYS if k in frame.columns]
+    if not keys:
+        return frame[cols].copy(), len(frame), 0
+    sub = frame.dropna(subset=keys).copy()
+    size = sub.groupby(keys)[keys[0]].transform("size")
+    sub = sub[size >= min_n]
+    if sub.empty:
+        return sub[cols].copy(), 0, 0
+    out = pd.DataFrame(index=sub.index)
+    for c in cols:
+        out[c] = sub[c] - sub.groupby(keys)[c].transform("mean")
+    return out, len(sub), int(sub.groupby(keys).ngroups)
+
+
+def _knead_wait_block(key: str, compact: bool = False):
+    """혼련물 대기시간 → 충진깊이 블록 (대시보드·통계분석 공용).
+
+    별도 산출물(타 단위)을 읽어 그린다. Dataset 에는 없는 지표다 —
+    대기시간 변동의 35% 가 로트 안에서 생기고 관계도 로트 내에서만 나타나
+    로트 평균으로 누르면 사라지기 때문이다.
+    """
+    wait = _knead_wait()
+    if not wait or not wait.get("shots"):
+        st.caption("혼련 대기시간 산출물이 없습니다. `run_pipeline.py` 를 실행하세요.")
+        return
+    h = {n: i for i, n in enumerate(wait["shot_headers"])}
+    sc = wait.get("scope", {})
+
+    # 사이드바 필터(제품·공장·shape)를 타 단위에도 적용한다
+    lots = set(f["로트번호"].astype(str)) if "로트번호" in f.columns else None
+    rows = [r for r in wait["shots"] if r[h["혼련물나이h"]] <= 24
+            and (lots is None or str(r[h["로트번호"]]) in lots)]
+    if len(rows) < 100:
+        st.caption(f"현재 필터에 해당하는 타가 {len(rows):,}개로 적어 표시하지 않습니다. "
+                   "사이드바 필터를 넓혀 주세요.")
+        return
+
+    sw = pd.DataFrame(rows, columns=wait["shot_headers"])
+    # 그룹(로트+설비+shape) 평균 대비 편차 — 형상·설비 차이를 제거
+    gk = ["로트번호", "설비코드", "표준shape"]
+    sw["깊이편차"] = sw["충진깊이"] - sw.groupby(gk)["충진깊이"].transform("mean")
+    labels = ["≤30분", "30-60분", "1-2h", "2-3h", "3-4h", "4-6h", "6-24h"]
+    sw["구간"] = pd.cut(sw["혼련물나이h"], [0, .5, 1, 2, 3, 4, 6, 24],
+                      labels=labels, include_lowest=True)
+
+    # 바인더유형은 Dataset 에만 있으므로 로트로 붙인다
+    if "바인더유형" in f.columns:
+        bmap = f.drop_duplicates("로트번호").set_index("로트번호")["바인더유형"]
+        sw["바인더유형"] = sw["로트번호"].astype(str).map(bmap)
+    else:
+        sw["바인더유형"] = "(미상)"
+
+    opts = [b for b in ["일액형", "이액형"] if (sw["바인더유형"] == b).sum() >= 100]
+    pick = st.selectbox("바인더유형", ["(전체)"] + opts, key=f"{key}_binder",
+                        help="일액형(액상 1종)은 대기 중 마르기 쉽고, 이액형(액상+파우더)은 "
+                             "파우더가 수분을 잡아 둔감합니다. 데이터도 그렇게 갈립니다.")
+    view = sw if pick == "(전체)" else sw[sw["바인더유형"] == pick]
+
+    agg = (view.groupby("구간", observed=True)
+           .agg(타수=("깊이편차", "size"), 깊이편차=("깊이편차", "mean")).reset_index())
+    agg["비율%"] = (agg["타수"] / len(view) * 100).round(1)
+    if agg.empty:
+        st.caption("구간별 집계를 만들 데이터가 없습니다.")
+        return
+
+    r = view["혼련물나이h"].corr(view["깊이편차"])
+    st.altair_chart(
+        alt.Chart(agg).mark_bar().encode(
+            x=alt.X("구간:N", title=None, sort=labels,
+                    axis=alt.Axis(labelAngle=-30, labelLimit=0)),
+            y=alt.Y("깊이편차:Q", title="충진깊이 편차 (그룹 평균 대비)"),
+            color=alt.Color("깊이편차:Q", scale=alt.Scale(scheme="redblue", domainMid=0),
+                            legend=None),
+            tooltip=["구간", "타수", "비율%", alt.Tooltip("깊이편차:Q", format=".3f")],
+        ).properties(height=200 if compact else 260), use_container_width=True)
+
+    st.caption(f"타 {len(view):,}개 · 상관 r = {r:+.3f} · "
+               f"산출 로트 {sc.get('산출가능_로트', '?')}/{sc.get('로트_전체', '?')}"
+               f" ({sc.get('산출가능_로트', 0) / max(sc.get('로트_전체', 1), 1) * 100:.0f}%)")
+    if not compact:
+        st.caption("**FIFO 추정값** — 혼련 배출 순서대로 쓴다고 보고 타별 혼련물 나이를 계산했습니다. "
+                   f"수량이 맞지 않는 로트는 산출하지 않고, 24h 초과 {sc.get('24h초과_타', 0):,}타는 "
+                   "통계에서 제외했습니다. 일액형에서만 2시간 초과 시 깊이 감소가 보이며, "
+                   "**최종 물성 불량과의 관계는 확인되지 않았습니다**. "
+                   "로트 간 깊이 차이의 대부분은 대기시간이 아니라 혼련물 상태가 결정합니다.")
 
 
 def _trend_label(c):
@@ -673,9 +796,15 @@ def render_dashboard():
                     tooltip=["var1", "var2", alt.Tooltip("corr:Q", format=".2f")],
                 ).properties(width=alt.Step(cell), height=alt.Step(cell)), width="content",
             )
-            st.caption(f"Pearson 상관 · 변수 {len(order)}개. 값이 5개 미만인 변수는 제외.")
+            st.caption(f"Pearson 상관 · 변수 {len(order)}개 · 전체 {len(f):,}행(형상 혼재). "
+                       "형상별 크기 차이가 큰 변수는 **통계 분석** 화면에서 "
+                       "'형상·설비 효과 제거'를 켜고 보세요.")
         else:
             st.caption("상관 분석에 필요한 변수 데이터가 부족합니다 (필터 확인).")
+
+        st.markdown("##### 혼련 대기시간 → 충진깊이 &nbsp; <small>(FIFO 추정 · 타 단위)</small>",
+                    unsafe_allow_html=True)
+        _knead_wait_block("dash", compact=True)
 
     with i_col:
         st.markdown("#### 변수 중요도")
@@ -814,13 +943,14 @@ def render_lot_query():
     row = cand.head(300).iloc[labels.index(pick)]
 
     st.divider()
-    h1, h2, h3, h4, h5, h6 = st.columns(6)
+    h1, h2, h3, h4, h5, h6, h7 = st.columns(7)
     h1.metric("로트번호", str(row["로트번호"]))
     h2.metric("제품", str(row["제품"]) if "제품" in row else "—")
-    h3.metric("Shape", str(row["표준shape"]))
-    h4.metric("배합", str(row["배합"]) or "—")
-    h5.metric("연결상태", str(row["연결상태"]))
-    h6.metric("데이터 품질 점수", _fmt(row["데이터품질점수"], 1))
+    h3.metric("공장", str(row["공장"]) if "공장" in row and row["공장"] else "—")
+    h4.metric("Shape", str(row["표준shape"]))
+    h5.metric("배합", str(row["배합"]) or "—")
+    h6.metric("연결상태", str(row["연결상태"]))
+    h7.metric("데이터 품질 점수", _fmt(row["데이터품질점수"], 1))
 
     g1, g2, g3, g4 = (str(row[c]) for c in ["G1연결", "G2연결", "G3연결", "G4연결"])
     binder = str(row["바인더유형"]) if "바인더유형" in df.columns and row.get("바인더유형") else "—"
@@ -1011,7 +1141,7 @@ def render_stats():
                           index=num_cols.index("혼련물온도_평균") if "혼련물온도_평균" in num_cols else 0)
         yv = st.selectbox("Y 축", num_cols, key="sy",
                           index=num_cols.index("소지비중_평균") if "소지비중_평균" in num_cols else min(1, len(num_cols) - 1))
-        cv = st.selectbox("색 구분", ["(없음)", "제품", "연결상태", "표준shape", "배합", "바인더유형"], key="sc")
+        cv = st.selectbox("색 구분", ["(없음)", "제품", "공장", "연결상태", "표준shape", "배합", "바인더유형"], key="sc")
         sub = f[[xv, yv] + ([] if cv == "(없음)" else [cv])].dropna()
         if not sub.empty:
             enc = dict(x=alt.X(f"{xv}:Q", scale=alt.Scale(zero=False)),
@@ -1021,15 +1151,33 @@ def render_stats():
             st.altair_chart(alt.Chart(sub).mark_circle(opacity=0.5).encode(**enc).properties(height=260),
                             use_container_width=True)
             if len(sub) >= 3:
-                st.caption(f"Pearson r = {sub[xv].corr(sub[yv]):.3f} · n={len(sub)}")
+                line = f"Pearson r = {sub[xv].corr(sub[yv]):.3f} · n={len(sub)}"
+                if xv != yv:
+                    dv, n_used, n_grp = _group_demean(f[[xv, yv] + GROUP_KEYS].dropna(
+                        subset=[xv, yv]), [xv, yv])
+                    if len(dv) >= 30:
+                        line += (f"  |  공장·형상·설비 효과 제거 r = {dv[xv].corr(dv[yv]):.3f}"
+                                 f" (n={n_used:,}, 그룹 {n_grp})")
+                st.caption(line)
 
     st.divider()
     st.markdown("#### 변수 상관관계 Heatmap")
     present = [c for c in QUALITY_VARS if c in num_cols and f[c].notna().sum() >= 5]
     corr_sel = st.multiselect("상관 변수", num_cols, default=present)
     present = [c for c in corr_sel if f[c].notna().sum() >= 5]
+    demean = st.checkbox(
+        "공장·형상·설비 효과 제거 (그룹 내 편차 기준)", value=False, key="corr_demean",
+        help="끄면 전체 로트를 그대로 비교합니다. 충진깊이·소지부피처럼 형상에 따라 크게 "
+             "다른 값은 '무엇을 만들었는지'가 상관을 만들어 부호까지 뒤집힐 수 있습니다. "
+             f"켜면 같은 공장·형상·설비(로트 {MIN_GROUP_N}건 이상) 안에서의 편차로 계산해 "
+             "공정 변동끼리의 관계만 봅니다.")
     if len(present) >= 3:
-        corr = f[present].corr(numeric_only=True)
+        if demean:
+            src, n_used, n_grp = _group_demean(f, present)
+            note = f"공장·형상·설비 효과 제거 · {n_used:,}행 / 그룹 {n_grp}개"
+        else:
+            src, note = f[present], f"전체 {len(f):,}행 (공장·형상 혼재)"
+        corr = src[present].corr(numeric_only=True)
         cm = corr.reset_index().melt("index", var_name="var2", value_name="corr")
         cm.columns = ["var1", "var2", "corr"]
         short = {c: c.replace("_평균", "").replace("_종합", "") for c in present}
@@ -1048,14 +1196,23 @@ def render_stats():
                 color=alt.Color("corr:Q", scale=alt.Scale(scheme="redblue", domain=[-1, 1])),
                 tooltip=["var1", "var2", alt.Tooltip("corr:Q", format=".2f")],
             ).properties(width=alt.Step(cell), height=alt.Step(cell)), width="content")
-        st.caption(f"Pearson 상관 · 변수 {len(order)}개. 값이 5개 미만인 변수는 제외.")
+        st.caption(f"Pearson 상관 · 변수 {len(order)}개 · {note}. 값이 5개 미만인 변수는 제외.")
+        if not demean:
+            st.caption("⚠ 공장(B5·B6·B7)·형상이 섞여 있습니다. 충진깊이처럼 형상별 차이가 큰 변수, "
+                       "소지비중처럼 공장별 적합률이 갈리는 변수는 위 체크박스를 켜거나 "
+                       "사이드바에서 공장·Shape 을 좁혀 보세요.")
     else:
         st.caption("상관 분석에 필요한 변수 데이터가 부족합니다.")
 
     st.divider()
+    st.markdown("#### 혼련 대기시간 → 충진깊이 &nbsp; <small>(FIFO 추정 · 타 단위 별도 산출물)</small>",
+                unsafe_allow_html=True)
+    _knead_wait_block("stat")
+
+    st.divider()
     st.markdown("#### 그룹별 비교")
     g1, g2 = st.columns(2)
-    by = g1.selectbox("그룹 기준", ["제품", "배합", "바인더유형", "표준shape", "G2설비코드"], key="gb_by")
+    by = g1.selectbox("그룹 기준", ["제품", "공장", "배합", "바인더유형", "표준shape", "G2설비코드"], key="gb_by")
     metric = g2.selectbox("지표", [c for c in num_cols], key="gb_metric",
                           index=num_cols.index("소지비중_평균") if "소지비중_평균" in num_cols else 0)
     grp = (f.dropna(subset=[metric]).groupby(by)[metric]
@@ -1273,8 +1430,8 @@ CAUSE_VARS = {
         "원료투입_소요시간_평균", "액상투입_소요시간_평균",
     ],
     "성형 (G2)": [
-        "고압측정_평균", "진공도_평균", "성형치수_평균", "충진깊이_평균", "성형시간_평균",
-        "NG구분기록률", "전체0행수", "소지부피_평균",
+        "고압측정_평균", "진공도_평균", "성형치수_평균", "충진깊이_평균", "충진비율",
+        "성형시간_평균", "NG구분기록률", "전체0행수", "소지부피_평균",
     ],
     "혼련물 입도 (PSD)": [
         "혼련입도_3.35mm이상_평균", "혼련입도_2.80mm이상_평균", "혼련입도_1.00mm이상_평균",
@@ -1848,6 +2005,11 @@ def render_defect():
     st.write(f"적합 **{n_ok:,}** · {bad_label} **{n_bad:,}**")
     if n_ok >= min_n and n_bad >= min_n:
         smd = _smd_table(fx, ok_mask, bad_mask, ALL_CAUSE_VARS, min_n=min_n)
+        if "충진깊이_평균" in fx.columns:
+            st.caption("충진깊이·충진비율은 형상을 고정해도 불량 로트가 평균보다 낮습니다"
+                       "(같은 공장·shape 안에서 깊이 편차 불량 −6.6 vs 적합 +0.6). "
+                       "혼련 대기시간은 최종 불량과의 관계가 확인되지 않아 이 비교에 넣지 않았습니다"
+                       "(대기 구간별 불량률 2.6~3.4% 로 평탄).")
         if not smd.empty:
             chart = smd.head(15).copy()
             chart["변수라벨"] = chart["변수"].map(_short)

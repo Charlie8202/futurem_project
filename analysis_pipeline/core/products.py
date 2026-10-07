@@ -120,6 +120,17 @@ def is_excluded(cfg: dict, product: str) -> bool:
     return product in set(excluded_products(cfg))
 
 
+# 설비명에서 공장을 뽑는다. 예) "B7 성형 #4 3600T VOP(Laeis)" → "B7",
+# "B6성형 3600 VOP" → "B6" (공백 유무가 섞여 있다).
+_PLANT = re.compile(r"^\s*(B\d)")
+
+
+def plant_of(equipment_name: str) -> str:
+    """성형기·설비명 → 공장 코드(B5·B6·B7). 못 읽으면 ""."""
+    m = _PLANT.match(str(equipment_name or ""))
+    return m.group(1) if m else ""
+
+
 def resolve_specs(spec_doc: dict, product: str) -> dict:
     """제품에 적용할 품질 규격. 규격이 확정되지 않은 제품은 {}.
 

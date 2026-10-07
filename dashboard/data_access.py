@@ -44,6 +44,21 @@ def load_manifest() -> dict:
     return {}
 
 
+def load_knead_wait() -> dict:
+    """혼련물 대기시간 타 단위 산출물 (별도 산출물, Dataset 미포함).
+
+    대기시간 변동의 35% 가 로트 안에서 생기고 충진깊이와의 관계도 로트 내에서만
+    나타나므로 통합 Dataset 에 넣지 않고 따로 낸다. 없으면 {}.
+    """
+    run = _current_run()
+    if run:
+        fp = run / "knead_wait" / "shot_wait.json"
+        if fp.exists():
+            return json.loads(fp.read_text(encoding="utf-8"))
+    hits = sorted((PROJECT / "outputs").glob("run_*/knead_wait/shot_wait.json"))
+    return json.loads(hits[-1].read_text(encoding="utf-8")) if hits else {}
+
+
 def load_quality_specs() -> dict:
     """analysis_pipeline/quality_specs.json — 확정 규격(min/max) + 미확정 목록."""
     fp = PROJECT / "analysis_pipeline" / "quality_specs.json"
@@ -154,6 +169,16 @@ def load_dataset() -> tuple[pd.DataFrame, dict]:
     df["_생산시각"] = df["생산시작"]
     df["_생산시각"] = df["_생산시각"].fillna(df["혼련최초시작"]).fillna(df["G3최초채취"])
     df["_월"] = df["_생산시각"].dt.to_period("M").astype(str).replace("NaT", pd.NA)
+
+    # 충진비율 = 충진깊이 / 성형치수 (파생, 원본 미변경).
+    # 충진깊이는 형상에 따라 62~291 로 4.7배 차이나서 형상을 섞으면 상관이 왜곡된다
+    # (압축강도와 -0.08 로 부호가 뒤집힘). 치수로 나누면 그 교란이 줄어 +0.15 가 된다.
+    # 형상 차이를 완전히 없애지는 못한다(형상 간 CV 22.3% → 15.1%).
+    if "충진깊이_평균" in df.columns and "성형치수_평균" in df.columns:
+        denom = df["성형치수_평균"].where(df["성형치수_평균"] > 0)
+        df["충진비율"] = df["충진깊이_평균"] / denom
+        if "충진비율" not in numeric_cols:
+            numeric_cols.append("충진비율")
 
     meta = {
         "path": str(path),

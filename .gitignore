@@ -6,6 +6,9 @@ analysis_pipeline/node_modules
 outputs/run_*/
 outputs/current.txt
 *.xlsx.inspect.ndjson
+# 분석 중간 결과 덤프 (원본 사본 — 커밋하지 않는다. 필요하면 원본에서 재생성)
+*_tmp.pkl
+*.pkl
 ~$*
 .streamlit/
 dashboard/__pycache__/

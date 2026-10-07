@@ -264,6 +264,22 @@ def main():
         if r.returncode != 0:
             man.save(); raise SystemExit(1)
 
+    # 5a-2. 혼련물 대기시간 (타 단위 별도 산출물) -------------------------
+    # 대기시간 변동의 35% 가 로트 안에서 생기고 충진깊이와의 관계도 로트 내에서만
+    # 나타난다. 로트 평균으로 누르면 사라지므로 Dataset 에 넣지 않고 따로 낸다.
+    wait_json = run_dir / "knead_wait" / "shot_wait.json"
+    r = run([PY, "-m", "analysis_pipeline.knead_wait_pipeline", "--config", args.config,
+             "--output-json", str(wait_json)], "혼련물 대기시간 타 단위 산출")
+    man.step("knead-wait-build", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+    if r.returncode != 0:
+        man.save(); raise SystemExit(1)
+
+    r = run([PY, "-m", "analysis_pipeline.verify_knead_wait", "--config", args.config,
+             "--input-json", str(wait_json)], "혼련물 대기시간 독립 재현 검증")
+    man.step("knead-wait-verify", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+    if r.returncode != 0:
+        man.save(); raise SystemExit(1)
+
     # 5b. 예측 모델 -------------------------------------------------------
     model_json = run_dir / "models" / "model_results.json"
     have_sklearn = False
