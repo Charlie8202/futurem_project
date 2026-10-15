@@ -40,9 +40,23 @@ QUALITY_VARS = [
 ]
 STATE_LABELS = ["COMPLETE", "PARTIAL", "MINIMAL"]
 
+# 원료(CFMG) 변수 안내 — 로트 추적이 아니라 시간창 추정 연결이다.
+# 같은 날짜 생산 로트는 같은 값을 가지므로 로트 간 품질 차이를 설명하지 못한다.
+MAT_PROXY_NOTE = (
+    "⚠ **원료 물성(부피비중·기공율·흡수율)은 추정 연결입니다.** "
+    "혼련 시각 t 기준 [t−90일, t−30일) 창의 입고 성적을 등급별 BOM 비율로 "
+    "가중평균한 값으로, 같은 날짜에 생산된 로트는 같은 값을 갖습니다. "
+    "실제 투입 원료 로트를 추적한 것이 아닙니다."
+)
+
+# 공장 필터 기본값. 성형 모니터링이 B7 전용이라 충진깊이·성형치수가 B7 에만 있고,
+# 4그룹 연결성도 가장 좋다. 없으면 (전체)로 떨어진다.
+DEFAULT_PLANT = "B7"
+
 # 품질 Trend 분리 기준 후보 (존재하는 컬럼만 쓴다)
 SPLIT_CANDIDATES = ["배합", "제품", "공장", "바인더유형", "표준shape", "G2설비코드"]
 MAX_TREND_SERIES = 12  # 계열이 이보다 많으면 읽기 어렵다는 안내만 (제한하지는 않는다)
+GROUP_TOP_N = 10       # 그룹별 비교 막대차트에 표시할 상위 그룹 수 (표에는 전체 남김)
 
 # 규격 3계층 (quality_specs.json). 최종 합격 판정 = G4 후공정 검사만.
 # 소지비중(G3 성형검사)·혼련입도는 중간 검수 관문이며 최종 판정이 아니다.
@@ -262,17 +276,22 @@ with st.sidebar:
 
     # 공장(B5·B6·B7): 성형검사 원본에 3개 공장이 함께 들어 있다(B7 약 40%).
     # 성형 모니터링은 B7 전용이라 충진깊이·성형치수가 있는 로트는 모두 B7 이다.
+    # 그래서 기본값을 B7 로 둔다 — 4그룹 연결성이 가장 좋고 분석 가능 지표가 가장 많다.
+    # Shape·Recipe 처럼 여러 공장을 골라 비교할 수 있게 다중 선택으로 둔다.
     plants = sorted(p for p in df["공장"].dropna().unique().tolist() if p) if "공장" in df else []
-    sel_plant = "(전체)"
+    sel_plants = []
     if len(plants) > 1:
-        sel_plant = st.selectbox(
-            "공장", ["(전체)"] + plants,
-            help="G3 성형기명으로 판별. 한 로트가 두 공장에 걸친 사례는 없습니다. "
+        default_plants = [DEFAULT_PLANT] if DEFAULT_PLANT in plants else []
+        sel_plants = st.multiselect(
+            "공장", plants, default=default_plants,
+            help=f"기본 {DEFAULT_PLANT} — 4그룹 연결성이 가장 좋아 분석 가능한 지표가 많습니다. "
+                 "여러 공장을 고르거나 전부 비우면(= 전체) 함께 봅니다. G3 성형기명으로 판별하며 "
+                 "한 로트가 두 공장에 걸친 사례는 없습니다. "
                  "충진깊이·성형치수는 B7 에만 기록됩니다(모니터링이 B7 전용).")
 
     shape_pool = df if sel_product == "(전체)" else df[df["제품"] == sel_product]
-    if sel_plant != "(전체)":
-        shape_pool = shape_pool[shape_pool["공장"] == sel_plant]
+    if sel_plants:
+        shape_pool = shape_pool[shape_pool["공장"].isin(sel_plants)]
     valid_dates = shape_pool["_생산시각"].dropna()
     dmin = valid_dates.min().date() if not valid_dates.empty else None
     dmax = valid_dates.max().date() if not valid_dates.empty else None
@@ -317,8 +336,8 @@ if sel_product != "(전체)":
 elif hide_excluded and "통계제외" in f:
     # 전체 보기에서도 '확인필요' 제품은 기본 제외 (수치 통계 오염 방지)
     f = f[f["통계제외"] != "Y"]
-if sel_plant != "(전체)":
-    f = f[f["공장"] == sel_plant]
+if sel_plants:
+    f = f[f["공장"].isin(sel_plants)]
 if date_range and isinstance(date_range, (list, tuple)) and len(date_range) == 2 and date_range[0]:
     lo, hi = pd.Timestamp(date_range[0]), pd.Timestamp(date_range[1]) + pd.Timedelta(days=1)
     f = f[(f["_생산시각"].isna()) | ((f["_생산시각"] >= lo) & (f["_생산시각"] < hi))]
@@ -377,7 +396,7 @@ def _knead_wait_block(key: str, compact: bool = False):
 
     # 사이드바 필터(제품·공장·shape)를 타 단위에도 적용한다
     lots = set(f["로트번호"].astype(str)) if "로트번호" in f.columns else None
-    rows = [r for r in wait["shots"] if r[h["혼련물나이h"]] <= 24
+    rows = [r for r in wait["shots"] if r[h["혼련물대기시간h"]] <= 24
             and (lots is None or str(r[h["로트번호"]]) in lots)]
     if len(rows) < 100:
         st.caption(f"현재 필터에 해당하는 타가 {len(rows):,}개로 적어 표시하지 않습니다. "
@@ -389,7 +408,7 @@ def _knead_wait_block(key: str, compact: bool = False):
     gk = ["로트번호", "설비코드", "표준shape"]
     sw["깊이편차"] = sw["충진깊이"] - sw.groupby(gk)["충진깊이"].transform("mean")
     labels = ["≤30분", "30-60분", "1-2h", "2-3h", "3-4h", "4-6h", "6-24h"]
-    sw["구간"] = pd.cut(sw["혼련물나이h"], [0, .5, 1, 2, 3, 4, 6, 24],
+    sw["구간"] = pd.cut(sw["혼련물대기시간h"], [0, .5, 1, 2, 3, 4, 6, 24],
                       labels=labels, include_lowest=True)
 
     # 바인더유형은 Dataset 에만 있으므로 로트로 붙인다
@@ -412,7 +431,7 @@ def _knead_wait_block(key: str, compact: bool = False):
         st.caption("구간별 집계를 만들 데이터가 없습니다.")
         return
 
-    r = view["혼련물나이h"].corr(view["깊이편차"])
+    r = view["혼련물대기시간h"].corr(view["깊이편차"])
     st.altair_chart(
         alt.Chart(agg).mark_bar().encode(
             x=alt.X("구간:N", title=None, sort=labels,
@@ -427,7 +446,7 @@ def _knead_wait_block(key: str, compact: bool = False):
                f"산출 로트 {sc.get('산출가능_로트', '?')}/{sc.get('로트_전체', '?')}"
                f" ({sc.get('산출가능_로트', 0) / max(sc.get('로트_전체', 1), 1) * 100:.0f}%)")
     if not compact:
-        st.caption("**FIFO 추정값** — 혼련 배출 순서대로 쓴다고 보고 타별 혼련물 나이를 계산했습니다. "
+        st.caption("**FIFO 추정값** — 혼련 배출 순서대로 쓴다고 보고 타별 혼련물 대기시간을 계산했습니다. "
                    f"수량이 맞지 않는 로트는 산출하지 않고, 24h 초과 {sc.get('24h초과_타', 0):,}타는 "
                    "통계에서 제외했습니다. 일액형에서만 2시간 초과 시 깊이 감소가 보이며, "
                    "**최종 물성 불량과의 관계는 확인되지 않았습니다**. "
@@ -634,6 +653,8 @@ def kpi_row():
     n = len(f)
     complete_ratio = (f["연결상태"] == "COMPLETE").mean() * 100 if n else 0
     scope_label = "전체 제품" if sel_product == "(전체)" else sel_product
+    if sel_plants:
+        scope_label += " · " + "·".join(sel_plants)
     k1.metric("분석 데이터 건수", f"{n:,} Lot.",
               help=f"필터 적용 결과 ({scope_label}). 전체 Dataset {len(df):,}개")
     k2.metric("COMPLETE 비율", f"{complete_ratio:.1f} %",
@@ -809,6 +830,7 @@ def render_dashboard():
     with i_col:
         st.markdown("#### 변수 중요도")
         st.caption("Permutation Importance (R² 감소분)")
+        st.caption(MAT_PROXY_NOTE)
         mt = models.get("targets", {})
         if mt:
             tsel = st.selectbox("Target", list(mt.keys()), key="imp_target", label_visibility="collapsed")
@@ -818,11 +840,15 @@ def render_dashboard():
             else:
                 imp = pd.DataFrame(tr["feature_importance"], columns=["변수", "중요도", "std"]).head(8)
                 imp["변수"] = imp["변수"].str.replace("_평균", "").str.replace("_종합", "")
+                # 라벨 생략 방지: 높이를 항목 수에 비례시키고 labelOverlap 을 끈다.
+                # 고정 높이에 항목이 많으면 Vega-Lite 가 겹친다고 보고 라벨을 건너뛴다.
                 st.altair_chart(
                     alt.Chart(imp).mark_bar().encode(
-                        x=alt.X("중요도:Q"), y=alt.Y("변수:N", title=None, sort="-x"),
+                        x=alt.X("중요도:Q"),
+                        y=alt.Y("변수:N", title=None, sort="-x",
+                                axis=alt.Axis(labelLimit=0, labelOverlap=False)),
                         tooltip=["변수", alt.Tooltip("중요도:Q", format=".3f")],
-                    ).properties(height=230), use_container_width=True)
+                    ).properties(height=max(230, 30 * len(imp))), use_container_width=True)
                 st.caption(f"{tr['best_model']} · n={tr['n_train']} · CV R²={tr['cv']['R2']:.2f} "
                            f"(±{tr['cv']['R2_std']:.2f})")
         else:
@@ -1211,25 +1237,46 @@ def render_stats():
 
     st.divider()
     st.markdown("#### 그룹별 비교")
-    g1, g2 = st.columns(2)
+    g1, g2, g3, g4 = st.columns([2, 2, 1.4, 1])
     by = g1.selectbox("그룹 기준", ["제품", "공장", "배합", "바인더유형", "표준shape", "G2설비코드"], key="gb_by")
     metric = g2.selectbox("지표", [c for c in num_cols], key="gb_metric",
                           index=num_cols.index("소지비중_평균") if "소지비중_평균" in num_cols else 0)
+    order_by = g3.selectbox("정렬", ["평균 높은 순", "평균 낮은 순", "건수 많은 순"], key="gb_order",
+                            help="표시할 상위 그룹을 고르는 기준입니다. "
+                                 "'건수 많은 순' 은 표본이 충분한 그룹부터 봅니다.")
+    min_n = int(g4.number_input("최소 건수", 1, 50, 3, key="gb_minn",
+                                help="로트가 이보다 적은 그룹은 평균이 불안정해 제외합니다."))
     grp = (f.dropna(subset=[metric]).groupby(by)[metric]
            .agg(["count", "mean", "std", "min", "median", "max"]).reset_index()
            .rename(columns={"count": "건수", "mean": "평균", "std": "표준편차",
                             "min": "최소", "median": "중앙값", "max": "최대"}))
-    grp = grp[grp["건수"] >= 1].sort_values("평균", ascending=False)
-    if not grp.empty:
+    total_groups = len(grp)
+    grp = grp[grp["건수"] >= min_n]
+    # 그룹이 많으면(표준shape 90개·배합 41개) 한 화면에 다 그리면 라벨이 겹친다.
+    # 상위 GROUP_TOP_N 개만 그리고, 아래 표에는 전체를 남긴다.
+    if order_by == "건수 많은 순":
+        ranked = grp.sort_values("건수", ascending=False)
+    else:
+        ranked = grp.sort_values("평균", ascending=(order_by == "평균 낮은 순"))
+    shown = ranked.head(GROUP_TOP_N)
+    if not shown.empty:
         st.altair_chart(
-            alt.Chart(grp).mark_bar().encode(
+            alt.Chart(shown).mark_bar().encode(
                 x=alt.X("평균:Q", title=f"{metric} 평균"),
-                y=alt.Y(f"{by}:N", title=None, sort="-x",
+                y=alt.Y(f"{by}:N", title=None,
+                        sort=shown[by].astype(str).tolist(),
                         axis=alt.Axis(labelLimit=0, labelOverlap=False)),
                 tooltip=[by, "건수", alt.Tooltip("평균:Q", format=".3g"),
                          alt.Tooltip("표준편차:Q", format=".3g")],
-            ).properties(height=min(400, 24 * len(grp) + 40)), use_container_width=True)
-        st.dataframe(grp.round(3), hide_index=True, use_container_width=True)
+            ).properties(height=max(160, 28 * len(shown))), use_container_width=True)
+        note = f"{by} {total_groups}개 중 건수 {min_n} 이상 {len(grp)}개"
+        if len(grp) > len(shown):
+            note += f", 그중 {order_by} 상위 {len(shown)}개만 표시"
+        st.caption(note + ". 아래 표는 조건을 만족한 전체 그룹입니다. "
+                          f"특정 {by} 를 보려면 사이드바 필터에서 고르세요.")
+        st.dataframe(ranked.round(3), hide_index=True, use_container_width=True)
+    else:
+        st.caption(f"건수 {min_n} 이상인 {by} 그룹이 없습니다. 최소 건수를 낮춰 보세요.")
 
 
 # ================================================================ 모델 성능
@@ -1292,13 +1339,16 @@ def render_model_perf():
             ic1, ic2 = st.columns(2)
             with ic1:
                 st.markdown("변수 중요도 (permutation)")
+                st.caption(MAT_PROXY_NOTE)
                 imp = pd.DataFrame(tr["feature_importance"], columns=["변수", "중요도", "std"])
                 imp["변수"] = imp["변수"].str.replace("_평균", "").str.replace("_종합", "")
                 st.altair_chart(
                     alt.Chart(imp).mark_bar().encode(
-                        x=alt.X("중요도:Q"), y=alt.Y("변수:N", title=None, sort="-x"),
+                        x=alt.X("중요도:Q"),
+                        y=alt.Y("변수:N", title=None, sort="-x",
+                                axis=alt.Axis(labelLimit=0, labelOverlap=False)),
                         tooltip=["변수", alt.Tooltip("중요도:Q", format=".4f")],
-                    ).properties(height=max(200, 22 * len(imp))), use_container_width=True)
+                    ).properties(height=max(200, 26 * len(imp))), use_container_width=True)
             with ic2:
                 st.markdown("측정값 vs 예측값 (OOF)")
                 pdf = pd.DataFrame(tr["predictions"],
@@ -1437,9 +1487,10 @@ CAUSE_VARS = {
         "혼련입도_3.35mm이상_평균", "혼련입도_2.80mm이상_평균", "혼련입도_1.00mm이상_평균",
         "혼련입도_0.300mm이하_평균", "혼련입도_0.075mm이하_평균",
     ],
-    "원료 (CFMG · BOM 가중)": [
-        "원료_MgO_가중", "원료_SiO2_가중", "원료_CaO_가중", "원료_Fe2O3_가중",
-        "원료_Al2O3_가중", "원료_부피비중_가중",
+    # 원료는 시간창 추정 연결이라 화학성분은 시기와 강하게 교락한다
+    # (Fe2O3 ↔ 시간 r=-0.80, 통제 후 소멸). 물성만 남긴다 — 통제 후에도 효과가 남는다.
+    "원료 (CFMG · BOM 가중 · 추정 연결)": [
+        "원료_부피비중_가중", "원료_기공율_가중", "원료_흡수율_가중",
     ],
     "건조로": [
         "건조로_TI01_평균", "건조로_TI02_평균", "건조로_TI03_평균", "건조로_TI04_평균",
@@ -2194,7 +2245,7 @@ KNOB_FEATURES = {
 }
 ADV_FEATURES = {
     "환경 / 기상 시나리오": ["공장온도_종합", "공장습도_종합", "성형_기온_범위", "성형_습도_범위"],
-    "원료 (CFMG BOM 가중)": ["원료_MgO_가중", "원료_SiO2_가중", "원료_Fe2O3_가중"],
+    "원료 (CFMG BOM 가중 · 추정 연결)": ["원료_부피비중_가중", "원료_기공율_가중", "원료_흡수율_가중"],
     "혼련물 입도": ["혼련입도_1.00mm이상_평균", "혼련입도_0.075mm이하_평균"],
 }
 READONLY_STATE = ["NG구분기록률", "전체0행수"]
@@ -2209,6 +2260,8 @@ _PREDICT_LABEL = {
     "건조로_피크_평균": "건조로 피크온도", "건조로_전체_평균": "건조로 전체평균온도",
     "공장온도_종합": "공장온도", "공장습도_종합": "공장습도",
     "성형_기온_범위": "성형시점 기온 범위", "성형_습도_범위": "성형시점 습도 범위",
+    "원료_부피비중_가중": "원료 부피비중(추정)", "원료_기공율_가중": "원료 기공율(추정)",
+    "원료_흡수율_가중": "원료 흡수율(추정)",
     "원료_MgO_가중": "원료 MgO(가중)", "원료_SiO2_가중": "원료 SiO2(가중)",
     "원료_Fe2O3_가중": "원료 Fe2O3(가중)", "소지비중_평균": "소지비중",
     "혼련입도_1.00mm이상_평균": "입도 1.00mm↑", "혼련입도_0.075mm이하_평균": "입도 0.075mm↓(미분)",
@@ -2327,6 +2380,7 @@ def render_predict():
 
     with st.expander("고급 시나리오 (환경 · 원료 · 입도) — 기본 고정"):
         st.caption("기본은 기준값 고정. 필요할 때만 조정한다. 원료·입도는 조업 중 직접 제어가 제한적이다.")
+        st.warning(MAT_PROXY_NOTE + " 조절 결과를 그대로 신뢰하지 마세요.", icon="⚠️")
         for gname, cols in ADV_FEATURES.items():
             cols = [c for c in cols if c in numeric]
             if not cols:

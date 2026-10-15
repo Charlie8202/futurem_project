@@ -1,7 +1,7 @@
 """혼련물 대기시간 (혼련 배출 → 성형 투입) 타 단위 산출.
 
 혼련 배치를 배출시각 순으로 줄 세우고(선입선출), 성형 타가 제품 단중만큼
-꺼내 쓰는 과정을 모사해 각 타가 쓴 혼련물의 '나이'를 구한다.
+꺼내 쓰는 과정을 모사해 각 타가 쓴 혼련물의 대기시간을 구한다.
 
 왜 로트 단위가 아니라 타 단위인가
 - 대기시간 변동의 35%가 로트 '안'에서 생긴다(로트당 성형 타 중앙 341개).
@@ -215,8 +215,8 @@ def compute(cfg):
 def summarize(rows, headers):
     """바인더유형 없이 쓸 수 있는 요약: 구간별 깊이 편차 (그룹 평균 대비)."""
     idx = {h: i for i, h in enumerate(headers)}
-    inrange = [r for r in rows if r[idx["혼련물나이h"]] <= WAIT_CAP_H]
-    over = [r for r in rows if r[idx["혼련물나이h"]] > WAIT_CAP_H]
+    inrange = [r for r in rows if r[idx["혼련물대기시간h"]] <= WAIT_CAP_H]
+    over = [r for r in rows if r[idx["혼련물대기시간h"]] > WAIT_CAP_H]
     # 그룹(로트+설비+shape) 평균 대비 편차
     gsum = defaultdict(lambda: [0.0, 0])
     for r in inrange:
@@ -228,7 +228,7 @@ def summarize(rows, headers):
         k = (r[idx["로트번호"]], r[idx["설비코드"]], r[idx["표준shape"]])
         tot, n = gsum[k]
         dev = r[idx["충진깊이"]] - tot / n
-        age = r[idx["혼련물나이h"]]
+        age = r[idx["혼련물대기시간h"]]
         label = BIN_LABELS[-1]
         for i in range(len(BINS) - 1):
             if BINS[i] <= age < BINS[i + 1] or (i == 0 and age == 0):
@@ -254,7 +254,7 @@ def main():
     rows, lot_status, skipped, n_shots = compute(cfg)
 
     headers = ["로트번호", "제품", "설비코드", "표준shape", "성형시각", "성형순번",
-               "제품수", "혼련물나이h", "충진깊이", "성형치수", "충진비율"]
+               "제품수", "혼련물대기시간h", "충진깊이", "성형치수", "충진비율"]
     table, n_in, n_over = summarize(rows, headers)
     ok_lots = sum(1 for s in lot_status if str(s[4]).startswith("산출"))
 
@@ -279,7 +279,7 @@ def main():
             ["집계 단위", "성형 타(금형 1회). 같은 로트·설비·시각은 1타로 합치고 소비량만 더한다(MY-H53 1타 2개)"],
             ["재고 모사", "선입선출(FIFO) — 배출이 끝난 배치부터 꺼내 쓴다. 2026-10-07 사용자 확인"],
             ["샷당 소비량", "G3 성형검사 단중(제품 1개 중량)의 shape 별 중앙값. shape 내 CV 0.67%"],
-            ["나이 계산", "여러 배치가 섞이면 투입량 가중평균"],
+            ["대기시간 계산", "여러 배치가 섞이면 투입량 가중평균"],
             ["로트 제외", f"성형소비÷혼련투입이 {SHORT_MIN:g}%~{SHORT_MAX:g}% 밖이면 재고 모사 불가로 산출하지 않음"],
             ["시간 상한", f"{WAIT_CAP_H:g}h 초과는 통계에서 빼고 건수만 기록(재고 불일치 누적 추정)"],
             ["0행", "충진깊이·성형치수가 동시에 0인 비가동 샷은 제외"],

@@ -152,7 +152,7 @@ def main():
     cfg = core_config.load_config(args.config)
     data = json.loads(Path(args.input_json).read_text(encoding="utf-8"))
     h = {name: i for i, name in enumerate(data["shot_headers"])}
-    actual = {(r[h["로트번호"]], r[h["설비코드"]], r[h["성형시각"]]): r[h["혼련물나이h"]]
+    actual = {(r[h["로트번호"]], r[h["설비코드"]], r[h["성형시각"]]): r[h["혼련물대기시간h"]]
               for r in data["shots"]}
 
     expected, ok_lots = recompute(cfg)
@@ -163,13 +163,13 @@ def main():
     checks.append(["타 키 집합 (로트+설비+시각)", "PASS" if same else "FAIL",
                    f"결과 {len(actual):,}, 재계산 {len(expected):,}"])
 
-    # 2. 나이 값 일치
+    # 2. 대기시간 값 일치
     bad = []
     for k, v in expected.items():
         a = actual.get(k)
         if a is None or abs(a - v) > 1e-3:
             bad.append((k, a, round(v, 4)))
-    checks.append(["혼련물 나이 재현", "PASS" if not bad else "FAIL",
+    checks.append(["혼련물 대기시간 재현", "PASS" if not bad else "FAIL",
                    "전부 일치" if not bad else f"불일치 {len(bad)}건 {bad[:3]}"])
 
     # 3. 산출가능 로트 수
@@ -183,9 +183,9 @@ def main():
     checks.append([f"{CAP:g}h 초과 분리", "PASS" if cap_ok else "FAIL",
                    f"결과 {data['scope'].get(f'{CAP:g}h초과_타')}, 재계산 {over}"])
 
-    # 5. 나이 음수 없음 (배출 전 투입은 불가능)
+    # 5. 대기시간 음수 없음 (배출 전 투입은 불가능)
     neg = sum(1 for v in actual.values() if v < 0)
-    checks.append(["나이 음수 없음", "PASS" if neg == 0 else "FAIL", f"음수 {neg}건"])
+    checks.append(["대기시간 음수 없음", "PASS" if neg == 0 else "FAIL", f"음수 {neg}건"])
 
     overall = all(c[1] == "PASS" for c in checks)
     checks.append(["종합", "PASS" if overall else "FAIL",

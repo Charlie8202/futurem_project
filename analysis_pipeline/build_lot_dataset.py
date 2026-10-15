@@ -26,7 +26,8 @@ from analysis_pipeline.core import config as core_config  # noqa: E402
 from analysis_pipeline.core import products as core_products  # noqa: E402
 from analysis_pipeline.core import sources as core_sources  # noqa: E402
 
-UNCOLLECTED = ["원료투입온도", "흑연·바인더·산화방지제품질"]
+UNCOLLECTED = ["원료투입온도", "흑연·바인더·산화방지제품질",
+               "원료 로트 직접 연결(MES 투입 이력 없음 — 시간창으로 근사)"]
 
 # 혼련물 입도 5개 관리점 → Dataset 컬럼 접두어 (knead_psd_feature_pipeline 과 일치)
 PSD_PREFIXES = [
