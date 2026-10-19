@@ -395,8 +395,10 @@ def _knead_wait_block(key: str, compact: bool = False):
     sc = wait.get("scope", {})
 
     # 사이드바 필터(제품·공장·shape)를 타 단위에도 적용한다
+    # 재고 상한은 산출물 scope 에서 읽는다(파이프라인 WAIT_CAP_H 와 자동 일치).
+    cap = next((float(k[:-4]) for k in sc if k.endswith("h초과_타")), 4.0)
     lots = set(f["로트번호"].astype(str)) if "로트번호" in f.columns else None
-    rows = [r for r in wait["shots"] if r[h["혼련물대기시간h"]] <= 24
+    rows = [r for r in wait["shots"] if r[h["혼련물대기시간h"]] <= cap
             and (lots is None or str(r[h["로트번호"]]) in lots)]
     if len(rows) < 100:
         st.caption(f"현재 필터에 해당하는 타가 {len(rows):,}개로 적어 표시하지 않습니다. "
@@ -407,8 +409,12 @@ def _knead_wait_block(key: str, compact: bool = False):
     # 그룹(로트+설비+shape) 평균 대비 편차 — 형상·설비 차이를 제거
     gk = ["로트번호", "설비코드", "표준shape"]
     sw["깊이편차"] = sw["충진깊이"] - sw.groupby(gk)["충진깊이"].transform("mean")
-    labels = ["≤30분", "30-60분", "1-2h", "2-3h", "3-4h", "4-6h", "6-24h"]
-    sw["구간"] = pd.cut(sw["혼련물대기시간h"], [0, .5, 1, 2, 3, 4, 6, 24],
+    edges = [e for e in [0, .5, 1, 2, 3, 4, 6, 8] if e < cap] + [cap]
+    names = {0.5: "≤30분", 1: "30-60분", 2: "1-2h", 3: "2-3h", 4: "3-4h",
+             6: "4-6h", 8: "6-8h"}
+    labels = [names.get(hi, f"{edges[i]:g}-{hi:g}h")
+              for i, hi in enumerate(edges[1:])]
+    sw["구간"] = pd.cut(sw["혼련물대기시간h"], edges,
                       labels=labels, include_lowest=True)
 
     # 바인더유형은 Dataset 에만 있으므로 로트로 붙인다
@@ -447,8 +453,9 @@ def _knead_wait_block(key: str, compact: bool = False):
                f" ({sc.get('산출가능_로트', 0) / max(sc.get('로트_전체', 1), 1) * 100:.0f}%)")
     if not compact:
         st.caption("**FIFO 추정값** — 혼련 배출 순서대로 쓴다고 보고 타별 혼련물 대기시간을 계산했습니다. "
-                   f"수량이 맞지 않는 로트는 산출하지 않고, 24h 초과 {sc.get('24h초과_타', 0):,}타는 "
-                   "통계에서 제외했습니다. 일액형에서만 2시간 초과 시 깊이 감소가 보이며, "
+                   f"수량이 맞지 않는 로트는 산출하지 않고, 재고 상한 {cap:g}h 초과 "
+                   f"{sc.get(f'{cap:g}h초과_타', 0):,}타는 통계에서 제외했습니다. "
+                   "일액형에서만 2시간 초과 시 깊이 감소가 보이며, "
                    "**최종 물성 불량과의 관계는 확인되지 않았습니다**. "
                    "로트 간 깊이 차이의 대부분은 대기시간이 아니라 혼련물 상태가 결정합니다.")
 

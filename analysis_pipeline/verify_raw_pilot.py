@@ -194,10 +194,14 @@ def build_expected(cfg, data):
         target3, target4 = by3[(lot, product, shape)], by4[(lot, product, shape)]
         rows = [item[1] for item in raw]
         all_zero = []
+        adjust = []
         for row in rows:
             nums = [number(row[i]) for i in PROCESS_NUMERIC_IDX]
             all_zero.append(all(value == 0 for value in nums))
-        valid = [row for row, zero in zip(rows, all_zero) if not zero]
+            # 조정품 = 재료번호(Pallet No) 공백. 본체와 같은 규칙을 독립으로 적는다.
+            adjust.append(not txt(row[C["pallet"]]))
+        valid = [row for row, zero, adj in zip(rows, all_zero, adjust)
+                 if not zero and not adj]
         times = [dt(row[C["time"]]) for row in rows]
         seqs = [number(row[C["mold_seq"]]) for row in rows]
         gaps = [b - a for a, b in zip(seqs, seqs[1:]) if a is not None and b is not None and b - a > 1]
@@ -228,6 +232,7 @@ def build_expected(cfg, data):
             lot, equipment, txt(rows[0][C["equipment_name"]]), product, shape, code2, code3, code4,
             map_status, len(lot_shapes[lot]), "Y" if len(lot_shapes[lot]) > 1 else "N",
             len(rows), len(valid), sum(all_zero), sum(all_zero) / len(rows),
+            sum(adjust), sum(adjust) / len(rows),
             fmt(min(t for t in times if t)), fmt(max(t for t in times if t)), len(gaps), int(sum(x - 1 for x in gaps)),
             ng_count, ng_count / len(rows), len(target3), len(target4), fmt(early3), before3, fmt(early4), before4,
             link_status,

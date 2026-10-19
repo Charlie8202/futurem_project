@@ -14,7 +14,12 @@
 - MY-H53 은 1타 2개 성형이라 같은 (로트,설비,시각) 2행이 같은 측정값을 갖는다.
   타 단위로 합쳐 깊이는 1개로, 소비량은 2개분으로 센다.
 - 혼련 투입량과 성형 소비량이 맞지 않는 로트는 산출하지 않는다(재고 모사 불가).
-- 24시간 초과는 통계에서 빼고 건수만 남긴다(재고 불일치가 누적된 결과로 보임).
+- 재고 상한 4시간. 초과는 통계에서 빼고 건수만 남긴다. 2026-10-15 사용자 확정.
+  2~6h 비교 결과(tmp_cap_compare.py): 4h 는 매칭 95%(M-25FR)·94%(MY-H53) 를
+  지키면서 6h 대비 손실이 0.89% 뿐이다. 6h 는 매칭이 0.8%p 늘 뿐인데 95% 분위가
+  3.21→4.77h 로 벌어져 B5·B6 이송·기록누락이 '장시간 대기'로 섞인다. 2h 는
+  2h초과 표본이 0 이 되어 "2시간 이상 대기 시 바인더 마름" 가설 자체를 검증할 수
+  없고 MY-H53 미소비가 0.9%→7.5% 로 튄다.
 """
 from __future__ import annotations
 
@@ -33,11 +38,11 @@ from analysis_pipeline.core import sources as core_sources  # noqa: E402
 
 LOT_PATTERN = re.compile(r"^\d{6}P\d{4}$")
 
-WAIT_CAP_H = 24.0          # 이 시간을 넘는 타는 통계 제외, 건수만 기록
+WAIT_CAP_H = 4.0           # 이 시간을 넘는 타는 통계 제외, 건수만 기록
 SHORT_MIN = -30.0          # 재고 정합성 허용 하한 (성형소비가 혼련투입보다 적음)
 SHORT_MAX = 10.0           # 허용 상한 (성형소비가 더 많음 = 기록 누락)
-BINS = [0, 0.5, 1, 2, 3, 4, 6, 8, WAIT_CAP_H]
-BIN_LABELS = ["≤30분", "30-60분", "1-2h", "2-3h", "3-4h", "4-6h", "6-8h", "8-24h"]
+BINS = [0, 0.5, 1, 2, 3, WAIT_CAP_H]
+BIN_LABELS = ["≤30분", "30-60분", "1-2h", "2-3h", "3-4h"]
 
 
 def num(value):
@@ -113,6 +118,7 @@ def load_shots(cfg, unit_weight: dict[str, float]) -> list[dict]:
     for table in tables:
         c_lot, c_eq, c_code = table.index("lot"), table.index("equipment"), table.index("code")
         c_time, c_seq = table.index("time"), table.index("mold_seq")
+        c_pallet = table.index("pallet")
         c_depth = table.header_index("충진깊이")
         c_dim = table.header_index("성형치수")
         for _er, row in table.iter_rows():
@@ -127,6 +133,11 @@ def load_shots(cfg, unit_weight: dict[str, float]) -> list[dict]:
                 continue
             if depth <= 0 or dim <= 0:
                 skipped["전체0행"] += 1       # 비가동 샷 — 깊이·치수 동시 0
+                continue
+            if not txt(row[c_pallet]):
+                # 재료번호 공백 = 로트 전환 치수 조정 후 폐기품. 2026-10-19 사용자 확인.
+                # 치수가 양극단으로 흩어져 깊이 편차 분석의 분산을 키운다.
+                skipped["조정품"] += 1
                 continue
             product, raw_shape, _extra = core_products.split_recipe(cfg, txt(row[c_code]))
             # G2 는 shape 구분자가 '/', G3·G4 는 '-' 다. 단중 조회를 위해 통일한다.
@@ -199,7 +210,7 @@ def compute(cfg):
         over = sum(1 for a in ages if a is not None and a > WAIT_CAP_H)
         used = sum(1 for a in ages if a is not None and a <= WAIT_CAP_H)
         lot_status.append([lot, len(group), round(supplied, 1), round(short, 1),
-                           f"산출 {used}타 · 24h초과 {over} · 재고부족 {no_stock}"])
+                           f"산출 {used}타 · {WAIT_CAP_H:g}h초과 {over} · 재고부족 {no_stock}"])
         for s, age in zip(group, ages):
             if age is None:
                 continue
@@ -283,6 +294,7 @@ def main():
             ["로트 제외", f"성형소비÷혼련투입이 {SHORT_MIN:g}%~{SHORT_MAX:g}% 밖이면 재고 모사 불가로 산출하지 않음"],
             ["시간 상한", f"{WAIT_CAP_H:g}h 초과는 통계에서 빼고 건수만 기록(재고 불일치 누적 추정)"],
             ["0행", "충진깊이·성형치수가 동시에 0인 비가동 샷은 제외"],
+            ["조정품", "재료번호(Pallet No) 공백 행은 로트 전환 치수 조정 후 폐기품이라 제외 (2026-10-19 사용자 확인). 비가동 0행과 다른 집단"],
             ["Dataset 미포함", "대기시간 변동의 35%가 로트 안에서 생기고 충진깊이와의 관계도 로트 내에서만 "
                                "나타난다. 로트 평균으로 누르면 관계가 사라져 통합 Dataset 에 넣지 않는다"],
             ["해석 주의", "일액형에서만 깊이 감소가 보인다(이액형은 파우더가 수분을 잡아 둔감). "
@@ -293,7 +305,7 @@ def main():
     Path(args.output_json).write_text(json.dumps(out, ensure_ascii=False, allow_nan=False),
                                       encoding="utf-8")
     print(json.dumps({"산출_타": len(rows), "통계사용_타": n_in,
-                      "24h초과": n_over, "산출가능_로트": ok_lots,
+                      f"{WAIT_CAP_H:g}h초과": n_over, "산출가능_로트": ok_lots,
                       "로트_전체": len(lot_status)}, ensure_ascii=False))
 
 

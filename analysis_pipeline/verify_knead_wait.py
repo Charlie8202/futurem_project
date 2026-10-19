@@ -19,7 +19,7 @@ from analysis_pipeline.core import products as core_products  # noqa: E402
 from analysis_pipeline.core import sources as core_sources  # noqa: E402
 
 LOT = re.compile(r"^\d{6}P\d{4}$")
-CAP = 24.0
+CAP = 4.0                  # 재고 상한. 본체와 같은 값을 독립으로 적어 대조한다
 SHORT_MIN, SHORT_MAX = -30.0, 10.0
 
 
@@ -84,6 +84,7 @@ def recompute(cfg):
                                       log=lambda m: None):
         cl, ceq, cc = t.index("lot"), t.index("equipment"), t.index("code")
         ct, cs = t.index("time"), t.index("mold_seq")
+        cpal = t.index("pallet")
         cd, cdim = t.header_index("충진깊이"), t.header_index("성형치수")
         for _er, row in t.iter_rows():
             lot = txt(row[cl])
@@ -93,6 +94,8 @@ def recompute(cfg):
             depth, dim = num(row[cd]), num(row[cdim])
             if when is None or depth is None or dim is None or depth <= 0 or dim <= 0:
                 continue
+            if not txt(row[cpal]):
+                continue              # 조정품(재료번호 공백) 제외 — 본체와 같은 규칙
             _p, raw_shape, _e = core_products.split_recipe(cfg, txt(row[cc]))
             shape = raw_shape.replace("/", "-")
             w = uw.get(shape)
@@ -177,7 +180,7 @@ def main():
     checks.append(["산출가능 로트 수", "PASS" if scope_ok else "FAIL",
                    f"결과 {data['scope']['산출가능_로트']}, 재계산 {ok_lots}"])
 
-    # 4. 24h 상한 분리
+    # 4. 재고 상한 초과 분리
     over = sum(1 for v in actual.values() if v > CAP)
     cap_ok = over == data["scope"].get(f"{CAP:g}h초과_타")
     checks.append([f"{CAP:g}h 초과 분리", "PASS" if cap_ok else "FAIL",

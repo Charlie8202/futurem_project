@@ -52,7 +52,8 @@ def load_group2(project_or_cfg) -> tuple[pd.DataFrame, list[str]]:
     frame = pd.concat(parts, ignore_index=True) if len(parts) > 1 else parts[0]
     table = tables[0]
     hdr = {role: headers[table.index(role)] for role in
-           ("lot", "code", "time", "mold_seq", "equipment", "equipment_name", "ng")}
+           ("lot", "code", "time", "mold_seq", "equipment", "equipment_name", "ng",
+            "pallet")}
     frame["_lot"] = frame[hdr["lot"]].astype(str).str.strip()
     frame["_code"] = frame[hdr["code"]].astype(str).str.strip()
     frame["_time"] = pd.to_datetime(frame[hdr["time"]], errors="coerce")
@@ -62,6 +63,11 @@ def load_group2(project_or_cfg) -> tuple[pd.DataFrame, list[str]]:
     frame["_ng"] = frame[hdr["ng"]]
     numeric = frame[PROCESS_NUMERIC].apply(pd.to_numeric, errors="coerce")
     frame["_all_zero"] = numeric.eq(0).all(axis=1)
+    # 재료번호(Pallet No) 공백 = 로트 전환 치수 조정 후 폐기된 성형품 (2026-10-19 사용자 확인).
+    # 근거: 공백 행의 96.1% 가 로트 선두에 몰리고 NG 기록률이 77.7%(정상 3.6%)다.
+    # 치수·깊이가 양극단으로 흩어져(P10 -7.3 ~ P90 +9.4) 분산을 키우므로 수치 통계에서 뺀다.
+    # 비가동 0행(_all_zero)과는 다른 집단이다 — 겹침 263행뿐. 별도 플래그로 센다.
+    frame["_adjust"] = frame[hdr["pallet"]].astype(str).str.strip().isin(["", "nan", "None"])
     return frame, headers
 
 
@@ -182,7 +188,9 @@ def aggregate(g2: pd.DataFrame, g3: pd.DataFrame, g4: pd.DataFrame, mapping: dic
         for (equipment, product, shape), group in lot_rows.groupby(
                 ["_equipment", "_product", "_shape"], dropna=False):
             group = group.sort_values(["_time", "_excel_row"])
-            valid = group[~group["_all_zero"]]
+            # 수치 통계는 비가동 0행과 조정품(재료번호 공백)을 뺀 행으로만 낸다.
+            # 두 제외 사유는 집단이 다르므로 건수를 따로 기록한다.
+            valid = group[~group["_all_zero"] & ~group["_adjust"]]
             codes2 = " | ".join(sorted(group["_code"].unique()))
             map_status = " | ".join(sorted(group["_map_status"].unique()))
             target3 = g3[(g3["lot"] == lot) & (g3["product"] == product) & (g3["shape"] == shape)]
@@ -212,6 +220,7 @@ def aggregate(g2: pd.DataFrame, g3: pd.DataFrame, g4: pd.DataFrame, mapping: dic
                 lot, str(equipment), str(group["_equipment_name"].iloc[0]), product, shape, codes2, codes3, codes4,
                 map_status, shape_count, "Y" if shape_count > 1 else "N", len(group), len(valid),
                 int(group["_all_zero"].sum()), float(group["_all_zero"].mean()),
+                int(group["_adjust"].sum()), float(group["_adjust"].mean()),
                 group["_time"].min().strftime("%Y-%m-%d %H:%M:%S"),
                 group["_time"].max().strftime("%Y-%m-%d %H:%M:%S"), gaps, missing_seq, ng_count,
                 float(ng_count / len(group)), len(target3), len(target4),
@@ -340,7 +349,8 @@ def main():
         "mapping": mapping_rows,
         "summary_headers": ["로트번호", "설비코드", "설비명", "제품", "표준shape", "G2_원본코드",
                             "G3_원본코드", "G4_원본코드", "shape대응상태", "로트내shape수", "shape혼재",
-                            "G2_전체행수", "G2_통계사용행수", "전체0행수", "전체0행비율", "생산시작", "생산종료",
+                            "G2_전체행수", "G2_통계사용행수", "전체0행수", "전체0행비율",
+                            "조정품행수", "조정품비율", "생산시작", "생산종료",
                             "순번공백사건", "추정누락순번", "NG구분기록수", "NG구분기록률", "G3_검사행수",
                             "G4_검사행수", "G3_최초채취", "G3채취이전_G2행수", "G4_최초채취",
                             "G4채취이전_G2행수", "연결상태", "고압측정_평균", "진공도_평균", "성형치수_평균",
@@ -368,6 +378,7 @@ def main():
             ["집계키", "로트번호 + 설비코드 + 표준 shape"],
             ["shape 혼재", "shape별 행을 분리하고 서로 다른 shape의 측정값을 합산하지 않음"],
             ["전체 0행", "18개 공정값 모두 0인 행은 수치 통계에서 제외하고 건수·비율 보존"],
+            ["조정품(재료번호 공백)", "주간계획번호는 있으나 재료번호(Pallet No)가 없는 행은 로트 전환 치수 조정 후 폐기된 성형품이다. 수치 통계에서 제외하고 건수·비율 보존. 근거: 96.1%가 로트 선두에 몰리고 NG 기록률 77.7%(정상 3.6%). 전체 0행과는 다른 집단(겹침 263행)이라 따로 집계"],
             ["NG구분", "불량률로 해석하지 않고 기록 건수·비율만 집계"],
             ["검사 연결", "G3·G4를 먼저 로트·shape 단위로 확인하여 직접 반복행 결합을 방지"],
             ["시간 기준", "검사 채취일시별로 그 이전 G2 행 수를 별도 산출"],
