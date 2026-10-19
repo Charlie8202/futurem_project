@@ -5,7 +5,8 @@ F-25FR 데이터 작업을 시작할 때 [HANDOFF.md](HANDOFF.md)를 읽고 현�
 ## 데이터 보호
 
 - 모든 원본 Excel을 읽기 전용으로 사용한다.
-- 결과는 `C:\Users\user\futurem_project` 안에 새 파일로 저장한다.
+- 결과는 `C:\Users\POSCOFUTUREM\Documents\GitHub\futurem_project` 안에 새 파일로 저장한다.
+- 기준 제품은 `M-25FR` 과 `MY-H53` 두 개다(`config.products`). `MY-H53R` 은 `excluded_products` — 행은 보존하되 수치 통계에서 제외한다.
 - 회사 데이터를 외부 API·클라우드·제3자 서비스로 전송하지 않는다.
 - 원본 해시가 [SOURCE_HASHES.sha256](SOURCE_HASHES.sha256)와 다르면 분석을 중단하고 사용자에게 알린다.
 

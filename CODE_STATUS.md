@@ -1,6 +1,9 @@
 # 현재 코드 상태
 
-기준 시점: 2026-09-11 (POC 1차 마무리 — 규격 적합 분석 화면 + 품질예측 버그 수정)
+기준 시점: 2026-10-19 (조정품 제외 + 재고 상한 4h + Pallet No 규칙 + 대시보드 다중 필터)
+
+> 실행: `PYTHONIOENCODING=utf-8 .venv\Scripts\python.exe run_pipeline.py --config analysis_pipeline/config.json --allow-source-change`
+> (2026-10-01 환경 이전 — 구 codex-runtime python 아님)
 
 ## 재사용 파이프라인 (Step 0~1)
 
@@ -108,3 +111,65 @@
 - 잔여 미연결(G4 있는데 G1 없음): 124 → **28** (4개 믹서 파일에도 없는 로트, B7 라인, 로트번호 표기 불일치/기록 누락 추정).
 - `run_pipeline.py` node 힙 6GB → 8GB (Group1 워크북이 6GB 초과, 시스템 RAM 34GB).
 - SOURCE_HASHES 15 → 18. 현재 run `outputs/run_20260910_173924` (27단계 PASS).
+
+## MY-H53 제품 추가 + 공장 구분 (2026-10-01~07)
+
+| 파일 | 변경 | 상태 |
+|---|---|---|
+| `analysis_pipeline/config.json` | `products` 3중 키(g34·g2·psd·knead) + `excluded_products`(MY-H53R) | 확정 |
+| `core/products.py` | `split_material`·`split_recipe`·`product_of_knead`·`plant_of` — 제품이 늘어도 이 모듈을 고치지 않고 config 만 늘린다 | 확정 |
+| `quality_specs.json` | `by_product` — M-25FR 2.96~2.98 / MY-H53 2.98~3.02 | 사용자 지정 |
+| `group3_feature_pipeline.py` | 성형기·공장 수집 → Dataset +2열 | 확정 |
+
+- 원본 8개 추가(혼련 2·성형 2·검사 2·입도 1·바인더 1). Dataset 1,783 → **1,947행**
+- 공장 구분(B5·B6·B7): 소지비중 규격 적합률이 공장별로 갈린다(B5 50.2% / B6 55.8% / B7 62.4%, 규격은 동일). 한 로트가 두 공장에 걸친 사례 **0건**. 성형 모니터링은 B7 전용
+- **MY-H53 은 1타 2개 성형** — 같은 (로트,설비,시각) 2행이 같은 측정값. 타 단위로 합쳐 깊이 1개·소비량 2개분
+
+## 혼련물 대기시간 (별도 산출물, 2026-10-07~19)
+
+| 파일 | 역할 | 상태 |
+|---|---|---|
+| `knead_wait_pipeline.py` | FIFO 재고 모사로 **타 단위** 대기시간 산출. `WAIT_CAP_H=4.0` | 확정 |
+| `verify_knead_wait.py` | 같은 규칙 독립 구현 대조 (6항목) | PASS |
+
+- **Dataset 에 넣지 않는다**: 변동의 35%가 로트 '안'에서 생기고 충진깊이와의 관계도 로트 내에서만 나타난다(로트 간 +0.058 → 혼련 통제 후 +0.038 로 소멸). 로트 평균으로 누르면 사라진다
+- 산출: `knead_wait/shot_wait.json` — 220,014타 / 통계사용 193,722 / 4h초과 26,292 / 산출가능 로트 352·634
+- 제외: 전체0행 2,057 · 조정품 2,651 · 단중없음 45,535
+- **로트 경계 방식 유지** (2026-10-19 사용자 지시) — 로트가 다르면 연계하지 않는다
+
+## 조정품 제외 + 상한 4h (2026-10-15~19)
+
+| 파일 | 변경 |
+|---|---|
+| `lot_feature_pipeline.py` | `_adjust` 플래그(재료번호 공백), `valid` 에서 제외, `조정품행수`·`조정품비율` 2열 |
+| `build_lot_dataset.py` | Dataset 에 `조정품행수` (138 → **139열**) |
+| `verify_raw_pilot.py` | 같은 규칙 독립 구현 대조 |
+| `models/train_models.py` | 원료 feature 화학 3개 → 물성 3개(부피비중·기공율·흡수율) |
+| `run_pipeline.py` | Excel 2단계 사전 점검 후 SKIP (`@oai/artifact-tool` 설치 불가) |
+| `dashboard/streamlit_app.py` | 제품·바인더유형 다중 필터, 상한을 scope 에서 읽기, SKIP 사유 표시 |
+
+- 조정품 2,917행(0.59%) — 96.1%가 로트 선두, NG 기록률 77.7%(정상 3.6%). **비가동 0행과 다른 집단**(겹침 263행)이라 별도 열로 센다
+- 상한 4h: 2h 는 가설 검증 불가(2h초과 표본 0), 6h 는 95% 분위가 3.21→4.77h 로 벌어짐
+- 모델 확장창 홀드아웃 R²: 소지비중 +0.133 / 기공률 +0.192 / 압축강도 **+0.085**(물성 교체로 음수→양수) / 부피비중 +0.019 미일반화
+
+## 조사 스크립트 (읽기 전용, 파이프라인 미포함)
+
+| 파일 | 용도 |
+|---|---|
+| `tmp_cap_compare.py` | 재고 상한 2~6h 비교. 제품 단위 연속 FIFO |
+| `tmp_blank_pallet.py` | 재료번호 공백 행 성격 검정 |
+| `tmp_zero_shots.py` | 치수·깊이 0 샷 빈도와 조정품 교차 |
+| `tmp_pallet_rule.py` | Pallet No 표기 규칙 전수 검정 |
+| `tmp_pallet_date.py` | 성형 Pallet 날짜 불일치 규명(08시 작업일 경계) |
+| `tmp_overlap_list.py` → `tmp_overlap_export.py` | 혼련물 중첩 277건 → 생산부서 공유 엑셀 |
+
+전부 원본을 고치지 않는다. 산출물은 stdout 요약 또는 별도 파일.
+
+## 현재 상태 (2026-10-19)
+
+- 현재 run `outputs/run_20261019_175036` — **30단계: 28 PASS + 2 SKIP, 전체 검증 PASS**
+- 통합 Dataset **1,947 × 139열**. 검증 16항목 PASS
+- **SKIP 2건**: `group2-export`·`group1-export` — `@oai/artifact-tool` 이 공개 npm 에 없다(구 codex-runtime 내장). 분석 영향 없음, 필요 시 openpyxl 재구현
+- **SOURCE_HASHES 가 낡았다** — 등록 18개, 실제 matched 13 / new 8 / changed 5. 매 실행에 `--allow-source-change` 필요. 재기준선 미실행
+- `vocab_baseline.json` 2026-09-22 자 — MY-H53 추가 이후 미갱신
+- 대시보드 `use_container_width` 폐기 예정 API — streamlit 올리면 깨진다
