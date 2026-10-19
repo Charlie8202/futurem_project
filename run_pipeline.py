@@ -316,14 +316,27 @@ def main():
         # 데이터 확장 시 mjs 워크북 빌더가 기본 힙(~4GB)을 초과할 수 있어 힙을 키운다.
         # 혼련 4개 믹서(B7 #1~4) 반영 후 Group1 워크북이 6GB 도 초과 → 8GB.
         node_heap = "--max-old-space-size=8192"
-        r = run([node, node_heap, str(PIPELINE / "export_workbook.mjs"),
-                 f"--input-json={g2_json}", f"--output-xlsx={run_dir / 'group2' / 'Group2_로트특성.xlsx'}"],
-                "Group 2 Excel")
-        man.step("group2-export", "PASS" if r.returncode == 0 else "FAIL", "")
-        r = run([node, node_heap, str(PIPELINE / "export_group1_workbook.mjs"),
-                 f"--input-json={g1_json}", f"--output-xlsx={run_dir / 'group1' / 'Group1_혼련특성.xlsx'}"],
-                "Group 1 Excel")
-        man.step("group1-export", "PASS" if r.returncode == 0 else "FAIL", "")
+        # Group 1·2 Excel 빌더(.mjs)는 '@oai/artifact-tool' 을 쓴다. 이 패키지는 공개
+        # npm 에 없고(E404) 과거 codex-runtime 샌드박스에 내장돼 있던 것이라, 그 환경
+        # 밖에서는 설치할 수 없다. 2026-10-19 사용자 확인 — 당장 쓰지 않으므로 SKIP.
+        # 두 Excel 은 사람이 열어보는 용도이고 대시보드·Dataset·모델은 JSON 을 읽으므로
+        # 분석에 영향이 없다. 필요해지면 나머지 5개처럼 openpyxl 로 다시 구현한다.
+        mjs_ready = (PIPELINE / "node_modules" / "@oai" / "artifact-tool").exists()
+        if mjs_ready:
+            r = run([node, node_heap, str(PIPELINE / "export_workbook.mjs"),
+                     f"--input-json={g2_json}", f"--output-xlsx={run_dir / 'group2' / 'Group2_로트특성.xlsx'}"],
+                    "Group 2 Excel")
+            man.step("group2-export", "PASS" if r.returncode == 0 else "FAIL", "")
+            r = run([node, node_heap, str(PIPELINE / "export_group1_workbook.mjs"),
+                     f"--input-json={g1_json}", f"--output-xlsx={run_dir / 'group1' / 'Group1_혼련특성.xlsx'}"],
+                    "Group 1 Excel")
+            man.step("group1-export", "PASS" if r.returncode == 0 else "FAIL", "")
+        else:
+            reason = ("@oai/artifact-tool 미설치 — 공개 npm 에 없는 패키지(구 codex-runtime "
+                      "내장)로 설치 불가. JSON 산출물·대시보드·모델은 정상. "
+                      "필요 시 openpyxl 로 재구현")
+            man.step("group2-export", "SKIP", reason)
+            man.step("group1-export", "SKIP", reason)
 
         if wx_linked.exists():
             r = run([PY, "-m", "analysis_pipeline.weather.export_weather",

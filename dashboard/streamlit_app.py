@@ -10,6 +10,8 @@
 """
 from __future__ import annotations
 
+import re
+
 import altair as alt
 import pandas as pd
 import streamlit as st
@@ -262,11 +264,19 @@ with st.sidebar:
     excluded = (sorted(df.loc[df["통계제외"] == "Y", "제품"].dropna().unique().tolist())
                 if "통계제외" in df else [])
     main_products = [p for p in products if p not in excluded]
-    sel_product = st.selectbox(
-        "제품", ["(전체)"] + products,
+    # 제품은 공장·Shape·Recipe 처럼 다중 선택이다. 비우면 전체.
+    # 규격(quality_specs)은 제품별로 다르므로, 2개 이상 고르면 규격 판정을 하지 않고
+    # 측정값만 보여준다 — 서로 다른 규격을 한 판정선에 섞으면 적합률이 뜻을 잃는다.
+    sel_products = st.multiselect(
+        "제품", products, default=[],
         help=("제품별 자재코드 체계로 구분 (config.products). "
+              "비우면 전체입니다. 여러 제품을 고르면 규격이 서로 달라 "
+              "적합 판정을 하지 않고 측정값만 표시합니다. "
               + (f"통계 제외 대상: {', '.join(excluded)}" if excluded else "")),
     )
+    # 아래 화면들이 쓰는 단일 라벨 — 1개 선택이면 그 제품, 그 밖에는 (전체)
+    sel_product = sel_products[0] if len(sel_products) == 1 else "(전체)"
+    multi_product = len(sel_products) > 1
     hide_excluded = True
     if excluded:
         hide_excluded = st.checkbox(
@@ -289,9 +299,25 @@ with st.sidebar:
                  "한 로트가 두 공장에 걸친 사례는 없습니다. "
                  "충진깊이·성형치수는 B7 에만 기록됩니다(모니터링이 B7 전용).")
 
-    shape_pool = df if sel_product == "(전체)" else df[df["제품"] == sel_product]
+    shape_pool = df if not sel_products else df[df["제품"].isin(sel_products)]
     if sel_plants:
         shape_pool = shape_pool[shape_pool["공장"].isin(sel_plants)]
+
+    # 바인더유형: 일액형(액상 1종)·이액형(액상+파우더). 대기시간→충진깊이 관계가
+    # 일액형에서만 나타나므로 유형을 갈라 보는 쓰임이 있다. '혼재'는 배합 결합이
+    # 두 유형에 걸친 경우이고 '미상·미매핑'은 근거가 없는 경우다.
+    binders = (sorted(x for x in shape_pool["바인더유형"].dropna().unique().tolist() if x)
+               if "바인더유형" in shape_pool else [])
+    sel_binders = []
+    if len(binders) > 1:
+        sel_binders = st.multiselect(
+            "바인더 유형", binders, default=[],
+            help="일액형=액상 1종, 이액형=액상+파우더. 비우면 전체입니다. "
+                 "혼재=배합 결합이 두 유형에 걸침, 미상=배합 공란. "
+                 "혼련물 대기시간이 충진깊이를 낮추는 관계는 일액형에서만 보입니다.")
+        if sel_binders:
+            shape_pool = shape_pool[shape_pool["바인더유형"].isin(sel_binders)]
+
     valid_dates = shape_pool["_생산시각"].dropna()
     dmin = valid_dates.min().date() if not valid_dates.empty else None
     dmax = valid_dates.max().date() if not valid_dates.empty else None
@@ -306,12 +332,20 @@ with st.sidebar:
     min_quality = st.slider("데이터 품질 점수 (최소)", 0, 100, 0, step=5)
 
     # 선택 제품의 규격으로 교체 (미확정 제품은 빈 규격 → 적합 판정하지 않음)
-    SPECS = specs_for(sel_product)
-    pending_note = PRODUCT_PENDING.get(sel_product) if sel_product != "(전체)" else None
-    if pending_note:
+    # 2개 이상 고른 경우도 빈 규격 — 서로 다른 규격을 한 판정선에 섞지 않는다.
+    SPECS = {} if multi_product else specs_for(sel_product)
+    pending_note = PRODUCT_PENDING.get(sel_product) if not multi_product else None
+    if multi_product:
+        st.warning(f"**제품 {len(sel_products)}개 동시 선택** — 제품별 규격이 달라 "
+                   "적합 판정을 하지 않고 측정값만 표시합니다.", icon="⚠️")
+    elif pending_note:
         st.warning(f"**{sel_product} 규격 미확정** — 적합 판정을 하지 않고 측정값만 표시합니다.", icon="⚠️")
     with st.expander(f"품질 규격 ({len(SPECS)}개 확정 · quality_specs.json)"):
-        if pending_note:
+        if multi_product:
+            st.caption("제품을 하나만 선택하면 그 제품의 규격으로 적합 판정을 합니다. "
+                       f"규격 확정 제품: {BASE_PRODUCT}"
+                       + (f" · 미확정: {', '.join(PRODUCT_PENDING)}" if PRODUCT_PENDING else ""))
+        elif pending_note:
             st.caption(pending_note)
         elif sel_product == "(전체)" and PRODUCT_PENDING:
             st.caption("_전체 보기의 적합 판정은 "
@@ -325,17 +359,34 @@ with st.sidebar:
     st.divider()
     steps = manifest.get("steps", [])
     ok = bool(steps) and all(s.get("status") in ("PASS", "OK", "SKIP") for s in steps)
-    st.markdown(f"**파이프라인 검증** &nbsp; {'✅ 전부 PASS' if ok else '⚠️ 확인 필요'}")
+    skipped = [s for s in steps if s.get("status") == "SKIP"]
+    label = "✅ 전부 PASS" if ok else "⚠️ 확인 필요"
+    if ok and skipped:
+        label = f"✅ 전부 PASS · SKIP {len(skipped)}"
+    st.markdown(f"**파이프라인 검증** &nbsp; {label}")
+    if skipped:
+        # SKIP 을 조용히 넘기면 '왜 빠졌는지' 가 묻힌다. 사유를 펼쳐 볼 수 있게 둔다.
+        with st.expander(f"건너뛴 단계 {len(skipped)}개"):
+            for s in skipped:
+                st.caption(f"**{s.get('name')}** — {s.get('detail') or '사유 미기록'}")
+    if not ok:
+        failed = [s.get("name") for s in steps if s.get("status") not in ("PASS", "OK", "SKIP")]
+        st.caption("실패 단계: " + ", ".join(failed))
     st.caption(f"최종 실행: {manifest.get('run_at', '—')}")
     st.caption(f"Dataset: {meta['path'].split('outputs')[-1]}")
 
 # ---------------------------------------------------------------- 필터 적용
 f = df.copy()
-if sel_product != "(전체)":
-    f = f[f["제품"] == sel_product]
+if sel_products:
+    f = f[f["제품"].isin(sel_products)]
+    if hide_excluded and "통계제외" in f and not set(sel_products) & set(excluded):
+        # 통계제외 제품을 명시적으로 고른 경우가 아니면 숨긴다
+        f = f[f["통계제외"] != "Y"]
 elif hide_excluded and "통계제외" in f:
     # 전체 보기에서도 '확인필요' 제품은 기본 제외 (수치 통계 오염 방지)
     f = f[f["통계제외"] != "Y"]
+if sel_binders:
+    f = f[f["바인더유형"].isin(sel_binders)]
 if sel_plants:
     f = f[f["공장"].isin(sel_plants)]
 if date_range and isinstance(date_range, (list, tuple)) and len(date_range) == 2 and date_range[0]:
@@ -396,7 +447,9 @@ def _knead_wait_block(key: str, compact: bool = False):
 
     # 사이드바 필터(제품·공장·shape)를 타 단위에도 적용한다
     # 재고 상한은 산출물 scope 에서 읽는다(파이프라인 WAIT_CAP_H 와 자동 일치).
-    cap = next((float(k[:-4]) for k in sc if k.endswith("h초과_타")), 4.0)
+    # 키 형태: "4h초과_타" → 앞의 숫자만 뽑는다.
+    cap = next((float(m.group(1)) for k in sc
+                if (m := re.match(r"^([\d.]+)h초과_타$", k))), 4.0)
     lots = set(f["로트번호"].astype(str)) if "로트번호" in f.columns else None
     rows = [r for r in wait["shots"] if r[h["혼련물대기시간h"]] <= cap
             and (lots is None or str(r[h["로트번호"]]) in lots)]
@@ -659,7 +712,7 @@ def kpi_row():
     k1, k2, k3, k4, k5 = st.columns(5)
     n = len(f)
     complete_ratio = (f["연결상태"] == "COMPLETE").mean() * 100 if n else 0
-    scope_label = "전체 제품" if sel_product == "(전체)" else sel_product
+    scope_label = ", ".join(sel_products) if sel_products else "전체 제품"
     if sel_plants:
         scope_label += " · " + "·".join(sel_plants)
     k1.metric("분석 데이터 건수", f"{n:,} Lot.",
@@ -1645,7 +1698,11 @@ def render_spec_analysis():
 
     all_specs = [c for c in SPECS if c in f.columns and f[c].notna().sum() > 0]
     if not all_specs:
-        if pending_note:
+        if multi_product:
+            st.warning(f"**제품 {len(sel_products)}개를 동시에 선택해** 적합 분석을 하지 않습니다.\n\n"
+                       "제품별 규격이 서로 달라 한 판정선에 섞으면 적합률이 뜻을 잃습니다. "
+                       "사이드바에서 제품을 하나만 선택해 주세요.", icon="⚠️")
+        elif pending_note:
             st.warning(f"**{sel_product} 규격이 확정되지 않아** 적합 분석을 하지 않습니다.\n\n"
                        f"{pending_note}", icon="⚠️")
         else:
@@ -2295,12 +2352,14 @@ def render_predict():
         return
 
     trained_on = models.get("trained_products") or [BASE_PRODUCT]
-    if sel_product != "(전체)" and sel_product not in trained_on:
+    untrained = [p for p in sel_products if p not in trained_on]
+    if untrained:
         st.warning(
             f"**저장된 모델은 {', '.join(trained_on)} 데이터로 학습되었습니다.** "
-            f"{sel_product} 예측에는 적용할 수 없습니다 — 아래 결과를 {sel_product} 의 예측으로 "
-            "해석하지 마세요. 제품을 포함해 재학습이 필요합니다.", icon="⚠️")
-    elif sel_product == "(전체)" and len(trained_on) < df["제품"].nunique():
+            f"{', '.join(untrained)} 예측에는 적용할 수 없습니다 — 아래 결과를 "
+            f"{', '.join(untrained)} 의 예측으로 해석하지 마세요. "
+            "제품을 포함해 재학습이 필요합니다.", icon="⚠️")
+    elif not sel_products and len(trained_on) < df["제품"].nunique():
         st.caption(f"모델 학습 대상: {', '.join(trained_on)}. 다른 제품은 예측 범위를 벗어납니다.")
 
     a_art = arts.get("소지비중_평균")
