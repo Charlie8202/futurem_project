@@ -5,9 +5,10 @@
   "header_rows": [1, 2, 3],
   "data_start_row": 4,
   "min_columns": 23,
-  "description": "성형 검사실적. 소지비중·성형시점 온습도·평가. 생산 LotNo. + 자재코드(shape) 기준.",
+  "description": "성형 검사실적. 소지비중·성형시점 온습도·평가. 생산 LotNo. + 자재코드(shape) 기준. 제품검사 의뢰번호 + 차수로 G4 후공정 검사와 '같은 벽돌' 단위로 연결된다(후공정으로 넘어간 샘플에만 채워짐).",
   "roles": {
     "req_no":        { "header": "의뢰번호",         "expected_index": 1 },
+    "final_req_no":  { "header": "제품검사 의뢰번호", "expected_index": 2, "required": false },
     "material":      { "header": "자재코드",         "expected_index": 3 },
     "req_time":      { "header": "의뢰일시",         "expected_index": 4 },
     "molder":        { "header": "성형기",           "expected_index": 5 },

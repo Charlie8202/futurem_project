@@ -280,6 +280,18 @@ def main():
     if r.returncode != 0:
         man.save(); raise SystemExit(1)
 
+    # 5a-3. 샘플 단위 연계 (벽돌 1매 단위 별도 산출물) --------------------
+    # 품질 변동의 31~33% 가 로트 '안' 에서 생기고 로트의 54~69% 가 한 로트 안에서
+    # 적합·이탈이 공존한다. 로트 평균을 라벨로 쓰면 그 절반이 부정확하다.
+    # G3 '제품검사 의뢰번호' + '차수' 로 소지비중을 측정한 그 벽돌의 최종 물성을
+    # 1:1 로 잇는다. 로트 단위 Dataset 을 대체하지 않고 따로 낸다.
+    sample_json = run_dir / "sample_link" / "sample_link.json"
+    r = run([PY, "-m", "analysis_pipeline.sample_link_pipeline", "--config", args.config,
+             "--output-json", str(sample_json)], "샘플 단위 연계 (소지비중 ↔ 최종물성)")
+    man.step("sample-link", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+    if r.returncode != 0:
+        man.save(); raise SystemExit(1)
+
     # 5b. 예측 모델 -------------------------------------------------------
     model_json = run_dir / "models" / "model_results.json"
     have_sklearn = False
@@ -367,6 +379,13 @@ def main():
                      f"--input-json={dataset_json}", f"--output-xlsx={run_dir / 'dataset' / '통합_Dataset.xlsx'}"],
                     "통합 Dataset Excel")
             man.step("dataset-export", "PASS" if r.returncode == 0 else "FAIL", "")
+
+        if sample_json.exists():
+            r = run([PY, str(PIPELINE / "export_sample_link.py"),
+                     f"--input-json={sample_json}",
+                     f"--output-xlsx={run_dir / 'sample_link' / '샘플단위연계.xlsx'}"],
+                    "샘플 단위 연계 Excel")
+            man.step("sample-link-export", "PASS" if r.returncode == 0 else "FAIL", "")
 
         # 디버그용 셀 덤프(.inspect.ndjson)는 크고 산출물이 아니므로 제거
         for stale in run_dir.rglob("*.inspect.ndjson"):
