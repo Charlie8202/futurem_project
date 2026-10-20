@@ -136,7 +136,9 @@ def resolve_specs(spec_doc: dict, product: str) -> dict:
 
     quality_specs.json 구조
     - specs       : 기준 제품 규격
-    - by_product  : 제품별 덮어쓰기. {} = 기준 제품과 동일, 미선언 = 미확정
+    - by_product  : 제품별 덮어쓰기. {} = 기준 제품과 동일, 미선언 = 미확정,
+                    항목을 null 로 두면 그 제품의 검사 항목이 아니거나 규격이 없다
+                    (기준 규격을 물려받지 않고 판정에서 뺀다)
     - product_pending : 규격 미확정 사유 (적합 판정하지 않음)
 
     대시보드와 파이프라인이 같은 판정을 쓰도록 이 함수를 공유한다.
@@ -154,4 +156,5 @@ def resolve_specs(spec_doc: dict, product: str) -> dict:
         return {} if product in pending else base
     merged = dict(base)
     merged.update(override)
-    return merged
+    # null 로 둔 항목은 그 제품의 규격이 아니다 (예: MY-H53 열간곡강도·Al2O3·SiO2)
+    return {k: v for k, v in merged.items() if v}

@@ -30,6 +30,39 @@ from data_access import (
 
 st.set_page_config(page_title="내화물 제조 AI 품질분석", layout="wide", page_icon="🧱")
 
+# 재실행 표시 아이콘(우측 상단)을 streamlit 기본 'running man' 에서 내화물 벽돌로
+# 바꾼다. page_icon 의 🧱 과 같은 모티프다.
+#
+# 프레스(상부금형+블록+하부금형) 형태를 먼저 그려 봤으나 이 아이콘은 20px 이라
+# 가로로 쌓은 요소들이 뭉개져 식별되지 않았다. 20px 실측 비교에서 벽돌 하나 +
+# 십자 분할선이 가장 또렷했다 — 요소를 키우고 수를 줄인 쪽이 작은 크기에서 읽힌다.
+#
+# 공식 설정 수단이 없어 CSS 로 내부 SVG 를 숨기고 배경 이미지를 덮는다.
+# data-testid 는 streamlit 내부 구현이므로 버전을 올리면 선택자가 바뀔 수 있다
+# (그때는 아이콘만 기본으로 돌아가고 기능에는 영향이 없다).
+# 색은 streamlit 이 쓰는 fadedText60 에 맞춰 회색 계열로 둔다.
+_BRICK_ICON = (
+    "data:image/svg+xml;utf8,"
+    "%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E"
+    "%3Crect x='2.5' y='6' width='19' height='12' rx='1.5' fill='%23b0b4c0'"
+    " stroke='%23808495' stroke-width='1.6'/%3E"
+    "%3Cline x1='12' y1='6' x2='12' y2='18' stroke='%23808495' stroke-width='1.6'/%3E"
+    "%3Cline x1='2.5' y1='12' x2='21.5' y2='12' stroke='%23808495' stroke-width='1.6'/%3E"
+    "%3C/svg%3E"
+)
+st.markdown(
+    f"""<style>
+    [data-testid="stStatusWidgetRunningManIcon"] {{ display: none !important; }}
+    [data-testid="stStatusWidgetRunningIcon"] {{
+        background-image: url("{_BRICK_ICON}");
+        background-size: contain;
+        background-position: center;
+        background-repeat: no-repeat;
+    }}
+    </style>""",
+    unsafe_allow_html=True,
+)
+
 QUALITY_VARS = [
     "혼련물온도_평균", "총혼련시간_평균초", "Mixer모터전류_평균",
     # 혼련물 입도 — 충진깊이 설명력 상위(0.300mm↓ +0.45 / 0.075mm↓ -0.37)
@@ -187,7 +220,23 @@ def specs_for(product: str) -> dict:
         return {} if product in PRODUCT_PENDING else BASE_SPECS
     merged = dict(BASE_SPECS)
     merged.update(override)
-    return merged
+    # by_product 에서 null 로 둔 항목 = 그 제품의 검사 항목이 아니거나 규격이 없다.
+    # 공통 specs 값을 물려받으면 안 되므로 뺀다(예: MY-H53 열간곡강도·Al2O3·SiO2).
+    return {k: v for k, v in merged.items() if v}
+
+
+# 최악값 판정에 쓸 열. MES 가 물성 3개를 표본 2개·불량허용 0 으로 검사하므로
+# 2개 중 하나라도 벗어나면 이탈이다 — 평균으로 판정하면 개별 이탈이 가려진다.
+# min 규격은 최솟값이, max 규격은 최댓값이 최악이다.
+# 화학성분은 표본추출수 1 이라 평균=실측값이다.
+# 소지비중은 min/max 가 Dataset 에 있고 MES 도 표본 2개·불량허용 0 이지만,
+# 최악값으로 바꾸면 이탈이 786 → 1,271 건으로 늘어 영향이 크다. 규격 버전 충돌
+# (V3/V5/V6)도 미해결이라 사용자 승인 전까지 평균 판정을 유지한다(2026-10-20).
+WORST_COLS = {
+    "부피비중_평균": ("부피비중_최소", "부피비중_최대"),
+    "기공률_평균": ("기공률_최소", "기공률_최대"),
+    "압축강도_평균": ("압축강도_최소", "압축강도_최대"),
+}
 
 
 SPECS = BASE_SPECS
@@ -203,6 +252,36 @@ def spec_verdict(value, spec):
     if hi is not None and value > hi:
         return "이탈"
     return "적합"
+
+
+def spec_verdict_worst(frame, field, spec):
+    """로트별 최악값 판정 → 적합/이탈/미상 Series + 근거 Series.
+
+    min/max 열이 있는 지표는 그 값으로, 없으면 평균으로 판정한다.
+    """
+    cols = WORST_COLS.get(field)
+    if not cols or not all(c in frame.columns for c in cols):
+        v = pd.to_numeric(frame.get(field), errors="coerce")
+        return v.map(lambda x: spec_verdict(x, spec)), pd.Series("평균", index=frame.index)
+    lo_v = pd.to_numeric(frame[cols[0]], errors="coerce")
+    hi_v = pd.to_numeric(frame[cols[1]], errors="coerce")
+    lo, hi = spec.get("min"), spec.get("max")
+    out = pd.Series("적합", index=frame.index)
+    why = pd.Series("최악값", index=frame.index)
+    unknown = lo_v.isna() & hi_v.isna()
+    if lo is not None:
+        bad = lo_v.notna() & (lo_v < lo)
+        out[bad] = "이탈"
+        why[bad] = lo_v[bad].map(lambda x: f"최소 {x:g} < {lo:g}")
+    if hi is not None:
+        bad = hi_v.notna() & (hi_v > hi) & (out != "이탈")
+        out[bad] = "이탈"
+        why[bad] = hi_v[bad].map(lambda x: f"최대 {x:g} > {hi:g}")
+    out[unknown] = "미상"
+    why[unknown] = "값없음"
+    if not spec:
+        out[:] = "미상"
+    return out, why
 
 
 def spec_label(spec):
@@ -643,19 +722,22 @@ def _quality_trend():
 
 
 def _spec_pass_ratio(frame, spec_cols=None):
-    """지정한 규격 지표를 모두 만족하는 로트 비율 (값이 있는 지표만 대상). → (비율%, 판정대상수)."""
+    """지정한 규격 지표를 모두 만족하는 로트 비율 (값이 있는 지표만 대상). → (비율%, 판정대상수).
+
+    물성 3개는 최악값으로 판정한다 — _spec_group_masks 와 같은 기준이어야 한다.
+    """
     cols = [c for c in (spec_cols if spec_cols is not None else SPECS)
             if c in SPECS and c in frame.columns]
     if not cols:
         return None, 0
-    judged = frame[frame[cols].notna().any(axis=1)]
-    if judged.empty:
+    verd = pd.DataFrame({c: spec_verdict_worst(frame, c, SPECS[c])[0] for c in cols},
+                        index=frame.index)
+    judged_mask = (verd != "미상").any(axis=1)
+    n = int(judged_mask.sum())
+    if not n:
         return None, 0
-    def all_ok(r):
-        vs = [spec_verdict(r[c], SPECS[c]) for c in cols if pd.notna(r[c])]
-        return vs and all(v == "적합" for v in vs)
-    ok = judged.apply(all_ok, axis=1).sum()
-    return ok / len(judged) * 100, len(judged)
+    ok = int((judged_mask & ~(verd == "이탈").any(axis=1)).sum())
+    return ok / n * 100, n
 
 
 LOW_N = 50  # 판정대상이 이보다 적으면 저표본 경고
@@ -1000,15 +1082,34 @@ def render_lot_query():
     st.title("Lot 조회")
     st.caption(f"필터 적용 대상 {len(f):,} 건 · 로트번호(문자열, 앞자리 0 보존)로 검색")
 
-    c1, c2 = st.columns([2, 1])
+    c1, c2, c3 = st.columns([2, 1, 1])
     q = c1.text_input("로트번호 검색 (부분일치)", "").strip()
     shape_pick = c2.selectbox("Shape", ["(전체)"] + sorted(f["표준shape"].dropna().unique().tolist()))
+    spec_pick = c3.selectbox(
+        "규격 판정", ["(전체)", "적합", "이탈", "— (판정 불가)"],
+        help="최종 규격(핵심 3축 + 보조 5개) 기준. 자세한 뜻은 표의 '규격' 열 도움말 참조.")
 
     cand = f
     if q:
         cand = cand[cand["로트번호"].astype(str).str.contains(q, case=False, na=False)]
     if shape_pick != "(전체)":
         cand = cand[cand["표준shape"] == shape_pick]
+
+    # 규격 판정은 300건을 자르기 '전에' 한다. 뒤에 하면 상위 300건 안의 이탈만
+    # 걸러져 전체 이탈 건을 놓친다.
+    final_fields = CORE_FINAL_SPECS + AUX_FINAL_SPECS
+    judged_all, defect_all, verd_all = _spec_group_masks(cand, final_fields)
+    has_spec = bool(judged_all.any())
+    if spec_pick != "(전체)" and has_spec:
+        if spec_pick == "적합":
+            cand = cand[judged_all & ~defect_all]
+        elif spec_pick == "이탈":
+            cand = cand[defect_all]
+        else:
+            cand = cand[~judged_all]
+    elif spec_pick != "(전체)":
+        st.caption("규격 판정 대상이 없어 판정 필터를 적용하지 않았습니다.")
+
     cand = cand.sort_values("_생산시각", ascending=False, na_position="last")
 
     st.markdown(f"**검색 결과 {len(cand):,} 건**")
@@ -1016,21 +1117,51 @@ def render_lot_query():
         st.info("조건에 맞는 Lot·shape 이 없습니다.")
         return
 
-    view = cand[["로트번호", "제품", "표준shape", "배합", "연결상태", "데이터품질점수", "_생산시각"]].head(300).rename(
+    top = cand.head(300)
+    view = top[["로트번호", "제품", "표준shape", "배합", "연결상태", "데이터품질점수", "_생산시각"]].rename(
         columns={"표준shape": "Shape", "배합": "Recipe", "연결상태": "상태",
                  "데이터품질점수": "품질점수", "_생산시각": "생산시각"})
-    st.dataframe(view, hide_index=True, use_container_width=True, height=240,
-                 column_config={"품질점수": st.column_config.NumberColumn(format="%.1f")})
+
+    # 최종 규격(핵심 3축 + 보조 5개) 중 하나라도 이탈하면 표시한다.
+    # 판정은 _spec_group_masks 를 재사용한다 — 같은 기준을 두 번 구현하면 어긋난다.
+    # 색칠 대신 텍스트로 둔 이유: st.dataframe 에 Styler 를 넣으면 열 정렬이 막힌다.
+    cfg = {"품질점수": st.column_config.NumberColumn(format="%.1f")}
+    if has_spec:
+        judged, defect = judged_all.loc[top.index], defect_all.loc[top.index]
+        n_dev = (verd_all.loc[top.index] == "이탈").sum(axis=1)
+        view.insert(5, "규격", [
+            f"⚠ 이탈 {n}" if d else ("적합" if j else "—")
+            for j, d, n in zip(judged, defect, n_dev)])
+        cfg["규격"] = st.column_config.TextColumn(
+            "규격",
+            help="최종 규격(핵심 3축: 부피비중·기공률·압축강도 + 보조: 열간곡강도·제품화학) "
+                 "중 하나라도 이탈하면 '⚠ 이탈 N'(N=이탈 항목 수). "
+                 "'적합'은 측정된 항목이 전부 규격 안이라는 뜻이고 전 항목을 검사했다는 뜻은 "
+                 "아니다 — 보조 최종은 커버리지가 낮다. '—'는 판정할 값이 없는 경우.")
+    elif multi_product:
+        st.caption("제품을 여러 개 선택해 규격 판정 열을 표시하지 않습니다 "
+                   "(제품별 규격이 달라 한 판정선에 섞지 않습니다).")
+
+    # 표에서 행을 고르면 아래 상세가 그 Lot 으로 바뀐다. single-row-required 는
+    # 항상 한 행이 선택된 상태를 유지하므로(없으면 첫 행) 상세가 비는 일이 없다.
+    st.caption("행 왼쪽을 클릭하면 아래 상세가 그 Lot·shape 으로 바뀝니다.")
+    ev = st.dataframe(view, hide_index=True, use_container_width=True, height=240,
+                      column_config=cfg, key="lot_table",
+                      on_select="rerun", selection_mode="single-row-required")
     if len(cand) > 300:
         st.caption("상위 300건만 표시. 검색어로 좁혀 주세요.")
 
-    labels = [f"{r.로트번호}  ·  {r.제품}  ·  {r.표준shape}  ·  {r.연결상태}" for r in cand.head(300).itertuples()]
-    pick = st.selectbox("상세 볼 Lot·shape 선택", labels)
-    row = cand.head(300).iloc[labels.index(pick)]
+    # 선택 행 → 상세. 필터를 바꿔 행 수가 줄면 이전 선택 번호가 범위를 넘을 수 있어
+    # 그때는 첫 행으로 되돌린다.
+    rows = getattr(ev.selection, "rows", []) if ev else []
+    pos = rows[0] if rows and rows[0] < len(top) else 0
+    row = top.iloc[pos]
 
     st.divider()
-    h1, h2, h3, h4, h5, h6, h7 = st.columns(7)
-    h1.metric("로트번호", str(row["로트번호"]))
+    # 로트번호는 11자(240507P0059)라 metric 칸에 넣으면 잘린다. 제목으로 올려 창 크기와
+    # 무관하게 전부 보이게 한다.
+    st.subheader(str(row["로트번호"]))
+    h2, h3, h4, h5, h6, h7 = st.columns(6)
     h2.metric("제품", str(row["제품"]) if "제품" in row else "—")
     h3.metric("공장", str(row["공장"]) if "공장" in row and row["공장"] else "—")
     h4.metric("Shape", str(row["표준shape"]))
@@ -1045,13 +1176,26 @@ def render_lot_query():
 
     # 규격 판정
     sv = []
+    one = df.loc[[row.name]] if row.name in df.index else None
     for field, sp in SPECS.items():
         if field not in df.columns:
             continue
         v = row.get(field)
+        # 물성 3개는 최악값으로 판정하고 실측 칸에 min~max 를 함께 보여준다.
+        # 평균만 보이면 "4.0 인데 왜 이탈?" 처럼 판정 근거를 알 수 없다.
+        cols = WORST_COLS.get(field)
+        if cols and one is not None and all(c in df.columns for c in cols):
+            verd, why = spec_verdict_worst(one, field, sp)
+            verd, why = verd.iloc[0], why.iloc[0]
+            lo_v, hi_v = row.get(cols[0]), row.get(cols[1])
+            shown = (f"{_fmt_cell(field, v)} (최소 {_fmt_cell(field, lo_v)} ~ "
+                     f"최대 {_fmt_cell(field, hi_v)})"
+                     if pd.notna(lo_v) and pd.notna(hi_v) else _fmt_cell(field, v))
+        else:
+            verd, why, shown = spec_verdict(v, sp), "평균", _fmt_cell(field, v)
         sv.append({"계층": SPEC_TIER.get(field, "기타"),
                    "지표": field.replace("_평균", ""), "규격": spec_label(sp),
-                   "실측": _fmt_cell(field, v), "판정": spec_verdict(v, sp)})
+                   "실측": shown, "판정": verd, "판정근거": why})
     if sv:
         st.markdown("#### 규격 판정")
         svd = pd.DataFrame(sv)
@@ -1062,7 +1206,9 @@ def render_lot_query():
         gate_iss = int((svd[svd["계층"] == "중간 관문"]["판정"] == "이탈").sum())
         st.caption(f"최종 제품 규격 이탈 {fin_iss}건 · 중간 관문 이탈 {gate_iss}건 "
                    f"(판정 {int((svd['판정'] != '미상').sum())}건 / 규격 {len(sv)}개). "
-                   "중간 관문(소지비중·입도)은 최종 합격 판정이 아님.")
+                   "중간 관문(소지비중·입도)은 최종 합격 판정이 아님. "
+                   "물성 3개는 표본 2개 중 최악값으로 판정합니다(MES 불량허용수 0). "
+                   "이 제품의 검사 항목이 아닌 규격은 표에 나오지 않습니다.")
 
         def _highlight_deviation(row):
             style = "background-color: #FFF59D" if row["판정"] == "이탈" else ""
@@ -1584,13 +1730,17 @@ def _g4_eval_masks(frame):
 
 
 def _spec_group_masks(frame, fields):
-    """지정한 규격 묶음의 ② 재계산 (판정가능, 이탈, 판정표) 반환."""
+    """지정한 규격 묶음의 ② 재계산 (판정가능, 이탈, 판정표) 반환.
+
+    물성 3개는 최악값으로 판정한다(MES 표본 2개·불량허용 0). 평균으로 판정하면
+    2개 중 하나만 벗어난 로트를 놓친다.
+    """
     cols = [c for c in fields if c in SPECS and c in frame.columns]
     if not cols:
         empty = pd.Series(False, index=frame.index)
         return empty, empty, pd.DataFrame(index=frame.index)
     verd = pd.DataFrame(
-        {c: frame[c].map(lambda v, sp=SPECS[c]: spec_verdict(v, sp)) for c in cols},
+        {c: spec_verdict_worst(frame, c, SPECS[c])[0] for c in cols},
         index=frame.index)
     judged = (verd != "미상").any(axis=1)
     defect = (verd == "이탈").any(axis=1) & judged

@@ -31,6 +31,14 @@ from analysis_pipeline.core import products as core_products  # noqa: E402
 from analysis_pipeline.models.train_models import CORE_NUMERIC, DATE_COL, RANDOM_STATE  # noqa: E402
 
 FINAL_PHYS = ["부피비중_평균", "기공률_평균", "압축강도_평균"]
+# MES 가 물성 3개를 표본 2개·불량허용 0 으로 검사한다 → 2개 중 하나라도 규격을
+# 벗어나면 이탈이다. 평균으로 판정하면 개별 이탈이 가려지므로 최악값을 쓴다
+# (min 규격은 최솟값, max 규격은 최댓값). 2026-10-20 사용자 확인.
+WORST_COLS = {
+    "부피비중_평균": ("부피비중_최소", "부피비중_최대"),
+    "기공률_평균": ("기공률_최소", "기공률_최대"),
+    "압축강도_평균": ("압축강도_최소", "압축강도_최대"),
+}
 GATE_FIELDS = {
     "소지비중_규격이탈": "소지비중_평균",
     "입도_2.80mm_규격이탈": "혼련입도_2.80mm이상_평균",
@@ -46,6 +54,18 @@ def _verdict(v, sp):
     if lo is not None and v < lo:
         return "이탈"
     if hi is not None and v > hi:
+        return "이탈"
+    return "적합"
+
+
+def _verdict_worst(lo_v, hi_v, sp):
+    """표본 중 최악값 판정. min/max 열이 없으면 호출하지 않는다."""
+    if (lo_v is None or pd.isna(lo_v)) and (hi_v is None or pd.isna(hi_v)):
+        return "미상"
+    lo, hi = sp.get("min"), sp.get("max")
+    if lo is not None and lo_v is not None and not pd.isna(lo_v) and lo_v < lo:
+        return "이탈"
+    if hi is not None and hi_v is not None and not pd.isna(hi_v) and hi_v > hi:
         return "이탈"
     return "적합"
 
@@ -69,8 +89,18 @@ def _prep(df, specs, spec_doc=None):
         row_specs = [specs] * len(d)
 
     def _col_verdict(field):
+        """물성 3개는 최악값으로, 그 밖은 평균으로 판정한다."""
+        cols = WORST_COLS.get(field)
+        if cols and all(c in d.columns for c in cols):
+            lo_s = pd.to_numeric(d[cols[0]], errors="coerce")
+            hi_s = pd.to_numeric(d[cols[1]], errors="coerce")
+            return pd.Series(
+                [_verdict_worst(lo_v, hi_v, rs.get(field) or {}) if rs.get(field) else "미상"
+                 for lo_v, hi_v, rs in zip(lo_s, hi_s, row_specs)],
+                index=d.index)
         return pd.Series(
-            [_verdict(v, rs.get(field) or {}) for v, rs in zip(d[field], row_specs)],
+            [_verdict(v, rs.get(field) or {}) if rs.get(field) else "미상"
+             for v, rs in zip(d[field], row_specs)],
             index=d.index)
 
     g4j = d["G4검사행수"].fillna(0) > 0
