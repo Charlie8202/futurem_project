@@ -31,6 +31,9 @@ from analysis_pipeline.core import products as core_products  # noqa: E402
 from analysis_pipeline.core import sources as core_sources  # noqa: E402
 
 LOT = re.compile(r"^\d{6}P\d{4}$")
+# G4 생산 LotNo 공백 행 복구용 (본체와 같은 규칙을 독립으로 적는다)
+LOT_IN_MEMO = re.compile(r"\d{6}P\d{4}")
+REQ_IN_MEMO = re.compile(r"\b(\d{6})-(\d{3})\b")
 WCSV = {"station": 0, "time": 2, "temp": 3, "humidity": 11}
 
 
@@ -88,17 +91,61 @@ def stat3(vals):
 
 
 def read_group_lotshape(cfg, name, value_roles):
-    """G3/G4 를 (로트,제품,shape)->{role:[값...]} 로 독립 수집."""
+    """G3/G4 를 (로트,제품,shape)->{role:[값...]} 로 독립 수집.
+
+    G4 는 생산 LotNo 공백 행의 로트를 비고에서 복구한다(2026-10-21). 본체
+    group4_feature_pipeline 과 같은 규칙을 독립으로 적어 대조한다 —
+    비고의 로트번호, 또는 하이픈 표기 의뢰번호(230731-011 → 230731011)를
+    로트로 되돌린다.
+    """
     schema = core_config.load_schema(name)
     tables = core_sources.load_source(core_config.source_files(cfg, name), schema, log=lambda m: None)
+
+    # G4: 의뢰번호 → 로트 매핑 (복구용). G4 자체 + G3 제품검사 의뢰번호에서 모은다.
+    req_to_lot = defaultdict(set)
+    if name == "group4":
+        for t in tables:
+            if not t.has_role("req_no"):
+                continue
+            cq, cl = t.index("req_no"), t.index("lot")
+            for _er, row in t.iter_rows():
+                q, l = txt(row[cq]), txt(row[cl])
+                if q and LOT.fullmatch(l):
+                    req_to_lot[q].add(l)
+        try:
+            g3s = core_config.load_schema("group3")
+            for t in core_sources.load_source(core_config.source_files(cfg, "group3"),
+                                              g3s, log=lambda m: None):
+                if not t.has_role("final_req_no"):
+                    continue
+                cf, cl = t.index("final_req_no"), t.index("lot")
+                for _er, row in t.iter_rows():
+                    f, l = txt(row[cf]), txt(row[cl])
+                    if f and LOT.fullmatch(l):
+                        req_to_lot[f].add(l)
+        except Exception:
+            pass
+
     out = defaultdict(lambda: defaultdict(list))
     counts = defaultdict(int)
     for t in tables:
         ci = {r: t.index(r) for r in ({"lot", "material"} | set(value_roles))}
+        c_memo = t.index("memo") if t.has_role("memo") else None
         for _er, row in t.iter_rows():
             lot = txt(row[ci["lot"]])
             if not LOT.fullmatch(lot):
-                continue
+                if name != "group4" or c_memo is None:
+                    continue
+                memo = txt(row[c_memo])
+                m = LOT_IN_MEMO.search(memo)
+                if m:
+                    lot = m.group(0)
+                else:
+                    d = REQ_IN_MEMO.search(memo)
+                    cand = req_to_lot.get(d.group(1) + d.group(2)) if d else None
+                    if not cand or len(cand) != 1:
+                        continue
+                    lot = next(iter(cand))
             prod, shp = core_products.split_material(cfg, txt(row[ci["material"]]))
             key = (lot, prod, shp)
             counts[key] += 1

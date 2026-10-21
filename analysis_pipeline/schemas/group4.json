@@ -49,6 +49,7 @@
     "mold_equipment":    { "header": "성형설비명",                   "expected_index": 51 },
     "req_time":          { "header": "의뢰일시",                     "expected_index": 52 },
     "sample_date":       { "header": "채취일자",                     "expected_index": 53 },
-    "inspect_date":      { "header": "검사일자",                     "expected_index": 55 }
+    "inspect_date":      { "header": "검사일자",                     "expected_index": 55 },
+    "memo":              { "header": "비고",                         "expected_index": 59, "required": false }
   }
 }

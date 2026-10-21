@@ -27,6 +27,33 @@ from analysis_pipeline.core import products as core_products  # noqa: E402
 from analysis_pipeline.core import sources as core_sources  # noqa: E402
 
 LOT_PATTERN = re.compile(r"^\d{6}P\d{4}$")
+# 비고에서 로트번호를 찾는 패턴 (문장 중간에 있어도 잡는다)
+LOT_IN_MEMO = re.compile(r"\d{6}P\d{4}")
+# 비고의 '230731-011' = 의뢰번호 230731011 의 하이픈 표기 (2026-10-21 사용자 확인)
+REQ_IN_MEMO = re.compile(r"\b(\d{6})-(\d{3})\b")
+
+
+def recover_lot(memo, req_to_lot):
+    """생산 LotNo 공백 행의 로트를 비고에서 복구 → (로트, 출처).
+
+    같은 로트의 추가 항목 검사(열간곡강도·성분)가 LotNo 없이 기록되는 경우가 있다.
+    비고에 로트번호가 직접 적히거나, 하이픈 표기 의뢰번호가 적힌다.
+    복구 못 하면 ("", "확인필요") — 원본을 고치지 않고 출처를 남긴다.
+    """
+    memo = text(memo)
+    if not memo:
+        return "", "확인필요"
+    m = LOT_IN_MEMO.search(memo)
+    if m:
+        return m.group(0), "비고_로트번호"
+    d = REQ_IN_MEMO.search(memo)
+    if d:
+        cand = req_to_lot.get(d.group(1) + d.group(2))
+        if cand and len(cand) == 1:
+            return next(iter(cand)), "비고_의뢰번호"
+        if cand:
+            return "", "의뢰번호_모호"
+    return "", "확인필요"
 
 MEASURE_ROLES = {
     "부피비중": "bulk_density",
@@ -88,21 +115,56 @@ def load_group4(cfg):
     col = {}
     records = []
     invalid = Counter()
+    recovered = Counter()
+
+    # 1패스: 의뢰번호 → 로트 매핑. LotNo 가 적힌 행과 G3 '제품검사 의뢰번호' 에서 모은다.
+    # 비고의 하이픈 의뢰번호(230731-011)를 로트로 되돌리는 데 쓴다.
+    req_to_lot = defaultdict(set)
+    for table in tables:
+        tcol = {role: table.index(role) for role in schema["roles"] if table.has_role(role)}
+        if "req_no" not in tcol:
+            continue
+        for _excel_row, row in table.iter_rows():
+            lot = text(row[tcol["lot"]])
+            req = text(row[tcol["req_no"]])
+            if req and LOT_PATTERN.fullmatch(lot):
+                req_to_lot[req].add(lot)
+    try:
+        g3_schema = core_config.load_schema("group3")
+        for table in core_sources.load_source(core_config.source_files(cfg, "group3"),
+                                              g3_schema, log=lambda m: None):
+            if not table.has_role("final_req_no"):
+                continue
+            i_f, i_l = table.index("final_req_no"), table.index("lot")
+            for _excel_row, row in table.iter_rows():
+                f, l = text(row[i_f]), text(row[i_l])
+                if f and LOT_PATTERN.fullmatch(l):
+                    req_to_lot[f].add(l)
+    except Exception:   # G3 를 못 읽어도 G4 집계는 계속한다
+        invalid["G3_매핑_실패"] += 1
+
+    # 2패스: 레코드 생성. LotNo 공백이면 비고에서 복구한다.
     for table in tables:
         tcol = {role: table.index(role) for role in schema["roles"] if table.has_role(role)}
         if not col:
             col = dict(tcol)
         for excel_row, row in table.iter_rows():
             lot = text(row[tcol["lot"]])
+            lot_source = "원본"
             if not LOT_PATTERN.fullmatch(lot):
-                invalid["로트형식"] += 1
-                continue
+                memo = row[tcol["memo"]] if "memo" in tcol else ""
+                lot, lot_source = recover_lot(memo, req_to_lot)
+                recovered[lot_source] += 1
+                if not LOT_PATTERN.fullmatch(lot):
+                    invalid["로트형식"] += 1
+                    continue
             material = text(row[tcol["material"]])
             product, shape = core_products.split_material(cfg, material)
             if not shape:
                 invalid["shape없음"] += 1
             rec = {
                 "file": table.file, "excel_row": excel_row, "lot": lot,
+                "lot_source": lot_source,
                 "material": material, "product": product, "shape": shape,
                 "evaluation": text(row[tcol["evaluation"]]),
                 "retest": text(row[tcol["retest"]]),
@@ -117,6 +179,8 @@ def load_group4(cfg):
             for role in list(MEASURE_ROLES.values()) + list(CHEM_ROLES.values()):
                 rec[role] = number(row[tcol[role]]) if role in tcol else None
             records.append(rec)
+    for k, v in recovered.items():
+        invalid[f"로트복구_{k}"] = v
     return records, invalid
 
 
@@ -150,6 +214,8 @@ def aggregate(records):
             round(fail_n / len(group), 6) if group else None, retest_n,
             " | ".join(f"{k}:{c}" for k, c in sorted(evals.items())),
             int(max(rounds)) if rounds else 0,
+            # 로트 복구 건수 — 비고에서 되살린 행이 몇 개 섞였는지 남긴다
+            sum(1 for r in group if r.get("lot_source", "원본") != "원본"),
             bd[0], bd[1], bd[2], bd[3], bd[6],
             po[0], po[1], po[2], po[3], po[6],
             cc[0], cc[1], cc[2], cc[3], cc[6],
@@ -187,6 +253,7 @@ def main():
         "summary_headers": [
             "로트번호", "제품", "표준shape", "G4자재코드", "G4배합명",
             "G4검사행수", "합격건수", "불합격건수", "불합격비율", "재검사건수", "평가_건수", "최대차수",
+            "로트복구행수",
             "부피비중_유효행수", "부피비중_평균", "부피비중_표준편차", "부피비중_최소", "부피비중_최대",
             "기공률_유효행수", "기공률_평균", "기공률_표준편차", "기공률_최소", "기공률_최대",
             "압축강도_유효행수", "압축강도_평균", "압축강도_표준편차", "압축강도_최소", "압축강도_최대",
