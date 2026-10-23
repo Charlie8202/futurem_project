@@ -1,6 +1,6 @@
 # 현재 코드 상태
 
-기준 시점: 2026-10-19 (조정품 제외 + 재고 상한 4h + Pallet No 규칙 + 대시보드 다중 필터)
+기준 시점: 2026-10-21 (후공정 검사 원본 교체 + 샘플 단위 연계 + 규격 판정 MES 교정)
 
 > 실행: `PYTHONIOENCODING=utf-8 .venv\Scripts\python.exe run_pipeline.py --config analysis_pipeline/config.json --allow-source-change`
 > (2026-10-01 환경 이전 — 구 codex-runtime python 아님)
@@ -152,6 +152,32 @@
 - 상한 4h: 2h 는 가설 검증 불가(2h초과 표본 0), 6h 는 95% 분위가 3.21→4.77h 로 벌어짐
 - 모델 확장창 홀드아웃 R²: 소지비중 +0.133 / 기공률 +0.192 / 압축강도 **+0.085**(물성 교체로 음수→양수) / 부피비중 +0.019 미일반화
 
+## 샘플 단위 연계 (별도 산출물, 2026-10-20)
+
+| 파일 | 역할 | 상태 |
+|---|---|---|
+| `sample_link_pipeline.py` | G3 `제품검사 의뢰번호`+`차수` = G4 `의뢰번호`+`차수` 로 **벽돌 1매** 단위 연결. 자체 검증 6항목 | PASS |
+| `export_sample_link.py` | Excel 5시트(읽는법·요약·샘플연계·집계기준·검증). G3·G4 파일명·엑셀행으로 원본 추적 | PASS |
+| `schemas/group3.json` | `final_req_no` 역할 추가(required false — 채움률 13.3%) | 확정 |
+
+- 산출: `sample_link/sample_link.json` — **3,814매** (M-25FR 3,504 · MY-H53 310). 로트 불일치 6건 제외
+- **로트 단위 Dataset 을 대체하지 않는다** — 로트 단위는 혼련·성형 조건과 품질, 샘플 단위는 중간 관문과 최종 물성의 관계
+- 근거: 품질 변동의 31~33% 가 로트 '안' 에서 생기고, 로트의 54~69% 가 한 로트 안에서 적합·이탈이 공존한다. 로트 평균을 라벨로 쓰면 절반이 부정확하다
+- MES `표본추출수 2 · 불량허용수 0` 과 일치 — 같은 2매를 성형검사·후공정에서 각각 측정
+
+## 후공정 검사 원본 교체 + 로트 복구 (2026-10-21)
+
+| 파일 | 변경 |
+|---|---|
+| `group4_feature_pipeline.py` | **2패스 구조** — 1패스에서 의뢰번호→로트 매핑 수집(G4 자체 + G3 `제품검사 의뢰번호`), 2패스에서 복구. `recover_lot()`, `lot_source` 필드, `로트복구행수` 열 |
+| `verify_lot_dataset.py` | 같은 복구 규칙을 **독립 구현**(본체 코드 재사용 안 함) |
+| `schemas/group4.json` | `memo` 역할 추가(59번 열, required false) |
+| `models/train_models.py` | C-2 — 공장 변수 제거. `공장`·`성형기` 숫자변환 제외 |
+
+- 원본: `4_검사_B7_M-25FR.xlsx`(11,476행) · `4_검사_B7_MY-H53.xlsx`(2,064행). 기존 5개는 `_archive_g4/` 로 **이동**(삭제 아님 — 기존에만 있는 2건 보존 + 이관 회귀 대조)
+- 복구: 비고 로트번호 6,252 + 하이픈 의뢰번호 624 = **6,876건**. 확인필요 2,452건은 건수만 기록
+- 유효 행 1,642 → **11,088**. 최종물성 커버리지 40.3% → **99.6%**
+
 ## 조사 스크립트 (읽기 전용, 파이프라인 미포함)
 
 | 파일 | 용도 |
@@ -162,14 +188,20 @@
 | `tmp_pallet_rule.py` | Pallet No 표기 규칙 전수 검정 |
 | `tmp_pallet_date.py` | 성형 Pallet 날짜 불일치 규명(08시 작업일 경계) |
 | `tmp_overlap_list.py` → `tmp_overlap_export.py` | 혼련물 중첩 277건 → 생산부서 공유 엑셀 |
+| `tmp_spec_compare.py` | 규격 수정 전후 비교(현재 / 규격교체 / 최악값 3단계) |
+| `tmp_sampling_density.py` | 검사 1건이 대표하는 물량(개수·중량) |
+| `tmp_sampling_rule.py` | 샘플링 규칙 검증(물량 연동 vs 로트당 고정) |
+| `tmp_ml_bottleneck.py` | 분산 분해·커버리지로 ML 병목 진단 |
 
 전부 원본을 고치지 않는다. 산출물은 stdout 요약 또는 별도 파일.
 
-## 현재 상태 (2026-10-19)
+## 현재 상태 (2026-10-21)
 
-- 현재 run `outputs/run_20261019_175036` — **30단계: 28 PASS + 2 SKIP, 전체 검증 PASS**
-- 통합 Dataset **1,947 × 139열**. 검증 16항목 PASS
+- 현재 run `outputs/run_20261021_191000` — **32단계: 30 PASS + 2 SKIP, 전체 검증 PASS**
+- 통합 Dataset **2,012 × 139열**. 검증 16항목 PASS. **최종물성 커버리지 99.6%**
+- 샘플 단위 연계 **3,814매** (검증 6항목 PASS)
+- 모델 **n=565** — 라벨은 2,001행인데 B5·B6 에 혼련·성형 입력이 없어 탈락한다. 일반화 2개(소지비중 +0.133 · 기공률 +0.102), 압축강도·부피비중 미일반화. **표본 1.4% 변동에 R² 가 47% 흔들린다**
 - **SKIP 2건**: `group2-export`·`group1-export` — `@oai/artifact-tool` 이 공개 npm 에 없다(구 codex-runtime 내장). 분석 영향 없음, 필요 시 openpyxl 재구현
-- **SOURCE_HASHES 가 낡았다** — 등록 18개, 실제 matched 13 / new 8 / changed 5. 매 실행에 `--allow-source-change` 필요. 재기준선 미실행
+- **SOURCE_HASHES 가 낡았다** — 신규 G4 2개 미등록. 매 실행에 `--allow-source-change` 필요. 재기준선 미실행
 - `vocab_baseline.json` 2026-09-22 자 — MY-H53 추가 이후 미갱신
 - 대시보드 `use_container_width` 폐기 예정 API — streamlit 올리면 깨진다
