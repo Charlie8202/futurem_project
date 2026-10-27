@@ -40,7 +40,7 @@ CATEGORICAL = {
     "dry_furnace": [("설비", "equipment")],
     "knead_psd": [("설비", "equipment"), ("배합", "recipe_code"),
                   ("검사유형", "inspect_type"), ("평가", "evaluation")],
-    "material_cfmg": [("자재코드", "grade"), ("공급사", "supplier"), ("합부", "pass_fail")],
+    "material_cfmg": [("자재코드", "size"), ("공급사", "supplier"), ("합부", "pass_fail")],
 }
 
 

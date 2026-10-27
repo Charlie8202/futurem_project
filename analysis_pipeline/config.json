@@ -10,6 +10,7 @@
     "weather": "*_weather_data.csv",
     "knead_psd": "1b_혼련_입도*.xlsx",
     "material_cfmg": "0_원료_CFMG.xlsx",
+    "material_usage": "1c_혼련_사용자재_*.xlsx",
     "dry_furnace": "3b_건조_로온도.xlsx",
     "binder_type": "1_혼련_배합_바인더*.xlsx"
   },

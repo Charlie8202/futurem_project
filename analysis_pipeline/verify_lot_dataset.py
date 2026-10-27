@@ -247,13 +247,16 @@ def read_g1_stat_extra(cfg):
 
 
 def read_material_cfmg(cfg):
-    """CFMG 원료: 등급별 (채취일, {MgO,SiO2,Fe2O3}) 리스트. 검사번호 평균 후."""
+    """CFMG 원료: 입도별 (채취일, {MgO,SiO2,Fe2O3}) 리스트. 검사번호 평균 후.
+
+    자재코드 접미는 입도 구분이다(5-3/3-1/1-/M=Mill 미분) — 품질 등급이 아니다.
+    """
     if "material_cfmg" not in cfg.get("sources", {}):
         return None
     import openpyxl
     from collections import defaultdict as dd
     gm = {"TCFMG_5-3": "5-3", "TCFMG_3-1": "3-1", "TCFMG_1-": "1-", "TCFMG_M": "M"}
-    lot_grade = dd(list)  # (lot,grade) -> [ {MgO,..} ]
+    lot_size = dd(list)  # (lot,size) -> [ {MgO,..} ]
     for fp in core_config.source_files(cfg, "material_cfmg"):
         wb = openpyxl.load_workbook(fp, read_only=True, data_only=True)
         for i, row in enumerate(wb.active.iter_rows(values_only=True)):
@@ -262,10 +265,10 @@ def read_material_cfmg(cfg):
             lot, g = txt(row[2]), txt(row[3])
             if not lot or g not in gm:
                 continue
-            lot_grade[(lot, g)].append({"date": str(row[1])[:10],
+            lot_size[(lot, g)].append({"date": str(row[1])[:10],
                                         "MgO": num(row[41]), "SiO2": num(row[42]), "Fe2O3": num(row[39])})
     per = {v: [] for v in gm.values()}
-    for (lot, g), recs in lot_grade.items():
+    for (lot, g), recs in lot_size.items():
         d = min((r["date"] for r in recs if r["date"]), default="")
         m = {}
         for a in ("MgO", "SiO2", "Fe2O3"):
@@ -282,22 +285,23 @@ def material_composite_ref(per, t):
     from datetime import timedelta
     if t is None:
         return None
-    lo, hi = t - timedelta(days=90), t - timedelta(days=30)
+    # 본체와 같은 창을 독립으로 적는다 — 실측 시간차(중앙 16.0일·P95 44.7일) 기준
+    lo, hi = t - timedelta(days=45), t
     bom = {"5-3": 0.15, "3-1": 0.30, "1-": 0.30, "M": 0.03}
-    grades = {}
+    sizes = {}
     for g, series in per.items():
         win = [m for (d, m) in series if lo <= d < hi]
         if not win:
             continue
-        grades[g] = {a: float(np.mean([m[a] for m in win if m[a] is not None]))
+        sizes[g] = {a: float(np.mean([m[a] for m in win if m[a] is not None]))
                      for a in ("MgO", "SiO2", "Fe2O3")
                      if any(m[a] is not None for m in win)}
-    if not grades:
-        return {"등급수": 0}
-    out = {"등급수": len(grades)}
+    if not sizes:
+        return {"입도수": 0}
+    out = {"입도수": len(sizes)}
     for a in ("MgO", "SiO2", "Fe2O3"):
-        s = sum(bom[g] * gm[a] for g, gm in grades.items() if a in gm)
-        out[a] = s if any(a in gm for gm in grades.values()) else None
+        s = sum(bom[g] * gm[a] for g, gm in sizes.items() if a in gm)
+        out[a] = s if any(a in gm for gm in sizes.values()) else None
     return out
 
 
@@ -523,8 +527,8 @@ def main():
             if not ref:
                 bad.append((key, "재계산 없음"))
                 continue
-            if ref["등급수"] != r[H["원료_창내등급수"]]:
-                bad.append((key, f"등급수 {ref['등급수']} != {r[H['원료_창내등급수']]}"))
+            if ref["입도수"] != r[H["원료_창내입도수"]]:
+                bad.append((key, f"입도수 {ref['입도수']} != {r[H['원료_창내입도수']]}"))
             for a, col in (("MgO", "원료_MgO_가중"), ("SiO2", "원료_SiO2_가중"), ("Fe2O3", "원료_Fe2O3_가중")):
                 if not close(ref.get(a), r[H[col]]):
                     bad.append((key, f"{col} {r[H[col]]} != {ref.get(a)}"))

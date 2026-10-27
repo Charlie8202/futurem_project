@@ -5,11 +5,11 @@
   "header_rows": [1, 2],
   "data_start_row": 3,
   "min_columns": 43,
-  "description": "원부재료 입고검사 실적 — 전융마그네시아(CFMG) 4개 등급의 입고 로트별 시험성적. 원료 로트(Lot No)+자재코드 단위. 화학성분·물리성상. 생산 로트와는 혼련 시각 이전 시간창으로 근사 연결(build_lot_dataset).",
+  "description": "원부재료 입고검사 실적 — 전융마그네시아(CFMG) 4개 입도의 입고 로트별 시험성적. 원료 로트(Lot No)+자재코드 단위. 화학성분·물리성상. 자재코드 접미는 입도 구분이다(5-3=5~3mm, 3-1=3~1mm, 1-=1mm이하, M=Mill 미분) — 품질 등급이 아니다(MgO 97.57~97.77%, 공급사 동일). 생산 로트와는 원료 Lot No 실연결(2025-11~) 또는 혼련 시각 이전 시간창으로 근사 연결(build_lot_dataset).",
   "roles": {
     "sample_date":  { "header": "채취일",              "expected_index": 1 },
     "lot":          { "header": "Lot No",             "expected_index": 2 },
-    "grade":        { "header": "자재코드",             "expected_index": 3 },
+    "size":         { "header": "자재코드",             "expected_index": 3 },
     "pass_fail":    { "header": "합부",                "expected_index": 4 },
     "supplier":     { "header": "공급사명",             "expected_index": 5 },
     "seq":          { "header": "검사번호",             "expected_index": 6 },

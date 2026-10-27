@@ -42,11 +42,11 @@ def main():
     sc = data["scope"]
     _sheet(wb, "요약", ["항목", "값"], [
         ["원본 행수", sc["raw_rows"]],
-        ["원료 로트+등급 수", sc["lot_grade_keys"]],
+        ["원료 로트+입도 수", sc["lot_size_keys"]],
         ["고유 원료 로트", sc["unique_lots"]],
         ["BOM 가중치", json.dumps(data["bom_weights"], ensure_ascii=False)],
-    ] + [[f"{g} 등급", f"{c['로트수']} 로트, {c['채취일_범위'][0]} ~ {c['채취일_범위'][1]}"]
-         for g, c in sc["grade_coverage"].items()])
+    ] + [[f"{g} 입도", f"{c['로트수']} 로트, {c['채취일_범위'][0]} ~ {c['채취일_범위'][1]}"]
+         for g, c in sc["size_coverage"].items()])
     _sheet(wb, "원료로트_성적", data["lot_quality_headers"], data["lot_quality"])
     if data.get("verification"):
         _sheet(wb, "검증", data["verification_headers"], data["verification"])

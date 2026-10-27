@@ -78,7 +78,7 @@ def main():
     # 0. 원본 해시 확인 -----------------------------------------------------
     source_files = []
     for key in ("group1", "group2", "group3", "group4", "weather",
-                "knead_psd", "material_cfmg", "dry_furnace", "binder_type"):
+                "knead_psd", "material_cfmg", "material_usage", "dry_furnace", "binder_type"):
         if key in cfg["sources"]:
             source_files.extend(core_config.source_files(cfg, key))
     ok, report = hashing.check_sources(
@@ -216,6 +216,28 @@ def main():
             man.save(); raise SystemExit(1)
     else:
         man.step("material-cfmg-aggregate", "SKIP", "config.sources.material_cfmg 대상 파일 없음")
+
+    # 4c-2. 혼련 사용 자재 → 원료 투입 비율 (별도 산출물, Dataset 미반영) ----------
+    # 2026-10-27: Dataset 에 넣기 전에 상관·분산을 먼저 본다(혼련물 대기시간과 같은 방식).
+    mu_json = run_dir / "material_usage" / "material_usage.json"
+    try:
+        mu_files = core_config.source_files(cfg, "material_usage")
+    except KeyError:
+        mu_files = []
+    if mu_files:
+        (run_dir / "material_usage").mkdir(exist_ok=True)
+        r = run([PY, "-m", "analysis_pipeline.material_usage_pipeline", "--config", args.config,
+                 "--output-json", str(mu_json)], "혼련 사용 자재 → 원료 투입 비율")
+        man.step("material-usage-aggregate", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+        if r.returncode != 0:
+            man.save(); raise SystemExit(1)
+        r = run([PY, "-m", "analysis_pipeline.verify_material_usage", "--config", args.config,
+                 "--input-json", str(mu_json)], "사용 자재 독립 재현 검증")
+        man.step("material-usage-verify", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+        if r.returncode != 0:
+            man.save(); raise SystemExit(1)
+    else:
+        man.step("material-usage-aggregate", "SKIP", "config.sources.material_usage 대상 파일 없음")
 
     # 4d. 건조로 온도 로그 집계 — 소스가 있을 때만 --------------------------------
     dr_json = run_dir / "dry_furnace" / "dry_furnace_hourly.json"
@@ -367,6 +389,13 @@ def main():
                      f"--input-json={mc_json}", f"--output-xlsx={run_dir / 'material_cfmg' / 'CFMG원료성적.xlsx'}"],
                     "CFMG 원료 성적 Excel")
             man.step("material-cfmg-export", "PASS" if r.returncode == 0 else "FAIL", "")
+
+        if mu_json.exists():
+            r = run([PY, str(PIPELINE / "export_material_usage.py"),
+                     f"--input-json={mu_json}",
+                     f"--output-xlsx={run_dir / 'material_usage' / '혼련사용자재.xlsx'}"],
+                    "혼련 사용 자재 Excel")
+            man.step("material-usage-export", "PASS" if r.returncode == 0 else "FAIL", "")
 
         if dr_json.exists():
             r = run([PY, str(PIPELINE / "export_dry_furnace.py"),

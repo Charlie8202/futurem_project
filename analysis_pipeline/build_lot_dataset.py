@@ -35,9 +35,20 @@ PSD_PREFIXES = [
     "혼련입도_0.300mm이하", "혼련입도_0.075mm이하",
 ]
 
-# 원료(CFMG) 대표값 — 혼련 시각 이전 창 [t-90일, t-30일), BOM 가중(미정규화)
-MAT_WINDOW_BACK = 90
-MAT_WINDOW_GAP = 30
+# 원료(CFMG) 대표값 — 혼련 시각 이전 창 [t-45일, t-0), BOM 가중(미정규화)
+#
+# 2026-10-27 창 교정 (90/30 → 45/0). 사용자재 원본에 기재된 원료 Lot No 로
+# 입고검사와 실연결해 시간차를 실측한 결과:
+#   중앙 16.0일 · 평균 18.6일 · P5 4.9일 · P95 44.7일 · 최대 79.9일 (n=13,321)
+#   음수 0.0% (혼련이 채취보다 먼저인 경우 없음) · 90일 이상 0.0%
+# 구 창 [t-90, t-30) 적중률은 10.3% 였다 — 실제 원료의 89.7% 가 30일 안에
+# 투입되는데 모델은 30~90일 전 성적을 보고 있었다. 즉 구 변수는 그 로트가
+# 실제로 쓴 원료와 거의 무관했다.
+# 창 후보 적중률: [t-30,0) 89.7% · [t-45,0) 95.1% · [t-60,0) 97.5% · [t-90,0) 100%
+# → 적중 95% 를 넘기는 가장 좁은 창으로 45일을 택했다. 넓히면 적중은 오르지만
+#   창이 길어져 '로트 특성' 이 아니라 '날짜 특성' 이 되는 기존 문제가 커진다.
+MAT_WINDOW_BACK = 45
+MAT_WINDOW_GAP = 0
 MAT_BOM = {"5-3": 0.15, "3-1": 0.30, "1-": 0.30, "M": 0.03}
 MAT_CHEM = ["MgO", "SiO2", "CaO", "Fe2O3", "Al2O3", "IgLoss"]
 MAT_PHYS = ["부피비중", "기공율", "흡수율"]
@@ -204,12 +215,12 @@ def knead_psd_by_lot(kp):
     return out
 
 
-def material_cfmg_by_grade(mc):
-    """등급별 (채취일, {속성:값}) 리스트를 채취일 오름차순으로."""
+def material_cfmg_by_size(mc):
+    """입도별 (채취일, {속성:값}) 리스트를 채취일 오름차순으로."""
     h = idx(mc["lot_quality_headers"])
     per = {g: [] for g in MAT_BOM}
     for row in mc["lot_quality"]:
-        g = row[h["BOM등급"]]
+        g = row[h["BOM입도"]]
         d = as_dt(row[h["채취일"]])
         if g not in per or d is None:
             continue
@@ -261,14 +272,14 @@ def dry_composite(by_hour, t_in):
     return out
 
 
-def material_composite(by_grade, t):
-    """혼련 시각 t 의 [t-90일, t-30일) 창에서 등급별 평균 → BOM 가중 대표값."""
+def material_composite(by_size, t):
+    """혼련 시각 t 의 [t-45일, t-0) 창에서 입도별 평균 → BOM 가중 대표값."""
     if t is None:
         return None
     from datetime import timedelta
     lo, hi = t - timedelta(days=MAT_WINDOW_BACK), t - timedelta(days=MAT_WINDOW_GAP)
-    grade_means, n_lots, suppliers = {}, 0, set()
-    for g, series in by_grade.items():
+    size_means, n_lots, suppliers = {}, 0, set()
+    for g, series in by_size.items():
         win = [(attrs, sup) for (d, attrs, sup) in series if lo <= d < hi]
         if not win:
             continue
@@ -282,17 +293,17 @@ def material_composite(by_grade, t):
             vals = [attrs[a] for attrs, _ in win if attrs.get(a) is not None]
             if vals:
                 gm[a] = sum(vals) / len(vals)
-        grade_means[g] = gm
-    if not grade_means:
-        return {"창내등급수": 0, "창내로트수": 0, "공급사수": 0}
-    out = {"창내등급수": len(grade_means), "창내로트수": n_lots, "공급사수": len(suppliers)}
+        size_means[g] = gm
+    if not size_means:
+        return {"창내입도수": 0, "창내로트수": 0, "공급사수": 0}
+    out = {"창내입도수": len(size_means), "창내로트수": n_lots, "공급사수": len(suppliers)}
     for a in MAT_ATTRS:
         acc, wsum = 0.0, 0.0
-        for g, gm in grade_means.items():
+        for g, gm in size_means.items():
             if a in gm:
                 acc += MAT_BOM[g] * gm[a]
                 wsum += MAT_BOM[g]
-        out[a] = acc if wsum > 0 else None  # 미정규화: 흑연·결측 등급 몫은 빠짐
+        out[a] = acc if wsum > 0 else None  # 미정규화: 흑연·결측 입도 몫은 빠짐
     return out
 
 
@@ -508,7 +519,7 @@ DATASET_HEADERS = [
     "혼련입도_0.300mm이하_평균", "혼련입도_0.300mm이하_표준편차",
     "혼련입도_0.075mm이하_평균", "혼련입도_0.075mm이하_표준편차",
     # 원료(CFMG) 대표값 — 혼련 시각 이전 [t-90일, t-30일) BOM 가중(미정규화)
-    "원료연결", "원료_창내등급수", "원료_창내로트수", "원료_공급사수",
+    "원료연결", "원료_창내입도수", "원료_창내로트수", "원료_공급사수",
     "원료_MgO_가중", "원료_SiO2_가중", "원료_CaO_가중", "원료_Fe2O3_가중",
     "원료_Al2O3_가중", "원료_IgLoss_가중",
     "원료_부피비중_가중", "원료_기공율_가중", "원료_흡수율_가중",
@@ -531,7 +542,7 @@ def build(cfg, g1, g2, g3, g4, wx, kp=None, mc=None, dr=None):
     W1 = weather_g1_by_lot(wx)
     W2 = weather_g2_by_lot_shape(wx)
     KP = knead_psd_by_lot(kp) if kp else {}
-    MC = material_cfmg_by_grade(mc) if mc else None
+    MC = material_cfmg_by_size(mc) if mc else None
     DR = dry_furnace_by_hour(dr) if dr else None
     BMAP = load_binder_map(cfg)
     mat_cache: dict = {}
@@ -671,15 +682,15 @@ def build(cfg, g1, g2, g3, g4, wx, kp=None, mc=None, dr=None):
             if key not in mat_cache:
                 mat_cache[key] = material_composite(MC, t_mat)
             mat = mat_cache[key]
-            record["원료연결"] = "Y" if (mat and mat.get("창내등급수", 0) >= 1) else "N"
-            record["원료_창내등급수"] = mat.get("창내등급수") if mat else None
+            record["원료연결"] = "Y" if (mat and mat.get("창내입도수", 0) >= 1) else "N"
+            record["원료_창내입도수"] = mat.get("창내입도수") if mat else None
             record["원료_창내로트수"] = mat.get("창내로트수") if mat else None
             record["원료_공급사수"] = mat.get("공급사수") if mat else None
             for a in MAT_ATTRS:
                 record[f"원료_{a}_가중"] = mat.get(a) if mat else None
         else:
             record["원료연결"] = "N"
-            record["원료_창내등급수"] = record["원료_창내로트수"] = record["원료_공급사수"] = None
+            record["원료_창내입도수"] = record["원료_창내로트수"] = record["원료_공급사수"] = None
             for a in MAT_ATTRS:
                 record[f"원료_{a}_가중"] = None
 
@@ -793,7 +804,7 @@ def main():
             ["공장 온·습도", "G3 기록값(MEASURED) 우선, 없으면 기상청 성형시점 값(ESTIMATED), 둘 다 없으면 MISSING"],
             ["연결상태", "COMPLETE=G1·G2·G3·G4 모두, PARTIAL=2~3개, MINIMAL=1개 (혼련입도는 별도 플래그, 연결상태 산정 제외)"],
             ["혼련물 입도", "생산 LotNo 로 로트에 직접 연결 → 각 표준shape 행에 복제. 5개 관리점 평균·표준편차. 일반검사+TEST(검사유형 구분). LotNo 없는 검사는 미연결 보존"],
-            ["원료(CFMG)", "투입 이력 없음 → 혼련 시각 t(없으면 생산시작·G3채취) 의 [t-90일, t-30일) 창에서 등급별 평균 → Σ(BOM비율×등급평균). 비율 5-3:0.15·3-1:0.30·1-:0.30·M:0.03, 흑연 0.19는 미정규화(합0.78). 대표값은 '배합 기여분'이지 원료 순도 아님(예: MgO≈76)"],
+            ["원료(CFMG)", "혼련 시각 t(없으면 생산시작·G3채취) 의 [t-45일, t-0) 창에서 입도별 평균 → Σ(BOM비율×입도평균). 비율 5-3:0.15·3-1:0.30·1-:0.30·M:0.03, 흑연 0.19는 미정규화(합0.78). 대표값은 '배합 기여분'이지 원료 순도 아님(예: MgO≈76). 창은 원료 Lot No 실연결 13,321건의 실측 시간차(중앙 16.0일·P95 44.7일)에 맞춤 — 구 창 [t-90,t-30) 적중률은 10.3% 였다"],
             ["건조로 온도", "로트+shape 의 [생산종료(없으면 G3최초채취), +24h] 창에서 존별 평균 6개(TI-01~06) + 피크(존 평균 최댓값) + 전체평균. 연속(터널)식이라 여러 로트가 시각 공유. 불소성 제품이라 소성 공정 없음 — 건조가 성형 후 유일한 열처리"],
             ["제품 화학성분", "G4 성분 블록의 로트+shape 평균. 실측 있는 6개(MgO·T.C·Al2O3·SiO2·CaO·Fe2O3)만. 규격(MgO≥68.8·T.C≥16.2·Al2O3 3~9·SiO2≤1.2)은 quality_specs.json 참조. 계획 배합 대비 실제 원료 투입 오차 점검용"],
             ["바인더유형", "배합코드를 1_혼련_배합_바인더.xlsx(정적 매핑)로 분류: 일액형(액상 1종)·이액형(액상+파우더)·혼재(배합 결합이 두 유형 걸침)·미상(배합 공란)·미매핑. 별칭 96→9(입력 오타). 배합 필드는 원본대로 보존"],

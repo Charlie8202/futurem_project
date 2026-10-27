@@ -1,6 +1,6 @@
 """CFMG 원료 로트 성적 독립 재현 검증.
 
-원본 xlsx 를 파이프라인과 무관하게 다시 읽어 (원료 Lot No + 등급) 별 검사번호 평균을
+원본 xlsx 를 파이프라인과 무관하게 다시 읽어 (원료 Lot No + 입도) 별 검사번호 평균을
 재계산하고 material_cfmg_lot_quality.json 과 대조한다.
 """
 from __future__ import annotations
@@ -19,9 +19,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from analysis_pipeline.core import config as core_config  # noqa: E402
 
-GRADE_MAP = {"TCFMG_5-3": "5-3", "TCFMG_3-1": "3-1", "TCFMG_1-": "1-", "TCFMG_M": "M"}
+SIZE_MAP = {"TCFMG_5-3": "5-3", "TCFMG_3-1": "3-1", "TCFMG_1-": "1-", "TCFMG_M": "M"}
 # 원본 열 인덱스 (schemas/material_cfmg.json 과 동일)
-C = {"date": 1, "lot": 2, "grade": 3, "supplier": 5,
+C = {"date": 1, "lot": 2, "size": 3, "supplier": 5,
      "부피비중": 34, "기공율": 33, "흡수율": 35,
      "Al2O3": 37, "CaO": 38, "Fe2O3": 39, "IgLoss": 40, "MgO": 41, "SiO2": 42}
 ATTRS = ["MgO", "SiO2", "CaO", "Fe2O3", "Al2O3", "IgLoss", "부피비중", "기공율", "흡수율"]
@@ -48,13 +48,13 @@ def read_raw(cfg):
         for i, row in enumerate(ws.iter_rows(values_only=True)):
             if i < 2:
                 continue
-            lot, grade = txt(row[C["lot"]]), txt(row[C["grade"]])
-            if not lot or grade not in GRADE_MAP:
+            lot, size = txt(row[C["lot"]]), txt(row[C["size"]])
+            if not lot or size not in SIZE_MAP:
                 invalid += 1
                 continue
             rec = {a: num(row[C[a]]) for a in ATTRS}
             rec["date"] = str(row[C["date"]])[:10]
-            groups[(lot, grade)].append(rec)
+            groups[(lot, size)].append(rec)
     return groups, invalid
 
 
@@ -74,9 +74,9 @@ def main():
 
     sc = data["scope"]
     ok = (sc["raw_rows"] == sum(len(v) for v in groups.values())
-          and sc["lot_grade_keys"] == len(groups) == len(pipe))
+          and sc["lot_size_keys"] == len(groups) == len(pipe))
     checks.append(["scope 재현", "PASS" if ok else "FAIL",
-                   f"원본행 {sum(len(v) for v in groups.values())}, 로트+등급 {len(groups)}"])
+                   f"원본행 {sum(len(v) for v in groups.values())}, 로트+입도 {len(groups)}"])
 
     bad = []
     for key, recs in groups.items():
@@ -97,20 +97,20 @@ def main():
                 bad.append((key, f"{a} {got} != {exp}"))
         if len(bad) > 20:
             break
-    checks.append(["로트+등급별 검사번호 평균 재현", "PASS" if not bad else "FAIL",
+    checks.append(["로트+입도별 검사번호 평균 재현", "PASS" if not bad else "FAIL",
                    "전체 일치" if not bad else f"불일치 {bad[:5]}"])
 
-    # 등급별 채취일 범위
+    # 입도별 채취일 범위
     grange = defaultdict(list)
-    for (lot, grade), recs in groups.items():
+    for (lot, size), recs in groups.items():
         for r in recs:
             if r["date"]:
-                grange[GRADE_MAP[grade]].append(r["date"])
+                grange[SIZE_MAP[size]].append(r["date"])
     cov_ok = all(
-        data["scope"]["grade_coverage"][g]["채취일_범위"] == [min(v), max(v)]
-        for g, v in grange.items() if g in data["scope"]["grade_coverage"]
+        data["scope"]["size_coverage"][g]["채취일_범위"] == [min(v), max(v)]
+        for g, v in grange.items() if g in data["scope"]["size_coverage"]
     )
-    checks.append(["등급별 채취일 범위 재현", "PASS" if cov_ok else "FAIL",
+    checks.append(["입도별 채취일 범위 재현", "PASS" if cov_ok else "FAIL",
                    "; ".join(f"{g}:{min(v)}~{max(v)}" for g, v in sorted(grange.items()))])
 
     overall = all(c[1] == "PASS" for c in checks)
