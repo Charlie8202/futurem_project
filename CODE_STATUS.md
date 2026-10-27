@@ -1,8 +1,9 @@
 # 현재 코드 상태
 
-기준 시점: 2026-10-21 (후공정 검사 원본 교체 + 샘플 단위 연계 + 규격 판정 MES 교정)
+기준 시점: 2026-10-27 (혼련 사용 자재 연계 + 원료 시간창 교정 + CFMG 입도 정정)
 
-> 실행: `PYTHONIOENCODING=utf-8 .venv\Scripts\python.exe run_pipeline.py --config analysis_pipeline/config.json --allow-source-change`
+> 실행: `PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe run_pipeline.py --config analysis_pipeline/config.json`
+> (2026-10-27 재기준선 이후 `--allow-source-change` 불필요 — 원본 27개 해시 일치)
 > (2026-10-01 환경 이전 — 구 codex-runtime python 아님)
 
 ## 재사용 파이프라인 (Step 0~1)
@@ -13,7 +14,7 @@
 | `analysis_pipeline/expansion_check.py` + `vocab_baseline.json` | 원본 갱신 사전점검(스키마 드리프트·행수·신규 범주값·shape·날씨 커버리지). `--write-baseline` 로 기준선 갱신 | 완료. 기간 확장 E3 에서 사용 |
 | `analysis_pipeline/knead_psd_feature_pipeline.py` + `schemas/knead_psd.json` + `verify_knead_psd.py` + `export_knead_psd.py` | 혼련물 입도(PSD) → 생산LotNo 단위 5관리점 특성. LotNo 없는 행 미연결 보존 | 완료. 검증 4항목 PASS. 혼련입도 연결 1,438/1,783 |
 | `analysis_pipeline/material_cfmg_feature_pipeline.py` + `schemas/material_cfmg.json` + `verify_material_cfmg.py` + `export_material_cfmg.py` | CFMG 원료 품질 → 원료 로트+등급 성적. 혼련 시각 이전 [t-90,t-30) 창 BOM 가중 대표값(build_lot_dataset) | 완료. 검증 4항목 PASS. 원료 연결 1,703/1,783 (96%). 통합 Dataset 112열 |
-| `analysis_pipeline/config.json` | 경로·기간·제품필터·지점 설정 | 완료. sources 9개 (`binder_type` 추가) |
+| `analysis_pipeline/config.json` | 경로·기간·제품필터·지점 설정 | 완료. sources **10개** (`material_usage` 추가) |
 | `analysis_pipeline/schemas/{group1..4,weather,knead_psd,material_cfmg,dry_furnace,binder_type}.json` | 원본 기대 구조 (이름 기준, 열이동 자동 대응, 이름변경 시 하드 실패) | 완료. 드리프트 메시지 확인 |
 | `analysis_pipeline/schemas/binder_type.json` | 배합코드 → 바인더 유형(일액형/이액형) 정적 매핑. `1_혼련_배합_바인더.xlsx` 29행 | 완료. build_lot_dataset 이 직접 소비(별도 단계 없음) |
 | `analysis_pipeline/core/{config,sources,hashing,manifest}.py` | 공용 로더·해시·이력 | 완료 |
@@ -178,6 +179,30 @@
 - 복구: 비고 로트번호 6,252 + 하이픈 의뢰번호 624 = **6,876건**. 확인필요 2,452건은 건수만 기록
 - 유효 행 1,642 → **11,088**. 최종물성 커버리지 40.3% → **99.6%**
 
+## 혼련 사용 자재 + 원료 시간창 교정 + 입도 정정 (2026-10-27)
+
+| 파일 | 변경 | 상태 |
+|---|---|---|
+| `material_usage_pipeline.py` (신규) | 배치 머리행(총중량·혼련시작시각)으로 경계 → 자재 묶음 11개 비율 + 로트 집계 + 원료 Lot 실연결 | 완료 |
+| `verify_material_usage.py` (신규) | 같은 규칙 **독립 재구현** 대조 (8항목) | PASS |
+| `export_material_usage.py` (신규) | Excel 9시트(읽는법·요약·로트별·변수분산·배치·제외병합·실연결·자재묶음·집계기준) | 완료 |
+| `schemas/material_usage.json` (신규) | 51열, 역할 22개. `생산 버젼` 은 MES 생산버젼(M201 단일) — Dataset 의 `배합` 과 다르다 | 확정 |
+| `build_lot_dataset.py` | **`MAT_WINDOW_BACK` 90→45 · `MAT_WINDOW_GAP` 30→0**. `material_cfmg_by_size()`, `원료_창내등급수`→`원료_창내입도수` | 확정 |
+| `verify_lot_dataset.py` | 창을 **독립으로** 45/0 기재, 입도 용어 정정 | PASS |
+| `material_cfmg_feature_pipeline.py` | `GRADE_MAP`→`SIZE_MAP`, `BOM등급`→`BOM입도`, 체분석 근거를 모듈 주석에 기록 | 확정 |
+| `verify_material_cfmg.py` · `export_material_cfmg.py` · `expansion_check.py` | 입도 용어·`lot_size_keys`·`size_coverage` 정정 | 확정 |
+| `schemas/material_cfmg.json` | `roles.grade`→`roles.size`, description 에 입도 근거 명시 | 확정 |
+| `dashboard/streamlit_app.py` | `MAT_PROXY_NOTE` 창 표기 + 입도 안내, `원료_창내입도수` | 확정 |
+| `quality_specs.json` | pending "등급별"→"입도별" | 확정 |
+| `run_pipeline.py` | `material-usage-aggregate`·`-verify`·`-export` 3단계 추가, 해시 대상에 `material_usage` 포함 | 완료 |
+
+- 산출: `material_usage/material_usage.json` — 배치 **12,096**(사용 12,067 · 병합 11→10 · 제외 18) · 로트 **837** · 원료 Lot 실연결 **24,330**(미매칭 0)
+- **Dataset 에 넣지 않았다** — 상관·분산 보고 완료, 사용자 승인 대기. 혼련물 대기시간과 같은 방식
+- 시간창 적중률 **17.9% → 95.1%**. 확장창 R² 네 지표 모두 상승(소지비중 +0.226 · 기공률 +0.256)
+- 병합은 **성형 Lot 동일 조건 필수** — 검증이 이 결함을 잡았다(Lot 다른 조각을 합치면 상대 로트가 80.7% 로 떨어진다)
+- CFMG 4종은 **입도**(5-3mm·3-1mm·1mm이하·Mill 미분)이고 품질 등급이 아니다. 접두 C=혼련 소비/T=입고 시험, 접미는 공장번호(B7=`_2`)
+- SOURCE_HASHES **27개** 재기준선 완료
+
 ## 조사 스크립트 (읽기 전용, 파이프라인 미포함)
 
 | 파일 | 용도 |
@@ -195,13 +220,13 @@
 
 전부 원본을 고치지 않는다. 산출물은 stdout 요약 또는 별도 파일.
 
-## 현재 상태 (2026-10-21)
+## 현재 상태 (2026-10-27)
 
-- 현재 run `outputs/run_20261021_191000` — **32단계: 30 PASS + 2 SKIP, 전체 검증 PASS**
+- 현재 run `outputs/run_20261027_183420` — **35단계: 33 PASS + 2 SKIP, 전체 검증 PASS**
 - 통합 Dataset **2,012 × 139열**. 검증 16항목 PASS. **최종물성 커버리지 99.6%**
 - 샘플 단위 연계 **3,814매** (검증 6항목 PASS)
-- 모델 **n=565** — 라벨은 2,001행인데 B5·B6 에 혼련·성형 입력이 없어 탈락한다. 일반화 2개(소지비중 +0.133 · 기공률 +0.102), 압축강도·부피비중 미일반화. **표본 1.4% 변동에 R² 가 47% 흔들린다**
+- 모델 **n=589** — 라벨은 2,001행인데 B5·B6 에 혼련·성형 입력이 없어 탈락한다. 일반화 2개(소지비중 **+0.226** · 기공률 **+0.256**), 압축강도 +0.038·부피비중 −0.035 미일반화. 원료 시간창 교정으로 **폴드별 음수가 사라졌다**
 - **SKIP 2건**: `group2-export`·`group1-export` — `@oai/artifact-tool` 이 공개 npm 에 없다(구 codex-runtime 내장). 분석 영향 없음, 필요 시 openpyxl 재구현
-- **SOURCE_HASHES 가 낡았다** — 신규 G4 2개 미등록. 매 실행에 `--allow-source-change` 필요. 재기준선 미실행
+- SOURCE_HASHES **27개 재기준선 완료**(2026-10-27) — `--allow-source-change` 불필요
 - `vocab_baseline.json` 2026-09-22 자 — MY-H53 추가 이후 미갱신
 - 대시보드 `use_container_width` 폐기 예정 API — streamlit 올리면 깨진다
