@@ -13,3 +13,14 @@ outputs/current.txt
 .streamlit/
 dashboard/__pycache__/
 .claude/skills/demo-video/out/
+
+# 구 후공정 검사 5개는 _archive_g4/ 에만 둔다 (2026-10-21 교체분).
+# 루트에 다시 나타나면 config.sources.group4 패턴(4_검사_B*.xlsx)에 걸려
+# 교체 전 데이터가 분석에 섞인다 — 실제로 2026-10-28 에 DRM 해제 과정에서
+# 5개가 루트로 복원돼 해시 대상이 27 → 32개로 늘었다.
+# 현행본(4_검사_B7_M-25FR.xlsx · 4_검사_B7_MY-H53.xlsx)은 루트가 정상 위치다.
+/4_검사_B7 1호.xlsx
+/4_검사_B7 3호.xlsx
+/4_검사_B7 4호.xlsx
+/4_검사_B7_2호_MY-H53.xlsx
+/4_검사_B7_3호_MY-H53.xlsx

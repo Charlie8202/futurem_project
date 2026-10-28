@@ -23,6 +23,7 @@ from data_access import (
     load_model_artifacts,
     load_model_results,
     load_knead_wait,
+    load_process_ranges,
     load_quality_specs,
     read_source_hashes,
     run_paths,
@@ -188,6 +189,11 @@ def _specs():
 
 
 @st.cache_data
+def _process_ranges():
+    return load_process_ranges()
+
+
+@st.cache_data
 def _early_warning():
     return load_early_warning()
 
@@ -337,7 +343,7 @@ with st.sidebar:
     menu = st.radio(
         "메뉴",
         ["대시보드", "Lot 조회", "통계 분석", "불량 원인 분석", "규격 적합 분석",
-         "품질 예측", "데이터 관리", "모델 성능", "시스템 관리"],
+         "조건 관리범위", "품질 예측", "데이터 관리", "모델 성능", "시스템 관리"],
         label_visibility="collapsed",
     )
     st.divider()
@@ -2052,7 +2058,9 @@ def render_spec_analysis():
             st.caption(f"표본 {gmin} 이상 조합만 · 상위 배합·shape 각 12개 · "
                        f"전체 부적합률 {overall:.1f} % · 빈칸 = 표본 부족.")
     else:
-        col = {"배합": "배합", "표준shape": "표준shape", "생산월": "_월"}[gaxis]
+        # 선택지에 있는 축은 모두 매핑에 둔다. '제품'이 빠져 있어 선택 시
+        # KeyError 로 화면이 죽던 결함을 고친다(2026-10-28).
+        col = {"제품": "제품", "배합": "배합", "표준shape": "표준shape", "생산월": "_월"}[gaxis]
         if col not in gdd.columns:
             st.caption(f"'{gaxis}' 컬럼이 없습니다.")
         else:
@@ -2752,6 +2760,229 @@ def render_predict():
         )
 
 
+
+def render_process_ranges():
+    """조건 관리범위 감시 — 조업을 바꾸지 않고 '권고범위를 벗어난 로트'를 센다.
+
+    규격 적합 분석과 다르다. 규격은 '제품이 만족해야 하는 기준' 이고, 여기는
+    '잘 나온 로트의 조건을 역추적한 후보' 다. 인과 검증 전이라 설정 지시가
+    아니라 감시 기준이다 — 걸린 로트의 품질이 실제로 나쁜지 확인하는 화면.
+    """
+    st.title("조건 관리범위 감시")
+    pr = _process_ranges()
+    if not pr:
+        st.info("analysis_pipeline/process_ranges.json 이 없습니다.")
+        return
+
+    knobs = pr.get("knobs", {})
+    targets = pr.get("targets", {})
+    base_product = pr.get("product", "M-25FR")
+
+    st.caption(
+        f"**{base_product} 관측 데이터에서 역추적한 조건 범위**입니다 (기준 {pr.get('updated','')}). "
+        "규격이 아니라 **감시 기준**입니다 — 조업을 바꾸기 전에 '벗어난 로트의 품질이 "
+        "실제로 나쁜지' 확인하는 단계입니다."
+    )
+
+    # ── 적용 가능 여부
+    if base_product not in sel_products and sel_products:
+        st.warning(
+            f"이 범위는 **{base_product}** 에서 도출했습니다. 현재 선택: "
+            f"{', '.join(sel_products)} — 다른 제품에는 그대로 적용할 수 없습니다.",
+            icon="⚠️")
+
+    avail = [k for k in knobs if k in f.columns]
+    if not avail:
+        st.info("선택한 필터에 조건 열이 없습니다.")
+        return
+
+    # ── 1. 권고 범위와 현재 분포
+    st.markdown("#### 1. 권고 범위 · 현재 분포")
+    rows = []
+    for k in avail:
+        spec = knobs[k]
+        v = pd.to_numeric(f[k], errors="coerce").dropna()
+        lo, hi = spec.get("min"), spec.get("max")
+        if v.empty:
+            rows.append([k, _range_label(lo, hi), spec.get("kind", ""), 0, None, None, None, None, None])
+            continue
+        viol = _violations(v, lo, hi)
+        rows.append([
+            k, _range_label(lo, hi), spec.get("kind", ""), int(len(v)),
+            round(float(v.median()), 2), round(float(v.quantile(0.05)), 2),
+            round(float(v.quantile(0.95)), 2),
+            int(viol.sum()), round(float(viol.mean()) * 100, 1),
+        ])
+    rdf = pd.DataFrame(rows, columns=[
+        "조건", "권고범위", "성격", "판정가능", "중앙", "P5", "P95", "벗어남", "벗어남%"])
+    st.dataframe(rdf, hide_index=True, width="stretch")
+
+    for k in avail:
+        ev = knobs[k].get("evidence")
+        if ev:
+            st.caption(f"**{k}** — {ev}")
+
+    # ── 2. 범위 안 vs 밖 품질 비교
+    st.divider()
+    st.markdown("#### 2. 범위 안 · 밖 품질 비교 &nbsp; <small>(선택한 조건 전부 만족 기준)</small>",
+                unsafe_allow_html=True)
+    pick = st.multiselect("감시할 조건", avail, default=avail, key="pr_pick")
+    if not pick:
+        st.info("조건을 하나 이상 선택하세요.")
+        return
+
+    inside, judged = _range_mask(f, pick, knobs)
+    n_in, n_out = int(inside.sum()), int((judged & ~inside).sum())
+    c1, c2, c3 = st.columns(3)
+    c1.metric("판정 가능 로트", f"{int(judged.sum()):,}")
+    c2.metric("범위 안", f"{n_in:,}")
+    c3.metric("범위 밖", f"{n_out:,}")
+    if int(judged.sum()) < len(f):
+        st.caption(f"조건값이 없어 판정 못한 로트 {len(f) - int(judged.sum()):,}건은 제외했습니다 "
+                   "(성형 모니터링은 B7 전용이라 성형압이 B7 에만 있습니다).")
+    if n_in < 30 or n_out < 30:
+        st.warning(f"비교 표본이 적습니다(안 {n_in} · 밖 {n_out}). 조건 수를 줄이면 표본이 늘어납니다.",
+                   icon="⚠️")
+
+    comp = []
+    for field in [c for c in SPECS if c in f.columns]:
+        spec = SPECS.get(field) or {}
+        lo, hi = spec.get("min"), spec.get("max")
+        for label, mask in (("안", inside), ("밖", judged & ~inside)):
+            v = pd.to_numeric(f.loc[mask, field], errors="coerce").dropna()
+            if len(v) < 25:
+                continue
+            out = _violations(v, lo, hi)
+            comp.append([field, label, len(v), round(float(v.median()), 3),
+                         round(float(v.std(ddof=1)), 3),
+                         round(float(out.mean()) * 100, 1), _cpk(v, lo, hi)])
+    if not comp:
+        st.info("비교할 품질 지표가 없습니다.")
+    else:
+        cdf = pd.DataFrame(comp, columns=["지표", "군", "n", "중앙", "표준편차", "이탈%", "Cpk"])
+        st.dataframe(cdf, hide_index=True, width="stretch")
+        st.caption("**Cpk** = 규격 여유 / 3σ. 통상 **1.33 이상**을 목표로 본다. "
+                   "표준편차가 줄고 Cpk 가 오르면 '산포가 줄었다'는 뜻이다.")
+
+    # ── 3. 지표별 권고 조합 (분석 결과)
+    st.divider()
+    st.markdown("#### 3. 지표별 권고 조합 &nbsp; <small>(B안 분석 결과)</small>",
+                unsafe_allow_html=True)
+    trows = []
+    for t, info in targets.items():
+        base = info.get("baseline", {})
+        eff = info.get("effect", {})
+        rec = info.get("recommend") or []
+        trows.append([
+            t, " + ".join(rec) if rec else "(없음)",
+            base.get("n"), base.get("sd"), base.get("cpk"),
+            eff.get("n"), eff.get("sd"), eff.get("cpk"),
+        ])
+    st.dataframe(pd.DataFrame(trows, columns=[
+        "지표", "권고 조건", "전체 n", "전체 SD", "전체 Cpk",
+        "범위안 n", "범위안 SD", "범위안 Cpk"]), hide_index=True, width="stretch")
+    for t, info in targets.items():
+        if info.get("note"):
+            st.caption(f"**{t}** — {info['note']}")
+
+    # ── 4. 벗어난 로트 목록
+    st.divider()
+    st.markdown("#### 4. 범위를 벗어난 로트")
+    out_mask = judged & ~inside
+    if not out_mask.any():
+        st.success("선택한 조건을 벗어난 로트가 없습니다.")
+    else:
+        cols = ["로트번호", "제품", "공장", "배합", "생산시작"]
+        cols = [c for c in cols if c in f.columns]
+        show = f.loc[out_mask, cols + pick + [c for c in SPECS if c in f.columns]].copy()
+        reasons = []
+        for _, row in f.loc[out_mask].iterrows():
+            why = []
+            for k in pick:
+                v = pd.to_numeric(pd.Series([row.get(k)]), errors="coerce").iloc[0]
+                if pd.isna(v):
+                    continue
+                lo, hi = knobs[k].get("min"), knobs[k].get("max")
+                if lo is not None and v < lo:
+                    why.append(f"{k} {v:.1f}<{lo}")
+                elif hi is not None and v > hi:
+                    why.append(f"{k} {v:.1f}>{hi}")
+            reasons.append(" · ".join(why))
+        show.insert(len(cols), "벗어난 조건", reasons)
+        st.dataframe(show.sort_values(cols[-1] if cols else show.columns[0], ascending=False),
+                     hide_index=True, width="stretch", height=420)
+        st.download_button(
+            "범위 이탈 로트 CSV", show.to_csv(index=False).encode("utf-8-sig"),
+            file_name="조건범위_이탈로트.csv", mime="text/csv", key="pr_dl")
+
+    # ── 읽는 법 / 한계
+    st.divider()
+    with st.expander("이 화면을 읽는 법 · 한계", expanded=False):
+        st.markdown(
+            "**규격이 아니라 감시 기준입니다.**\n"
+            "- 규격(`quality_specs`)은 제품이 만족해야 하는 기준이고, 이 범위는 "
+            "**잘 나온 로트의 조건을 역추적한 후보**입니다.\n"
+            "- 설정 변경 지시로 쓰기 전에, 벗어난 로트의 품질이 실제로 나쁜지 "
+            "이 화면으로 확인하는 것이 1단계입니다.\n\n"
+            "**도출 방법**\n"
+            + "".join(f"- {m}\n" for m in pr.get("method", []))
+            + "\n**한계 — 반드시 읽어 주세요**\n"
+            + "".join(f"- {c}\n" for c in pr.get("caveats", []))
+        )
+
+
+def _range_label(lo, hi):
+    if lo is not None and hi is not None:
+        return f"{lo} ~ {hi}"
+    if lo is not None:
+        return f"≥ {lo}"
+    if hi is not None:
+        return f"≤ {hi}"
+    return "—"
+
+
+def _violations(v, lo, hi):
+    """Series → 범위를 벗어났는지 bool Series."""
+    bad = pd.Series(False, index=v.index)
+    if lo is not None:
+        bad |= v < lo
+    if hi is not None:
+        bad |= v > hi
+    return bad
+
+
+def _range_mask(frame, picks, knobs):
+    """선택 조건 전부 만족? → (inside, judged). 값이 없는 조건이 있으면 판정 제외."""
+    judged = pd.Series(True, index=frame.index)
+    inside = pd.Series(True, index=frame.index)
+    for k in picks:
+        v = pd.to_numeric(frame.get(k), errors="coerce")
+        judged &= v.notna()
+        lo, hi = knobs[k].get("min"), knobs[k].get("max")
+        ok = pd.Series(True, index=frame.index)
+        if lo is not None:
+            ok &= v >= lo
+        if hi is not None:
+            ok &= v <= hi
+        inside &= ok.fillna(False)
+    return inside & judged, judged
+
+
+def _cpk(v, lo, hi):
+    """공정능력지수. 한쪽 규격만 있으면 그쪽만 본다."""
+    sd = float(v.std(ddof=1))
+    if sd == 0 or pd.isna(sd):
+        return None
+    m = float(v.mean())
+    if lo is not None and hi is not None:
+        return round(min(hi - m, m - lo) / (3 * sd), 2)
+    if lo is not None:
+        return round((m - lo) / (3 * sd), 2)
+    if hi is not None:
+        return round((hi - m) / (3 * sd), 2)
+    return None
+
+
 # ================================================================ 라우터
 PLACEHOLDER = {}
 
@@ -2763,6 +2994,7 @@ RENDERERS = {
     "품질 예측": render_predict,
     "불량 원인 분석": render_defect,
     "규격 적합 분석": render_spec_analysis,
+    "조건 관리범위": render_process_ranges,
     "모델 성능": render_model_perf,
     "시스템 관리": render_system,
 }

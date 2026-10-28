@@ -67,6 +67,19 @@ def load_quality_specs() -> dict:
     return {"specs": {}, "pending": []}
 
 
+def load_process_ranges() -> dict:
+    """analysis_pipeline/process_ranges.json — 조건 관리범위 후보.
+
+    규격(quality_specs)과 다르다. 규격은 '제품이 만족해야 하는 기준' 이고
+    이것은 '잘 나온 로트의 조건을 역추적한 후보' 다 — 인과 검증 전이므로
+    설정 지시가 아니라 감시 기준으로 쓴다.
+    """
+    fp = PROJECT / "analysis_pipeline" / "process_ranges.json"
+    if fp.exists():
+        return json.loads(fp.read_text(encoding="utf-8"))
+    return {}
+
+
 def run_paths() -> dict:
     """현재 run 의 주요 산출물 경로 (없으면 None)."""
     run = _current_run()
