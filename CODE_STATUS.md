@@ -252,6 +252,13 @@
 - run `outputs/run_20261104_151154` — **36단계: 34 PASS + 2 SKIP**. 모델 R² 변화 없음
 - 계측실패 건수는 로트+혼련기 합 1,621 / 고유 원본 행 1,575 (공유 행 504 의 중복 계상)
 
+## 품질 Trend 그래프 개선 (2026-11-04)
+
+| 파일 | 변경 |
+|---|---|
+| `dashboard/streamlit_app.py` | `WEATHER_PROXY_COLS` 경고 · 빈 달 None 삽입(선 끊기) · `POINT_GRAINS`·`GRAIN_MAP`·`POINT_MAX=5000` · `_points()` |
+| `dashboard/data_access.py` | `load_batch_points()`(혼련 원본 행, 공유 배치 펼침, 혼련물 음수 제외) · `load_sample_points()` |
+
 ## 조사 스크립트 (읽기 전용, 파이프라인 미포함)
 
 | 파일 | 용도 |
