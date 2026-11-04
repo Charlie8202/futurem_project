@@ -94,7 +94,7 @@ MAT_PROXY_NOTE = (
 DEFAULT_PLANT = "B7"
 
 # 품질 Trend 분리 기준 후보 (존재하는 컬럼만 쓴다)
-SPLIT_CANDIDATES = ["배합", "제품", "공장", "바인더유형", "표준shape", "G2설비코드"]
+SPLIT_CANDIDATES = ["혼련기", "배합", "제품", "공장", "바인더유형", "표준shape", "G2설비코드"]
 MAX_TREND_SERIES = 12  # 계열이 이보다 많으면 읽기 어렵다는 안내만 (제한하지는 않는다)
 GROUP_TOP_N = 10       # 그룹별 비교 막대차트에 표시할 상위 그룹 수 (표에는 전체 남김)
 
@@ -407,6 +407,19 @@ with st.sidebar:
         if sel_binders:
             shape_pool = shape_pool[shape_pool["바인더유형"].isin(sel_binders)]
 
+    # 혼련기: B7 #1~#4. 로트의 97% 는 혼련기 1대에서 나온다. 여러 대에 걸친 로트는
+    # '복수(#1+#4)', 혼련 기록이 없는 로트는 '미상' 이다. B5·B6 는 혼련 데이터가 없어 전부 미상.
+    mixers = (sorted(x for x in shape_pool["혼련기"].dropna().unique().tolist() if x)
+              if "혼련기" in shape_pool else [])
+    sel_mixers = []
+    if len(mixers) > 1:
+        sel_mixers = st.multiselect(
+            "혼련기", mixers, default=[],
+            help="B7 혼련기 #1~#4. 비우면 전체입니다. 복수=로트를 여러 혼련기에서 나눠 만든 경우, "
+                 "미상=혼련 기록 없음(B5·B6 포함). 열풍로 온도는 #3·#4 만 계측합니다.")
+        if sel_mixers:
+            shape_pool = shape_pool[shape_pool["혼련기"].isin(sel_mixers)]
+
     valid_dates = shape_pool["_생산시각"].dropna()
     dmin = valid_dates.min().date() if not valid_dates.empty else None
     dmax = valid_dates.max().date() if not valid_dates.empty else None
@@ -476,6 +489,8 @@ elif hide_excluded and "통계제외" in f:
     f = f[f["통계제외"] != "Y"]
 if sel_binders:
     f = f[f["바인더유형"].isin(sel_binders)]
+if sel_mixers:
+    f = f[f["혼련기"].isin(sel_mixers)]
 if sel_plants:
     f = f[f["공장"].isin(sel_plants)]
 if date_range and isinstance(date_range, (list, tuple)) and len(date_range) == 2 and date_range[0]:

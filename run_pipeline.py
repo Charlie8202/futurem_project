@@ -17,8 +17,10 @@
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import sys
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
@@ -27,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from analysis_pipeline.core import config as core_config
 from analysis_pipeline.core import hashing
 from analysis_pipeline.core import manifest as core_manifest
+from analysis_pipeline.core import snapshot as core_snapshot
 
 PIPELINE = Path(__file__).resolve().parent / "analysis_pipeline"
 PY = sys.executable
@@ -75,10 +78,30 @@ def main():
 
     man = core_manifest.RunManifest(run_dir, cfg)
 
+    # 0-a. 원본 스냅숏 -------------------------------------------------------
+    # 작업 폴더 원본은 사내 DRM 이 수시로 다시 감싼다. git 커밋본은 평문이고 기준선과
+    # 바이트가 같으므로 커밋본을 outputs/_source_snapshot/ 에 풀어 그것을 읽는다.
+    # 하위 단계는 환경변수를 물려받아 core.config.source_files() 가 스냅숏을 본다.
+    source_keys = ("group1", "group2", "group3", "group4", "weather",
+                   "knead_psd", "material_cfmg", "material_usage", "dry_furnace", "binder_type")
+    work_files = []
+    for key in source_keys:
+        if key in cfg["sources"]:
+            work_files.extend(core_config.source_files(cfg, key))
+    rel = sorted({p.relative_to(project).as_posix() for p in work_files})
+    snap_root, origin = core_snapshot.build_snapshot(project, rel)
+    os.environ["FUTUREM_SOURCE_ROOT"] = str(snap_root)
+    counts = Counter(origin.values())
+    print("=== 원본 스냅숏 (git 커밋본) ===")
+    print("  " + " · ".join(f"{k} {v}" for k, v in sorted(counts.items())))
+    for name, src in sorted(origin.items()):
+        if src != "커밋본":
+            print(f"  {src}: {name}")
+    man.step("source-snapshot", "PASS", " · ".join(f"{k} {v}" for k, v in sorted(counts.items())))
+
     # 0. 원본 해시 확인 -----------------------------------------------------
     source_files = []
-    for key in ("group1", "group2", "group3", "group4", "weather",
-                "knead_psd", "material_cfmg", "material_usage", "dry_furnace", "binder_type"):
+    for key in source_keys:
         if key in cfg["sources"]:
             source_files.extend(core_config.source_files(cfg, key))
     ok, report = hashing.check_sources(

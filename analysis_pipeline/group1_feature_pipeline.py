@@ -126,6 +126,23 @@ def load_group2_summary(path: Path):
     return by_lot, headers
 
 
+# 계측실패 — 물리적으로 나올 수 없는 값 (2026-11-04 사용자 확정)
+# 혼련물 온도는 음수가 될 수 없다. 실측 1,575건(10.47%)이 전부 #1 혼련기이고
+# -31~-35 에 99.3% 가 몰렸으며 2025-08 이후 0건이다 — 센서·기록 결함이다.
+# CLAUDE.md '이상값 삭제 금지' 는 유효한 극단값을 막는 규칙이고 이것은 무효 측정이다.
+# 행은 그대로 둔다. 수치 통계(평균·표준편차·stats)에서만 빼고 건수를 센다.
+# 열풍로 온도 0 은 여기 넣지 않는다 — #1·#2 혼련기는 계측 자체가 없어(전 기간 100% 0)
+# 결함이 아니라 설비 구성이다. Dataset 에서 '미수집' 으로 다룬다.
+INVALID_RULES = {
+    "혼련물 온도": lambda v: v < 0,
+}
+
+
+def is_invalid(name, value):
+    rule = INVALID_RULES.get(name)
+    return value is not None and rule is not None and rule(value)
+
+
 def stat_row(lot, equipment, name, values):
     arr = np.asarray(values, dtype=float)
     return [
@@ -180,7 +197,9 @@ def aggregate(records, lots, g2_by_lot, columns, stat_columns):
         shared_quantity = [number(row[c_qty]) for row, shared in zip(values, shared_flags) if shared and number(row[c_qty]) is not None]
         shared_weight = [number(row[c_weight]) for row, shared in zip(values, shared_flags) if shared and number(row[c_weight]) is not None]
         mix_time = [number(row[c_mixsec]) for row in values if number(row[c_mixsec]) is not None]
-        mix_temp = [number(row[c_mixtemp]) for row in values if number(row[c_mixtemp]) is not None]
+        mix_temp_raw = [number(row[c_mixtemp]) for row in values if number(row[c_mixtemp]) is not None]
+        mix_temp = [v for v in mix_temp_raw if not is_invalid("혼련물 온도", v)]
+        mix_temp_invalid = len(mix_temp_raw) - len(mix_temp)
         hot_temp = [number(row[c_hottemp]) for row in values if number(row[c_hottemp]) is not None]
         motor = [number(row[c_motor]) for row in values if number(row[c_motor]) is not None]
         g2_rows = g2_by_lot.get(lot, [])
@@ -214,6 +233,7 @@ def aggregate(records, lots, g2_by_lot, columns, stat_columns):
             float(np.std(mix_temp, ddof=1)) if len(mix_temp) > 1 else 0.0,
             float(np.mean(hot_temp)) if hot_temp else None,
             float(np.mean(motor)) if motor else None,
+            mix_temp_invalid,
             " | ".join(f"{key}:{count}" for key, count in sorted(Counter(text(row[c_shift]) for row in values).items())),
             len({text(row[c_worker]) for row in values if text(row[c_worker])}),
             " | ".join(sorted({text(row[c_worker]) for row in values if text(row[c_worker])})),
@@ -236,7 +256,7 @@ def aggregate(records, lots, g2_by_lot, columns, stat_columns):
         for name in stat_columns:
             column = columns[name]
             nums = [number(row[column]) for row in values]
-            nums = [value for value in nums if value is not None]
+            nums = [value for value in nums if value is not None and not is_invalid(name, value)]
             if nums:
                 numeric_stats.append(stat_row(lot, equipment, name, nums))
         if cycle_seconds:
@@ -247,6 +267,8 @@ def aggregate(records, lots, g2_by_lot, columns, stat_columns):
             issues.append([lot, equipment, "Group 2 미연결", len(group), "Group 1에는 존재하지만 Group 2 전체 303개 로트에는 없음"])
         if inversions or missing_times:
             issues.append([lot, equipment, "시간 확인", inversions + missing_times, "시작·배출 시각의 역전 또는 공란 확인"])
+        if mix_temp_invalid:
+            issues.append([lot, equipment, "혼련물 온도 계측실패", mix_temp_invalid, "음수(물리적으로 불가) — 행은 보존하고 혼련물 온도 통계에서만 제외"])
         if any(shared_flags):
             issues.append([lot, equipment, "복수 로트 공유 혼련", sum(shared_flags), "공정조건은 연결하되 공유 수량·총중량은 전용 합계와 분리하고 임의 배분하지 않음"])
         for record, shared in group:
@@ -324,7 +346,7 @@ def main():
             "자재코드", "재질", "전용수량합계", "전용총중량합계", "공유혼련행수",
             "공유수량합계_미배분", "공유총중량합계_미배분", "최초혼련시작", "최종배출",
             "실제소요시간_평균초", "총혼련시간_평균초", "총혼련시간_표준편차", "혼련물온도_평균",
-            "혼련물온도_표준편차", "열풍로온도_평균", "Mixer모터전류_평균", "근무조_건수",
+            "혼련물온도_표준편차", "열풍로온도_평균", "Mixer모터전류_평균", "혼련물온도_계측실패행수", "근무조_건수",
             "작업자수", "작업자", "로트내혼련설비수", "G2연결", "G2표준shape", "G2성형설비코드",
             "G2원본행수", "G2생산시작", "G2생산종료", "G2시작이전_G1행", "G2생산중_G1행",
             "G2종료후_G1행", "공정시간순서", "시간역전행", "시간공란행",

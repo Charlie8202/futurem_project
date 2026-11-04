@@ -175,6 +175,21 @@ def _g1_stats_by_lot(g1):
     return {lot: {col: wmean(pairs) for col, pairs in cols.items()} for lot, cols in acc.items()}
 
 
+# 혼련기 — 설비명 'B7 혼련 #4 Mixer Erichi' 에서 번호만. 대시보드 분리·필터용(2026-11-04).
+def mixer_label(equipment):
+    eq = str(equipment or "")
+    if "#" in eq:
+        tail = eq.split("#", 1)[1].strip()
+        num = "".join(ch for ch in tail.split()[0] if ch.isdigit()) if tail else ""
+        if num:
+            return f"#{num}"
+    return "미상"
+
+
+# 열풍로 온도를 계측하는 혼련기. #1·#2 는 2023-08~2026-08 전 행이 0 이다(15,040행 실측).
+HOT_AIR_MEASURED = {"#3", "#4"}
+
+
 def g1_by_lot(g1):
     h = idx(g1["summary_headers"])
     stat_extra = _g1_stats_by_lot(g1)
@@ -183,7 +198,8 @@ def g1_by_lot(g1):
         lot = row[h["로트번호"]]
         rows = row[h["원본행수"]]
         entry = out.setdefault(lot, {"설비수": 0, "원본행수": 0, "전용수량": 0.0,
-                                     "_temp": [], "_mix": [], "_motor": [],
+                                     "_temp": [], "_mix": [], "_motor": [], "_hot": [],
+                                     "_mixers": set(), "계측실패": 0,
                                      "start": None, "end": None})
         entry["설비수"] = max(entry["설비수"], row[h["로트내혼련설비수"]])
         entry["원본행수"] += rows
@@ -191,6 +207,13 @@ def g1_by_lot(g1):
         entry["_temp"].append((row[h["혼련물온도_평균"]], rows))
         entry["_mix"].append((row[h["총혼련시간_평균초"]], rows))
         entry["_motor"].append((row[h["Mixer모터전류_평균"]], rows))
+        mixer = mixer_label(row[h["혼련설비"]])
+        entry["_mixers"].add(mixer)
+        # 열풍로 온도는 #3·#4 만 계측한다(#1·#2 는 전 기간 0 — 설비 구성). 0 을 평균에 넣지 않는다.
+        if mixer in HOT_AIR_MEASURED:
+            entry["_hot"].append((row[h["열풍로온도_평균"]], rows))
+        if "혼련물온도_계측실패행수" in h:
+            entry["계측실패"] += row[h["혼련물온도_계측실패행수"]] or 0
         s, e = as_dt(row[h["최초혼련시작"]]), as_dt(row[h["최종배출"]])
         if s and (entry["start"] is None or s < entry["start"]):
             entry["start"] = s
@@ -200,6 +223,13 @@ def g1_by_lot(g1):
         entry["혼련물온도_평균"] = wmean(entry.pop("_temp"))
         entry["총혼련시간_평균초"] = wmean(entry.pop("_mix"))
         entry["Mixer모터전류_평균"] = wmean(entry.pop("_motor"))
+        hot = entry.pop("_hot")
+        entry["열풍로온도_평균"] = wmean(hot) if hot else None
+        mixers = sorted(entry.pop("_mixers"))
+        entry["혼련기"] = mixers[0] if len(mixers) == 1 else "복수(" + "+".join(mixers) + ")"
+        entry["열풍로_상태"] = ("계측" if all(m in HOT_AIR_MEASURED for m in mixers)
+                              else "미수집" if not any(m in HOT_AIR_MEASURED for m in mixers)
+                              else "일부미수집")
         se = stat_extra.get(lot, {})
         for _src, col in G1_STAT_EXTRA:
             entry[col] = se.get(col)
@@ -486,7 +516,8 @@ DATASET_HEADERS = [
     "G1연결", "G2연결", "G3연결", "G4연결", "연결그룹수", "연결상태", "4그룹완비",
     "데이터품질점수", "품질_Traceability", "품질_Completeness", "품질_Consistency", "품질_Timeliness",
     # 혼련
-    "G1혼련설비수", "G1원본행수", "혼련물온도_평균", "총혼련시간_평균초", "Mixer모터전류_평균",
+    "혼련기", "G1혼련설비수", "G1원본행수", "혼련물온도_평균", "혼련물온도_계측실패행수",
+    "열풍로온도_평균", "열풍로_상태", "총혼련시간_평균초", "Mixer모터전류_평균",
     "바인더온도_평균", "원료투입_소요시간_평균", "액상투입_소요시간_평균",
     "혼련전용수량합계", "혼련최초시작", "혼련최종배출",
     # 성형
@@ -589,6 +620,10 @@ def build(cfg, g1, g2, g3, g4, wx, kp=None, mc=None, dr=None):
             "G3연결": "Y" if has_g3 else "N", "G4연결": "Y" if has_g4 else "N",
             "연결그룹수": links, "연결상태": state,
             "4그룹완비": "Y" if links == 4 else "N",
+            "혼련기": g1e["혼련기"] if g1e else "미상",
+            "혼련물온도_계측실패행수": g1e["계측실패"] if g1e else None,
+            "열풍로온도_평균": g1e["열풍로온도_평균"] if g1e else None,
+            "열풍로_상태": g1e["열풍로_상태"] if g1e else None,
             "G1혼련설비수": g1e["설비수"] if g1e else None,
             "G1원본행수": g1e["원본행수"] if g1e else None,
             "혼련물온도_평균": g1e["혼련물온도_평균"] if g1e else None,

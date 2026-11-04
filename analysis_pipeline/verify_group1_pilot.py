@@ -171,6 +171,12 @@ def read_group2(cfg, group2_json: Path, lots: set[str]):
 # group1_feature_pipeline.aggregate 독립 재현
 # --------------------------------------------------------------------------
 
+# 계측실패 — 본체(group1_feature_pipeline.INVALID_RULES)를 import 하지 않고 따로 적는다.
+# 혼련물 온도 < 0 은 물리적으로 불가(2026-11-04 사용자 확정). 통계에서만 빼고 행은 둔다.
+def _bad_mix_temp(value):
+    return value is not None and value < 0
+
+
 def stat_row(lot, equipment, name, values):
     arr = np.asarray(values, dtype=float)
     return [
@@ -227,7 +233,8 @@ def recompute(records, lots, g2_by_lot):
                          if sh and number(row[COL["total_weight"]]) is not None]
 
         mix_time = [number(row[COL["mix_total_sec"]]) for row in values if number(row[COL["mix_total_sec"]]) is not None]
-        mix_temp = [number(row[COL["mix_temp"]]) for row in values if number(row[COL["mix_temp"]]) is not None]
+        mix_temp_all = [number(row[COL["mix_temp"]]) for row in values if number(row[COL["mix_temp"]]) is not None]
+        mix_temp = [v for v in mix_temp_all if not _bad_mix_temp(v)]
         hot_temp = [number(row[COL["hot_temp"]]) for row in values if number(row[COL["hot_temp"]]) is not None]
         motor = [number(row[COL["motor"]]) for row in values if number(row[COL["motor"]]) is not None]
 
@@ -267,6 +274,7 @@ def recompute(records, lots, g2_by_lot):
             float(np.std(mix_temp, ddof=1)) if len(mix_temp) > 1 else 0.0,
             float(np.mean(hot_temp)) if hot_temp else None,
             float(np.mean(motor)) if motor else None,
+            len(mix_temp_all) - len(mix_temp),
             " | ".join(f"{key}:{count}" for key, count in sorted(Counter(text(row[COL["shift"]]) for row in values).items())),
             len({text(row[COL["worker"]]) for row in values if text(row[COL["worker"]])}),
             " | ".join(sorted({text(row[COL["worker"]]) for row in values if text(row[COL["worker"]])})),
@@ -288,7 +296,8 @@ def recompute(records, lots, g2_by_lot):
         for name in STAT_COLUMNS:
             column = COL_STAT[name]
             nums = [number(row[column]) for row in values]
-            nums = [value for value in nums if value is not None]
+            nums = [value for value in nums if value is not None
+                    and not (name == "혼련물 온도" and _bad_mix_temp(value))]
             if nums:
                 stats.append(stat_row(lot, equipment, name, nums))
         if cycle_seconds:

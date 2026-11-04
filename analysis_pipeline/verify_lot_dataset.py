@@ -159,6 +159,7 @@ def read_g1_lot(cfg):
     schema = core_config.load_schema("group1")
     tables = core_sources.load_source(core_config.source_files(cfg, "group1"), schema, log=lambda m: None)
     per = defaultdict(lambda: {"temp_wsum": 0.0, "w": 0, "rows": 0})
+    mixers = defaultdict(set)
     for t in tables:
         cl, ce, ct = t.index("lot"), t.index("equipment"), t.index("mix_temp")
         # 로트+설비별 유효 온도 평균을 다시 구해 그걸 원본행수 가중 → 로트 단위
@@ -174,8 +175,11 @@ def read_g1_lot(cfg):
             for tok in toks:
                 grp[(tok, txt(row[ce]))].append(num(row[ct]))
                 allrows[(tok, txt(row[ce]))].append(1)
-        for (lot, _eq), temps in grp.items():
-            valid = [x for x in temps if x is not None]
+        for (lot, eq), temps in grp.items():
+            # 혼련물 온도 음수 = 계측실패(물리적으로 불가). 본체와 따로 같은 규칙을 적는다.
+            valid = [x for x in temps if x is not None and x >= 0]
+            mixers[lot].add(("#" + "".join(c for c in eq.split("#", 1)[1].strip().split()[0] if c.isdigit()))
+                            if "#" in eq else "미상")
             rows = len(temps)
             per[lot]["rows"] += rows
             if valid:
@@ -186,6 +190,7 @@ def read_g1_lot(cfg):
         out[lot] = {
             "혼련물온도_평균": (e["temp_wsum"] / e["w"]) if e["w"] else None,
             "원본행수": e["rows"],
+            "혼련기": (lambda m: m[0] if len(m) == 1 else "복수(" + "+".join(m) + ")")(sorted(mixers[lot])),
         }
     return out
 
@@ -475,6 +480,21 @@ def main():
             bad.append(key)
     checks.append(["혼련물온도_평균 재현 (G1 로트 단위)", "PASS" if not bad else "FAIL",
                    "G1연결 행 전부 일치" if not bad else f"불일치 {bad[:3]}"])
+
+    # 5-b. 혼련기 라벨 재현 + 음수 온도 잔존 없음 (2026-11-04)
+    bad = []
+    neg = 0
+    for key, r in rows.items():
+        if r[H["G1연결"]] != "Y":
+            continue
+        if g1[key[0]]["혼련기"] != r[H["혼련기"]]:
+            bad.append((key, g1[key[0]]["혼련기"], r[H["혼련기"]]))
+        t = r[H["혼련물온도_평균"]]
+        if t is not None and t < 0:
+            neg += 1
+    checks.append(["혼련기 라벨 재현 · 음수 온도 없음", "PASS" if not bad and not neg else "FAIL",
+                   f"G1연결 행 전부 일치 · 음수 평균 0건" if not bad and not neg
+                   else f"라벨 불일치 {len(bad)} {bad[:3]} · 음수 평균 {neg}"])
 
     # 5a. 혼련 추가 변수 재현 (바인더온도·투입 소요시간)
     if "바인더온도_평균" in H:

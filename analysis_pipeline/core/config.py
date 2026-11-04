@@ -46,11 +46,22 @@ def project_path(cfg: dict, *parts) -> Path:
     return Path(cfg["project_dir"]).joinpath(*parts)
 
 
+def source_root(cfg: dict) -> Path:
+    """원본을 읽을 자리. 환경변수 FUTUREM_SOURCE_ROOT 가 있으면 그 스냅숏, 없으면 project_dir.
+
+    run_pipeline.py 가 git 커밋본을 outputs/_source_snapshot/ 에 풀고 이 값을 단계마다 넘긴다
+    (작업 폴더 원본이 DRM 으로 잠겨도 커밋본은 평문이다 — core/snapshot.py).
+    """
+    import os
+    root = os.environ.get("FUTUREM_SOURCE_ROOT")
+    return Path(root) if root else Path(cfg["project_dir"])
+
+
 def source_files(cfg: dict, key: str) -> list[Path]:
     pattern = cfg["sources"].get(key)
     if not pattern:
         raise KeyError(f"config.sources.{key} 가 정의되지 않았습니다.")
-    return sorted(Path(cfg["project_dir"]).glob(pattern))
+    return sorted(source_root(cfg).glob(pattern))
 
 
 def load_schema(name: str) -> dict:

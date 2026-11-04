@@ -4,6 +4,8 @@ node_modules/
 **/node_modules/
 analysis_pipeline/node_modules
 outputs/run_*/
+# 원본 스냅숏 — run_pipeline.py 가 git 커밋본을 풀어 두는 실행용 사본. 원본의 복제라 커밋하지 않는다.
+outputs/_source_snapshot/
 outputs/current.txt
 *.xlsx.inspect.ndjson
 # 분석 중간 결과 덤프 (원본 사본 — 커밋하지 않는다. 필요하면 원본에서 재생성)

@@ -234,6 +234,24 @@
 - 현행본은 **루트가 정상 위치**다: `4_검사_B7_M-25FR.xlsx`(11,476행) · `4_검사_B7_MY-H53.xlsx`(2,064행).
   archive 에 없어야 맞다
 
+## 커밋본 읽기 + 혼련기 열 + 계측실패 (2026-11-04)
+
+| 파일 | 변경 |
+|---|---|
+| `analysis_pipeline/core/snapshot.py` (신규) | HEAD 커밋본을 `outputs/_source_snapshot/` 에 푼다. 미커밋·커밋본 DRM 은 작업 폴더 판, 출처 기록 |
+| `analysis_pipeline/core/config.py` | `source_root()` — `FUTUREM_SOURCE_ROOT` 가 있으면 스냅숏을 읽는다 |
+| `run_pipeline.py` | 0-a `source-snapshot` 단계. 해시 확인은 스냅숏에 대해 |
+| `analysis_pipeline/config.json` | `group4` 패턴 `4_검사_B7_[MY]*-*.xlsx` — 현행본 2개만 |
+| `group1_feature_pipeline.py` | `INVALID_RULES`(혼련물 온도 < 0) · `혼련물온도_계측실패행수` 열 · issues 기록 |
+| `verify_group1_pilot.py` | 같은 규칙 독립 구현 |
+| `build_lot_dataset.py` | `혼련기`·`혼련물온도_계측실패행수`·`열풍로온도_평균`(#3·#4 만)·`열풍로_상태` → **143열** |
+| `verify_lot_dataset.py` | 혼련물 음수 제외 재계산 · 「혼련기 라벨 재현 · 음수 온도 없음」 검증 추가 |
+| `dashboard/streamlit_app.py` | 사이드바 「혼련기」 필터 · 품질 Trend 분리 기준에 「혼련기」 |
+| `.gitignore` | `outputs/_source_snapshot/` |
+
+- run `outputs/run_20261104_151154` — **36단계: 34 PASS + 2 SKIP**. 모델 R² 변화 없음
+- 계측실패 건수는 로트+혼련기 합 1,621 / 고유 원본 행 1,575 (공유 행 504 의 중복 계상)
+
 ## 조사 스크립트 (읽기 전용, 파이프라인 미포함)
 
 | 파일 | 용도 |
@@ -251,9 +269,9 @@
 
 전부 원본을 고치지 않는다. 산출물은 stdout 요약 또는 별도 파일.
 
-## 현재 상태 (2026-10-28)
+## 현재 상태 (2026-11-04)
 
-- 현재 run `outputs/run_20261027_183420` — **35단계: 33 PASS + 2 SKIP, 전체 검증 PASS**
+- 현재 run `outputs/run_20261104_151154` — **36단계: 34 PASS + 2 SKIP, 전체 검증 PASS** · 원본은 git 커밋본에서 읽는다
 - 대시보드 메뉴 **10개** (조건 관리범위 추가). 원본 **27개** 해시 일치
 - 통합 Dataset **2,012 × 139열**. 검증 16항목 PASS. **최종물성 커버리지 99.6%**
 - 샘플 단위 연계 **3,814매** (검증 6항목 PASS)
