@@ -23,7 +23,9 @@ from data_access import (
     load_model_artifacts,
     load_model_results,
     load_knead_wait,
+    load_batch_points,
     load_process_ranges,
+    load_sample_points,
     load_quality_specs,
     read_source_hashes,
     run_paths,
@@ -94,6 +96,24 @@ MAT_PROXY_NOTE = (
 DEFAULT_PLANT = "B7"
 
 # 품질 Trend 분리 기준 후보 (존재하는 컬럼만 쓴다)
+# 품질 Trend 표시 방식. 월 평균 외에는 평균 없이 점만 찍는다(2026-11-04 사용자 지시).
+POINT_GRAINS = ["월 평균", "점 · 로트", "점 · 혼련 배치", "점 · 벽돌 1매"]
+POINT_MAX = 5000  # 점이 이보다 많으면 그리지 않고 필터를 좁히라고 안내한다(겹침·속도)
+# Dataset 지표 → 혼련 배치·벽돌 1매 지표 (같은 뜻의 원본 열). 없는 지표는 그 단위에서 못 그린다.
+GRAIN_MAP = {
+    "점 · 혼련 배치": {
+        "바인더온도_평균": ["바인더온도(1)", "바인더온도(2)"], "혼련물온도_평균": ["혼련물온도"],
+        "열풍로온도_평균": ["열풍로온도"], "Mixer모터전류_평균": ["Mixer모터전류"],
+        "총혼련시간_평균초": ["총혼련시간(초)"], "원료투입_소요시간_평균": ["원료투입 소요(초)"],
+        "액상투입_소요시간_평균": ["액상투입 소요(초)"],
+    },
+    "점 · 벽돌 1매": {
+        "소지비중_평균": ["소지비중"], "부피비중_평균": ["부피비중"], "기공률_평균": ["기공률"],
+        "압축강도_평균": ["압축강도"], "열간곡강도_평균": ["열간곡강도"],
+        "제품_MgO_평균": ["제품 MgO"], "제품_TC_평균": ["제품 T.C"],
+        "공장온도_종합": ["성형 온도"], "공장습도_종합": ["성형 습도"],
+    },
+}
 # 기상청 값으로 채워질 수 있는 지표 (온습도_출처 = ESTIMATED). 분리해 볼 때 경고한다.
 WEATHER_PROXY_COLS = {"공장온도_종합", "공장습도_종합"}
 SPLIT_CANDIDATES = ["혼련기", "배합", "제품", "공장", "바인더유형", "표준shape", "G2설비코드"]
@@ -178,6 +198,16 @@ def _manifest():
 @st.cache_data
 def _models():
     return load_model_results()
+
+
+@st.cache_data(show_spinner="혼련 배치 불러오는 중…")
+def _batch_points():
+    return load_batch_points()
+
+
+@st.cache_data(show_spinner="벽돌 1매 연계 불러오는 중…")
+def _sample_points():
+    return load_sample_points()
 
 
 @st.cache_data(show_spinner="혼련 대기시간 불러오는 중…")
@@ -654,9 +684,103 @@ def _quality_trend():
             lbl_map[c] = lab
             used[lab] = c
 
+    def _points(use, by, norm, grain, key):
+        """평균 없이 값을 점으로 모두 찍는다. 가로축 = 실제 날짜.
+
+        로트 = 필터된 Dataset 그대로. 혼련 배치·벽돌 1매 = 필터에 걸린 로트의 행만 남긴다
+        (로트번호로 잇는다). 분리 기준은 로트 속성이라 로트번호로 붙인다 — 단 혼련 배치의
+        혼련기는 원본에 직접 적혀 있어 그 값을 쓴다(여러 혼련기에 걸친 로트도 배치별로 정확).
+        """
+        lots = set(f["로트번호"].astype(str))
+        if grain == "점 · 로트":
+            src = f.copy()
+            src["_날짜"] = src["_생산시각"]
+            cols = {c: [c] for c in use if c in src.columns}
+            label_of = {c: lbl_map.get(c, c) for c in use}
+        else:
+            raw = _batch_points() if grain == "점 · 혼련 배치" else _sample_points()
+            if raw.empty:
+                st.info(f"{grain} 산출물이 없습니다(현재 run).")
+                return
+            src = raw[raw["로트번호"].isin(lots)].copy()
+            # 혼련 배치는 혼련기가 원본에 직접 있다. 사이드바 혼련기 필터는 로트가 아니라
+            # 배치 자신의 혼련기로 건다 — 로트로만 걸면 #3+#4 공유 로트의 #4 배치가 섞인다.
+            if grain == "점 · 혼련 배치" and sel_mixers:
+                single = [m for m in sel_mixers if m.startswith("#")]
+                if single:
+                    src = src[src["혼련기"].isin(single)]
+            gm = GRAIN_MAP[grain]
+            cols = {c: [x for x in gm[c] if x in src.columns] for c in use if c in gm}
+            cols = {c: v for c, v in cols.items() if v}
+            label_of = {}
+            for c, v in cols.items():
+                for x in v:
+                    label_of[x] = x
+            if by and by in f.columns and not (by == "혼련기" and grain == "점 · 혼련 배치"):
+                lot_attr = f.drop_duplicates("로트번호").set_index("로트번호")[by]
+                src[by] = src["로트번호"].map(lot_attr)
+        missing = [lbl_map.get(c, c) for c in use if c not in cols]
+        if missing:
+            st.caption(f"⚠ {grain.replace('점 · ', '')} 단위에 없는 지표는 뺐습니다: {', '.join(missing)}")
+        if not cols:
+            st.info(f"선택한 지표가 {grain.replace('점 · ', '')} 단위에 없습니다. "
+                    "혼련 배치 = 혼련 변수(바인더온도·혼련물온도·모터전류 등), "
+                    "벽돌 1매 = 성형·물성(소지비중·부피비중·기공률·압축강도 등).")
+            return
+        recs = []
+        for c, xs in cols.items():
+            for x in xs:
+                lab = label_of.get(x, lbl_map.get(x, x))
+                part = src[["_날짜", "로트번호", x] + ([by] if by and by in src.columns else [])
+                           + [k for k in ("원본파일", "엑셀행") if k in src.columns]].dropna(subset=[x, "_날짜"])
+                part = part.rename(columns={x: "값"})
+                part["지표"] = lab
+                recs.append(part)
+        if not recs:
+            st.info("표시할 값이 없습니다.")
+            return
+        pt = pd.concat(recs, ignore_index=True)
+        if grain == "점 · 혼련 배치":
+            # 여러 로트가 함께 쓴 배치는 로트별로 펼쳐 두었다 — 같은 측정값이 겹쳐 찍히지 않게
+            # 원본 행 하나 = 점 하나로 되돌린다(어느 로트로 필터해도 그 배치는 남는다).
+            pt = pt.drop_duplicates(["원본파일", "엑셀행", "지표"])
+        if by and by in pt.columns:
+            pt = pt.dropna(subset=[by])
+            pt[by] = pt[by].astype(str)
+        if len(pt) > POINT_MAX:
+            st.warning(f"점이 **{len(pt):,}개**로 상한 {POINT_MAX:,}개를 넘어 그리지 않았습니다. "
+                       "사이드바에서 **혼련기**나 **기간**을 좁히거나 지표 수를 줄여 주세요.", icon="⚠️")
+            return
+        if norm:
+            for lab in pt["지표"].unique():
+                mk = pt["지표"] == lab
+                lo, hi = pt.loc[mk, "값"].min(), pt.loc[mk, "값"].max()
+                if hi > lo:
+                    pt.loc[mk, "값"] = (pt.loc[mk, "값"] - lo) / (hi - lo)
+        tip = [alt.Tooltip("_날짜:T", title="날짜", format="%Y-%m-%d %H:%M"), "로트번호", "지표",
+               alt.Tooltip("값:Q", format=".4g")]
+        if by and by in pt.columns:
+            tip.append(alt.Tooltip(f"{by}:N", title=by))
+        tip += [k for k in ("원본파일", "엑셀행") if k in pt.columns]
+        color_field = by if by and by in pt.columns else "지표"
+        enc = {
+            "x": alt.X("_날짜:T", title=None, axis=alt.Axis(format="%Y-%m")),
+            "y": alt.Y("값:Q", title="정규화 (0~1)" if norm else None, scale=alt.Scale(zero=False)),
+            "color": alt.Color(f"{color_field}:N", title=None),
+            "tooltip": tip,
+        }
+        if color_field != "지표" and pt["지표"].nunique() > 1:
+            enc["shape"] = alt.Shape("지표:N", title=None)
+        chart = alt.Chart(pt).mark_point(filled=True, opacity=0.45, size=22).encode(**enc)
+        st.altair_chart(chart.properties(height=300), use_container_width=True)
+        st.caption(f"점 {len(pt):,}개 · 평균 없이 값 그대로 · "
+                   + ("혼련물 온도 음수(계측실패)는 뺐습니다 · " if grain == "점 · 혼련 배치" else "")
+                   + ("원본 행 하나 = 점 하나(여러 로트가 함께 쓴 배치도 한 번)" if grain == "점 · 혼련 배치"
+                      else "필터에 걸린 로트의 값만 표시"))
+
     def _one(default, key, note=None):
         default = [c for c in default if c in pool]
-        cc1, cc2, cc3 = st.columns([3, 1.3, 1.1])
+        cc1, cc2, cc4, cc3 = st.columns([3, 1.3, 1.3, 1.1])
         picked = cc1.multiselect("표시 지표", pool, default=default, format_func=lambda c: lbl_map.get(c, c),
                                  key=f"{key}_pick", label_visibility="collapsed")
         split_opts = ["평균(합산)"] + [c for c in SPLIT_CANDIDATES if c in f.columns]
@@ -667,12 +791,22 @@ def _quality_trend():
                                    "(여러 배합·제품이 한 평균에 섞이는 것을 피할 때).")
         norm = cc3.checkbox("정규화(0~1)", value=False, key=f"{key}_norm",
                             help="지표별 최소~최대를 0~1로 스케일. 스케일이 다른 지표를 한 그래프에서 비교할 때 사용")
+        grain = cc4.selectbox("표시 방식", POINT_GRAINS, key=f"{key}_grain",
+                              label_visibility="collapsed",
+                              help="월 평균 = 선 그래프. 나머지는 평균 없이 값을 점으로 모두 찍는다 — "
+                                   "로트(로트+shape 1개=점 1개) · 혼련 배치(혼련 원본 행, 혼련 변수만) · "
+                                   "벽돌 1매(성형검사↔후공정 같은 벽돌, 물성만). 가로축은 실제 날짜다.")
         use = picked or default
         if not use:
             st.caption("표시할 지표를 선택하세요.")
             return
 
         by = None if split == "평균(합산)" else split
+        if grain != "월 평균":
+            _points(use, by, norm, grain, key)
+            if note:
+                st.caption(note)
+            return
         base = f.dropna(subset=["_월"])
         dropped_note = None
         if by:

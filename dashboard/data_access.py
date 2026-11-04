@@ -59,6 +59,76 @@ def load_knead_wait() -> dict:
     return json.loads(hits[-1].read_text(encoding="utf-8")) if hits else {}
 
 
+def _run_json(*parts) -> dict:
+    run = _current_run()
+    fp = run.joinpath(*parts) if run else None
+    return json.loads(fp.read_text(encoding="utf-8")) if fp and fp.exists() else {}
+
+
+# 혼련 배치(원본 행) 점 그래프용 지표 — 혼련 원본 열 이름 → 화면 이름
+BATCH_COLS = {
+    "바인더온도__1": "바인더온도(1)", "바인더온도__2": "바인더온도(2)",
+    "혼련물 온도": "혼련물온도", "열풍로 온도": "열풍로온도",
+    "Mixer모터 전류값": "Mixer모터전류", "총 혼련시간 (초)": "총혼련시간(초)",
+    "원료투입(초)__소요시간": "원료투입 소요(초)", "액상투입(초)__소요시간": "액상투입 소요(초)",
+    "미분투입(초)__소요시간": "미분투입 소요(초)", "총중량": "총중량",
+}
+# 벽돌 1매(샘플 연계) 점 그래프용 지표
+SAMPLE_COLS = {
+    "소지비중": "소지비중", "성형_온도": "성형 온도", "성형_혼련물온도": "성형 혼련물온도",
+    "성형_습도": "성형 습도", "부피비중": "부피비중", "기공률": "기공률",
+    "압축강도": "압축강도", "열간곡강도": "열간곡강도",
+    "제품_MgO": "제품 MgO", "제품_TC": "제품 T.C",
+}
+
+
+def load_batch_points() -> pd.DataFrame:
+    """혼련 배치(원본 행) 단위 — 혼련기 센서값을 평균하지 않고 그대로.
+
+    한 배치가 여러 로트를 공유하면(성형 Lot No 가 '…,…') 로트마다 한 행으로 펼친다 —
+    로트 필터가 어느 쪽에도 걸리게 하려는 것이고, '공유' 열로 표시한다.
+    혼련물 온도 음수는 계측실패(물리적으로 불가)라 값을 비운다(행은 남김).
+    """
+    g1 = _run_json("group1", "group1_lot_features.json")
+    if not g1:
+        return pd.DataFrame()
+    raw = pd.DataFrame(g1["details"], columns=g1["detail_headers"])
+    keep = [c for c in BATCH_COLS if c in raw.columns]
+    out = pd.DataFrame({
+        "원본파일": raw["원본파일"], "엑셀행": raw["Excel행"],
+        "로트번호": raw["성형 Lot No"].astype(str),
+        "혼련기": raw["설비명"].astype(str).str.extract(r"#\s*(\d)")[0].radd("#"),
+        "_날짜": pd.to_datetime(raw["혼련시작시각"], errors="coerce"),
+    })
+    for c in keep:
+        out[BATCH_COLS[c]] = pd.to_numeric(raw[c], errors="coerce")
+    if "혼련물온도" in out:
+        out.loc[out["혼련물온도"] < 0, "혼련물온도"] = float("nan")
+    out["공유"] = out["로트번호"].str.contains(",")
+    out["로트번호"] = out["로트번호"].str.split(",")
+    out = out.explode("로트번호")
+    out["로트번호"] = out["로트번호"].str.strip()
+    return out.reset_index(drop=True)
+
+
+def load_sample_points() -> pd.DataFrame:
+    """벽돌 1매(성형검사 ↔ 후공정 같은 샘플) 단위 — 로트 평균에 가려진 벽돌별 값."""
+    sl = _run_json("sample_link", "sample_link.json")
+    if not sl:
+        return pd.DataFrame()
+    raw = pd.DataFrame(sl["samples"], columns=sl["headers"])
+    out = pd.DataFrame({
+        "로트번호": raw["로트번호"].astype(str), "제품": raw["제품"],
+        "의뢰번호": raw.get("제품검사의뢰번호"), "차수": raw.get("차수"),
+        "원본파일": raw.get("G3_파일"), "엑셀행": raw.get("G3_엑셀행"),
+        "_날짜": pd.to_datetime(raw["채취일시"], errors="coerce"),
+    })
+    for c, lab in SAMPLE_COLS.items():
+        if c in raw.columns:
+            out[lab] = pd.to_numeric(raw[c], errors="coerce")
+    return out
+
+
 def load_quality_specs() -> dict:
     """analysis_pipeline/quality_specs.json — 확정 규격(min/max) + 미확정 목록."""
     fp = PROJECT / "analysis_pipeline" / "quality_specs.json"
