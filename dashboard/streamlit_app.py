@@ -94,6 +94,8 @@ MAT_PROXY_NOTE = (
 DEFAULT_PLANT = "B7"
 
 # 품질 Trend 분리 기준 후보 (존재하는 컬럼만 쓴다)
+# 기상청 값으로 채워질 수 있는 지표 (온습도_출처 = ESTIMATED). 분리해 볼 때 경고한다.
+WEATHER_PROXY_COLS = {"공장온도_종합", "공장습도_종합"}
 SPLIT_CANDIDATES = ["혼련기", "배합", "제품", "공장", "바인더유형", "표준shape", "G2설비코드"]
 MAX_TREND_SERIES = 12  # 계열이 이보다 많으면 읽기 어렵다는 안내만 (제한하지는 않는다)
 GROUP_TOP_N = 10       # 그룹별 비교 막대차트에 표시할 상위 그룹 수 (표에는 전체 남김)
@@ -707,6 +709,39 @@ def _quality_trend():
             st.caption(dropped_note)
         elif by and tr["계열"].nunique() > MAX_TREND_SERIES:
             st.caption(f"계열 {tr['계열'].nunique()}개 — 읽기 어려우면 지표 수를 줄여 주세요.")
+        # 기상청 값이 섞인 지표를 분리해 보면, 계열 차이는 그 지표의 차이가 아니라
+        # '그 계열이 어느 날 생산됐나' 의 차이다. B7 은 공장 온·습도 실측이 없어
+        # 전부 기상청 기온이다(성형검사 온도 칸이 B7 11,612행 전부 공란·0).
+        if by:
+            wx = [lbl_map.get(c, c) for c in use if c in WEATHER_PROXY_COLS]
+            if wx:
+                srcs = (f["온습도_출처"].value_counts().to_dict()
+                        if "온습도_출처" in f.columns else {})
+                est = int(srcs.get("ESTIMATED", 0))
+                tot = int(sum(srcs.values())) or 1
+                st.warning(
+                    f"**{' · '.join(wx)}** 은(는) 현재 필터에서 {est:,}/{tot:,}행"
+                    f"({est / tot * 100:.0f}%)이 **기상청 기온·습도**입니다(B7 은 실측이 없습니다). "
+                    f"'{by}' 별로 나눠 보이는 차이는 공장 안 온도 차이가 아니라 "
+                    f"**그 {by} 가 생산된 날짜(계절) 차이**입니다. 같은 날이면 값이 같습니다.",
+                    icon="🌡️")
+
+        # 생산이 없던 달에서 선을 끊는다 — 몇 달 떨어진 점을 직선으로 이으면 그 사이에
+        # 데이터가 있는 것처럼 보인다. 연속 월 축을 만들고 빈 달은 값 없음(None)으로 둔다.
+        months = pd.period_range(min(tr["_월"]), max(tr["_월"]), freq="M").astype(str).tolist()
+        gaps = []
+        for ser, g in tr.groupby("계열"):
+            have = set(g["_월"])
+            lo, hi = g["_월"].min(), g["_월"].max()
+            for mth in months:
+                if lo <= mth <= hi and mth not in have:
+                    row0 = g.iloc[0]
+                    gaps.append({"_월": mth, "지표": row0["지표"], "계열": ser,
+                                 "분리": row0["분리"], "값": None, "n": 0})
+        if gaps:
+            tr = pd.concat([tr, pd.DataFrame(gaps)], ignore_index=True)
+        tr = tr.sort_values(["계열", "_월"]).reset_index(drop=True)
+
         if norm:
             # 정규화는 지표 단위로 (분리된 계열끼리 같은 축에서 비교되도록)
             for lab in tr["지표"].unique():
@@ -718,7 +753,7 @@ def _quality_trend():
 
         tooltip = ["_월", "지표"] + ([alt.Tooltip("분리:N", title=by)] if by else []) + [
             alt.Tooltip("값:Q", format=".3g"), alt.Tooltip("n:Q", title="표본수")]
-        x = alt.X("_월:N", title=None)
+        x = alt.X("_월:N", title=None, sort=months)
         y = alt.Y("값:Q", title="정규화 (0~1)" if norm else None, scale=alt.Scale(zero=False))
         color = alt.Color("계열:N", title=None)
         enc = {"x": x, "y": y, "color": color}
@@ -726,7 +761,7 @@ def _quality_trend():
             # 지표가 여러 개면 선 모양으로도 구분해 색만으로 읽지 않게 한다
             enc["strokeDash"] = alt.StrokeDash("지표:N", title=None)
         line = alt.Chart(tr).mark_line().encode(**enc)
-        pts = alt.Chart(tr).mark_point(filled=True).encode(
+        pts = alt.Chart(tr.dropna(subset=["값"])).mark_point(filled=True).encode(
             x=x, y=y, color=color,
             opacity=alt.Opacity("표본:N", scale=alt.Scale(domain=["n≥3", "n<3"], range=[1.0, 0.25]),
                                 legend=None),
