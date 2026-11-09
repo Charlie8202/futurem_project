@@ -325,6 +325,23 @@ def main():
     if r.returncode != 0:
         man.save(); raise SystemExit(1)
 
+    # 5a-2b. 성형 타 단위 충진 (별도 산출물) -----------------------------
+    # 충진깊이·성형치수는 성형 1타마다 기록된다. 대기시간 산출물은 대기시간을 추정한 타(67%)만
+    # 담으므로, 성형 원본의 유효 타 전부를 따로 낸다(2026-11-09 사용자 지시). Dataset 미포함.
+    shot_fill_json = run_dir / "shot_fill" / "shot_fill.json"
+    r = run([PY, "-m", "analysis_pipeline.shot_fill_pipeline", "--config", args.config,
+             "--group2-json", str(g2_json), "--output-json", str(shot_fill_json)],
+            "성형 타 단위 충진 산출")
+    man.step("shot-fill-build", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+    if r.returncode != 0:
+        man.save(); raise SystemExit(1)
+
+    r = run([PY, "-m", "analysis_pipeline.verify_shot_fill", "--config", args.config,
+             "--input-json", str(shot_fill_json)], "성형 타 단위 충진 독립 재현 검증")
+    man.step("shot-fill-verify", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+    if r.returncode != 0:
+        man.save(); raise SystemExit(1)
+
     # 5a-3. 샘플 단위 연계 (벽돌 1매 단위 별도 산출물) --------------------
     # 품질 변동의 31~33% 가 로트 '안' 에서 생기고 로트의 54~69% 가 한 로트 안에서
     # 적합·이탈이 공존한다. 로트 평균을 라벨로 쓰면 그 절반이 부정확하다.

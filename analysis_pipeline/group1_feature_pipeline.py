@@ -133,9 +133,34 @@ def load_group2_summary(path: Path):
 # 행은 그대로 둔다. 수치 통계(평균·표준편차·stats)에서만 빼고 건수를 센다.
 # 열풍로 온도 0 은 여기 넣지 않는다 — #1·#2 혼련기는 계측 자체가 없어(전 기간 100% 0)
 # 결함이 아니라 설비 구성이다. Dataset 에서 '미수집' 으로 다룬다.
+#
+# 바인더온도 (2) = 0 (2026-11-05 사용자 확정): 실측 12배치, 전부 #4 · 2025-11-14 · 로트 251104P0049
+# 하나이고 같은 배치의 (1)은 28~90℃ 다. 평균에서만 빼고 원본 상세(details)에는 0 그대로 남긴다 —
+# 대시보드 혼련 배치 점 그래프에서 이상치를 직접 볼 수 있게.
+#
+# 2026-11-09 사용자 확정(B안 + 상한):
+# - 혼련물 온도 0℃ (9배치) — 음수와 같은 계측실패로 본다. 규칙을 '< 0' → '<= 0' 으로.
+# - Mixer모터 전류값 0A (2배치) — 혼련 중 전류 0 은 불가 → 계측실패.
+# - 바인더온도 (1) > 150℃ — 상한. 실측 1배치(#4 · 2025-05 · 260.9℃). 100~150℃ 49배치는 남긴다.
 INVALID_RULES = {
-    "혼련물 온도": lambda v: v < 0,
+    "혼련물 온도": lambda v: v <= 0,
+    "바인더온도__1": lambda v: v > 150,
+    "바인더온도__2": lambda v: v == 0,
+    "Mixer모터 전류값": lambda v: v == 0,
+    # 총 혼련시간 0초 (2026-11-09 사용자 확정 "측정오류·계측실패") — 실측 1배치(#1 · 2025-10-29 · 251020P0040,
+    # 시작→배출 5분 46초인데 구간 시간도 전부 0). 혼련 없이 배출은 불가.
+    "총 혼련시간 (초)": lambda v: v == 0,
 }
+
+# 바인더온도 (1)·(2) 배치 평균 — 같은 배치에 둘 다 유효할 때만 (1+2)/2. 하나라도 없거나
+# 계측실패면 그 배치는 평균에서 뺀다(메우지 않는다). stats 블록에 이 이름으로 낸다.
+BINDER_MEAN_STAT = "바인더온도__평균(1·2)"
+
+
+def binder_pair_mean(v1, v2):
+    if v1 is None or v2 is None or is_invalid("바인더온도__1", v1) or is_invalid("바인더온도__2", v2):
+        return None
+    return (v1 + v2) / 2
 
 
 def is_invalid(name, value):
@@ -196,12 +221,14 @@ def aggregate(records, lots, g2_by_lot, columns, stat_columns):
         dedicated_weight = [number(row[c_weight]) for row, shared in zip(values, shared_flags) if not shared and number(row[c_weight]) is not None]
         shared_quantity = [number(row[c_qty]) for row, shared in zip(values, shared_flags) if shared and number(row[c_qty]) is not None]
         shared_weight = [number(row[c_weight]) for row, shared in zip(values, shared_flags) if shared and number(row[c_weight]) is not None]
-        mix_time = [number(row[c_mixsec]) for row in values if number(row[c_mixsec]) is not None]
+        mix_time = [v for v in (number(row[c_mixsec]) for row in values)
+                    if v is not None and not is_invalid("총 혼련시간 (초)", v)]
         mix_temp_raw = [number(row[c_mixtemp]) for row in values if number(row[c_mixtemp]) is not None]
         mix_temp = [v for v in mix_temp_raw if not is_invalid("혼련물 온도", v)]
         mix_temp_invalid = len(mix_temp_raw) - len(mix_temp)
         hot_temp = [number(row[c_hottemp]) for row in values if number(row[c_hottemp]) is not None]
-        motor = [number(row[c_motor]) for row in values if number(row[c_motor]) is not None]
+        motor = [v for v in (number(row[c_motor]) for row in values)
+                 if v is not None and not is_invalid("Mixer모터 전류값", v)]
         g2_rows = g2_by_lot.get(lot, [])
         g2_start = min((row["start"] for row in g2_rows if row["start"]), default=None)
         g2_end = max((row["end"] for row in g2_rows if row["end"]), default=None)
@@ -261,6 +288,28 @@ def aggregate(records, lots, g2_by_lot, columns, stat_columns):
                 numeric_stats.append(stat_row(lot, equipment, name, nums))
         if cycle_seconds:
             numeric_stats.append(stat_row(lot, equipment, "실제 혼련 소요시간(초)", cycle_seconds))
+        if "바인더온도__1" in columns and "바인더온도__2" in columns:
+            pair = [binder_pair_mean(number(row[columns["바인더온도__1"]]), number(row[columns["바인더온도__2"]]))
+                    for row in values]
+            pair = [v for v in pair if v is not None]
+            if pair:
+                numeric_stats.append(stat_row(lot, equipment, BINDER_MEAN_STAT, pair))
+            b2_invalid = sum(1 for row in values if is_invalid("바인더온도__2", number(row[columns["바인더온도__2"]])))
+            if b2_invalid:
+                issues.append([lot, equipment, "바인더온도(2) 계측실패", b2_invalid,
+                               "0℃ — 행과 원본 값은 보존하고 바인더온도(2)·(1·2)평균 통계에서만 제외"])
+            b1_invalid = sum(1 for row in values if is_invalid("바인더온도__1", number(row[columns["바인더온도__1"]])))
+            if b1_invalid:
+                issues.append([lot, equipment, "바인더온도(1) 상한 초과", b1_invalid,
+                               "150℃ 초과 — 행과 원본 값은 보존하고 바인더온도(1)·(1·2)평균 통계에서만 제외"])
+        mixsec_invalid = sum(1 for row in values if is_invalid("총 혼련시간 (초)", number(row[c_mixsec])))
+        if mixsec_invalid:
+            issues.append([lot, equipment, "총 혼련시간 계측실패", mixsec_invalid,
+                           "0초 — 행과 원본 값은 보존하고 총 혼련시간 통계에서만 제외"])
+        motor_invalid = sum(1 for row in values if is_invalid("Mixer모터 전류값", number(row[c_motor])))
+        if motor_invalid:
+            issues.append([lot, equipment, "Mixer모터 전류값 계측실패", motor_invalid,
+                           "0A — 행과 원본 값은 보존하고 전류 통계에서만 제외"])
         if duplicate_pallet_rows:
             issues.append([lot, equipment, "Pallet No 반복 사용", duplicate_pallet_rows, "서로 다른 작업시각의 기록이므로 중복 제거하지 않고 반복 사용 행 수를 표시"])
         if not g2_rows:
@@ -268,7 +317,7 @@ def aggregate(records, lots, g2_by_lot, columns, stat_columns):
         if inversions or missing_times:
             issues.append([lot, equipment, "시간 확인", inversions + missing_times, "시작·배출 시각의 역전 또는 공란 확인"])
         if mix_temp_invalid:
-            issues.append([lot, equipment, "혼련물 온도 계측실패", mix_temp_invalid, "음수(물리적으로 불가) — 행은 보존하고 혼련물 온도 통계에서만 제외"])
+            issues.append([lot, equipment, "혼련물 온도 계측실패", mix_temp_invalid, "0℃ 이하(물리적으로 불가) — 행은 보존하고 혼련물 온도 통계에서만 제외"])
         if any(shared_flags):
             issues.append([lot, equipment, "복수 로트 공유 혼련", sum(shared_flags), "공정조건은 연결하되 공유 수량·총중량은 전용 합계와 분리하고 임의 배분하지 않음"])
         for record, shared in group:

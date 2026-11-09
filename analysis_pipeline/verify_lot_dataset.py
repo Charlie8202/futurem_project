@@ -177,7 +177,7 @@ def read_g1_lot(cfg):
                 allrows[(tok, txt(row[ce]))].append(1)
         for (lot, eq), temps in grp.items():
             # 혼련물 온도 음수 = 계측실패(물리적으로 불가). 본체와 따로 같은 규칙을 적는다.
-            valid = [x for x in temps if x is not None and x >= 0]
+            valid = [x for x in temps if x is not None and x > 0]  # 2026-11-09: 0℃ 도 계측실패
             mixers[lot].add(("#" + "".join(c for c in eq.split("#", 1)[1].strip().split()[0] if c.isdigit()))
                             if "#" in eq else "미상")
             rows = len(temps)
@@ -230,6 +230,7 @@ def read_g1_stat_extra(cfg):
     schema = core_config.load_schema("group1")
     tables = core_sources.load_source(core_config.source_files(cfg, "group1"), schema, log=lambda m: None)
     cols = {"바인더온도__1": "바인더온도_평균",
+            "바인더온도__2": "바인더온도2_평균",
             "원료투입(초)__소요시간": "원료투입_소요시간_평균",
             "액상투입(초)__소요시간": "액상투입_소요시간_평균"}
     acc = defaultdict(lambda: defaultdict(list))
@@ -241,12 +242,19 @@ def read_g1_stat_extra(cfg):
             toks = ([raw] if LOT.fullmatch(raw)
                     else [x.strip() for x in raw.split(",")]
                     if "," in raw and all(LOT.fullmatch(x.strip()) for x in raw.split(",")) else [])
+            vals = {src: (num(row[hi[src]]) if hi[src] is not None else None) for src in cols}
+            # 바인더온도 (2) = 0 은 계측실패 — 평균에서만 뺀다(2026-11-05). (1·2)평균은 둘 다 유효할 때만.
+            b1, b2 = vals.get("바인더온도__1"), vals.get("바인더온도__2")
+            b2_ok = b2 is not None and b2 != 0
+            b1_ok = b1 is not None and b1 <= 150  # 2026-11-09: (1) 상한 150℃
             for tok in toks:
                 for src, col in cols.items():
-                    if hi[src] is not None:
-                        v = num(row[hi[src]])
-                        if v is not None:
-                            acc[tok][col].append(v)
+                    v = vals[src]
+                    if v is None or (src == "바인더온도__2" and not b2_ok) or (src == "바인더온도__1" and not b1_ok):
+                        continue
+                    acc[tok][col].append(v)
+                if b1_ok and b2_ok:
+                    acc[tok]["바인더온도12_평균"].append((b1 + b2) / 2)
     return {lot: {col: (sum(vs) / len(vs) if vs else None) for col, vs in d.items()}
             for lot, d in acc.items()}
 
@@ -490,11 +498,15 @@ def main():
         if g1[key[0]]["혼련기"] != r[H["혼련기"]]:
             bad.append((key, g1[key[0]]["혼련기"], r[H["혼련기"]]))
         t = r[H["혼련물온도_평균"]]
-        if t is not None and t < 0:
+        if t is not None and t <= 0:
             neg += 1
-    checks.append(["혼련기 라벨 재현 · 음수 온도 없음", "PASS" if not bad and not neg else "FAIL",
-                   f"G1연결 행 전부 일치 · 음수 평균 0건" if not bad and not neg
-                   else f"라벨 불일치 {len(bad)} {bad[:3]} · 음수 평균 {neg}"])
+        # 2026-11-09: (1) 상한 150℃ — 로트 평균이 상한을 넘으면 규칙이 안 걸린 것
+        b1 = r[H["바인더온도_평균"]] if "바인더온도_평균" in H else None
+        if b1 is not None and b1 > 150:
+            neg += 1
+    checks.append(["혼련기 라벨 재현 · 계측실패 잔존 없음", "PASS" if not bad and not neg else "FAIL",
+                   f"G1연결 행 전부 일치 · 혼련물온도 ≤0 · 바인더온도(1) >150 평균 0건" if not bad and not neg
+                   else f"라벨 불일치 {len(bad)} {bad[:3]} · 계측실패 잔존 평균 {neg}"])
 
     # 5a. 혼련 추가 변수 재현 (바인더온도·투입 소요시간)
     if "바인더온도_평균" in H:
@@ -504,10 +516,14 @@ def main():
             if r[H["G1연결"]] != "Y":
                 continue
             e = gse.get(key[0], {})
-            for col in ("바인더온도_평균", "원료투입_소요시간_평균", "액상투입_소요시간_평균"):
+            for col in ("바인더온도_평균", "바인더온도2_평균", "바인더온도12_평균",
+                        "원료투입_소요시간_평균", "액상투입_소요시간_평균"):
+                if col not in H:
+                    ebad.append((key, f"{col} 열 없음"))
+                    continue
                 if not close(e.get(col), r[H[col]]):
                     ebad.append((key, col))
-        checks.append(["혼련 추가 변수 재현 (바인더온도·투입소요)", "PASS" if not ebad else "FAIL",
+        checks.append(["혼련 추가 변수 재현 (바인더온도 1·2·평균·투입소요)", "PASS" if not ebad else "FAIL",
                        "G1연결 행 전부 일치" if not ebad else f"불일치 {ebad[:3]}"])
 
     # 5b. 혼련물 입도 재현 (로트 단위, 소스 있을 때만)

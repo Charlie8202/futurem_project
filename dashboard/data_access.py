@@ -82,12 +82,63 @@ SAMPLE_COLS = {
 }
 
 
+# 충진비율 이상치(그래프에서만 숨김) — 같은 제품·형상 중앙값 대비 이 배수 밖 (2026-11-09 사용자 지시)
+FILL_REL_CAP = 1.3
+
+# 성형 1타(shot_fill 산출물) 점 그래프용 지표 — 산출물 열 이름 → 화면 이름
+SHOT_COLS = {"충진비율": "충진비율(타)", "충진깊이": "충진깊이(타)", "성형치수": "성형치수(타)",
+             "고압측정": "고압측정(타)"}
+
+
+# 혼련 배치 계측실패·상한 초과 (화면 이름 기준). 파이프라인 INVALID_RULES 와 같은 규칙.
+BATCH_INVALID_RULES = {
+    "혼련물온도": lambda s: s <= 0,          # 음수(11-04) + 0℃(11-09)
+    "바인더온도(1)": lambda s: s > 150,      # 상한 150℃ (11-09)
+    "바인더온도(2)": lambda s: s == 0,       # 0℃ (11-05)
+    "Mixer모터전류": lambda s: s == 0,       # 0A (11-09)
+    "총혼련시간(초)": lambda s: s == 0,       # 0초 (11-09)
+}
+BATCH_INVALID_NOTE = {
+    "혼련물온도": "0℃ 이하", "바인더온도(1)": "150℃ 초과", "바인더온도(2)": "0℃", "Mixer모터전류": "0A", "총혼련시간(초)": "0초",
+    "충진비율(타)": "형상 대비 ×1.3 밖", "상대충진(타)": "형상 대비 ×1.3 밖",
+}
+
+WORKDAY_START_H = 8  # 작업일 경계 (성형 Pallet 작업일과 같은 오전 8시, 2026-11-05 사용자 지시)
+DAILY_WEATHER_COLS = ("기상청 일평균기온", "기상청 일최고기온", "기상청 일최저기온")
+
+
+def load_daily_weather() -> pd.DataFrame:
+    """기상청 포항(138) 시간자료 → 작업일(08:00~다음날 08:00) 일평균·일최고·일최저 기온.
+
+    출처는 파이프라인이 읽은 weather/weather_hourly.json(원본 CSV 그대로의 시간값).
+    작업일 24시간이 다 있는 날만 낸다 — 시간이 빠진 날은 평균·최고·최저가 하루를
+    대표하지 못하므로 값을 비운다(메우지 않는다). '시간수' 열로 남긴다.
+    """
+    w = _run_json("weather", "weather_hourly.json")
+    if not w:
+        return pd.DataFrame()
+    h = pd.DataFrame(w["hourly"], columns=w["hourly_headers"])
+    t = pd.to_datetime(h["일시"], errors="coerce")
+    temp = pd.to_numeric(h["기온(°C)"], errors="coerce")
+    day = (t - pd.Timedelta(hours=WORKDAY_START_H)).dt.normalize()
+    g = (pd.DataFrame({"작업일": day, "기온": temp}).dropna(subset=["작업일"])
+         .groupby("작업일")["기온"].agg(시간수="count", 평균="mean", 최고="max", 최저="min"))
+    full = g["시간수"] >= 24
+    out = pd.DataFrame({
+        "작업일": g.index, "시간수": g["시간수"].values,
+        DAILY_WEATHER_COLS[0]: g["평균"].where(full).round(2).values,
+        DAILY_WEATHER_COLS[1]: g["최고"].where(full).values,
+        DAILY_WEATHER_COLS[2]: g["최저"].where(full).values,
+    })
+    return out
+
+
 def load_batch_points() -> pd.DataFrame:
     """혼련 배치(원본 행) 단위 — 혼련기 센서값을 평균하지 않고 그대로.
 
     한 배치가 여러 로트를 공유하면(성형 Lot No 가 '…,…') 로트마다 한 행으로 펼친다 —
     로트 필터가 어느 쪽에도 걸리게 하려는 것이고, '공유' 열로 표시한다.
-    혼련물 온도 음수는 계측실패(물리적으로 불가)라 값을 비운다(행은 남김).
+    계측실패·상한 초과 값은 지우지 않고 `_무효_<열>` 로 표시한다 — 그래프에서 숨기거나 볼 수 있게.
     """
     g1 = _run_json("group1", "group1_lot_features.json")
     if not g1:
@@ -102,8 +153,21 @@ def load_batch_points() -> pd.DataFrame:
     })
     for c in keep:
         out[BATCH_COLS[c]] = pd.to_numeric(raw[c], errors="coerce")
-    if "혼련물온도" in out:
-        out.loc[out["혼련물온도"] < 0, "혼련물온도"] = float("nan")
+    # 계측실패·상한 초과 표시 — 값은 지우지 않는다. 그래프 '이상치 숨기기' 가 이 표시로 거른다.
+    # 파이프라인 group1_feature_pipeline.INVALID_RULES 와 같은 규칙(2026-11-04·05·09 사용자 확정).
+    for col, rule in BATCH_INVALID_RULES.items():
+        if col in out:
+            out[f"_무효_{col}"] = rule(out[col]).fillna(False)
+    # 바인더온도 (1)·(2) 평균 — 둘 다 있고 계측실패·상한 초과가 아닌 배치만(결측을 메우지 않는다).
+    if {"바인더온도(1)", "바인더온도(2)"} <= set(out.columns):
+        both = (out["바인더온도(1)"].notna() & out["바인더온도(2)"].notna()
+                & ~out["_무효_바인더온도(1)"] & ~out["_무효_바인더온도(2)"])
+        out["바인더온도(평균)"] = ((out["바인더온도(1)"] + out["바인더온도(2)"]) / 2).where(both)
+    # 작업일 — 오전 8시 경계(08:00 ~ 다음날 08:00 = 그 날). 기상청 일기온과 이 날로 잇는다.
+    out["작업일"] = (out["_날짜"] - pd.Timedelta(hours=WORKDAY_START_H)).dt.normalize()
+    wx = load_daily_weather()
+    if not wx.empty:
+        out = out.merge(wx[["작업일"] + list(DAILY_WEATHER_COLS)], on="작업일", how="left")
     out["공유"] = out["로트번호"].str.contains(",")
     out["로트번호"] = out["로트번호"].str.split(",")
     out = out.explode("로트번호")
@@ -126,6 +190,42 @@ def load_sample_points() -> pd.DataFrame:
     for c, lab in SAMPLE_COLS.items():
         if c in raw.columns:
             out[lab] = pd.to_numeric(raw[c], errors="coerce")
+    return out
+
+
+def load_shot_points() -> pd.DataFrame:
+    """성형 1타 단위 — 성형 원본의 유효 타 전부(비가동 0행·조정품 제외). 충진깊이·성형치수·충진비율.
+
+    대기시간 산출물(대기시간을 추정한 67% 만)과 달리 성형 원본 전 타를 담는다.
+    원본파일·설비명은 산출물에 번호로 저장돼 있어(용량) 목록으로 되돌린다.
+    """
+    sf = _run_json("shot_fill", "shot_fill.json")
+    if not sf:
+        return pd.DataFrame()
+    raw = pd.DataFrame(sf["shots"], columns=sf["shot_headers"])
+    files, names = sf.get("files", []), sf.get("equipment_names", [])
+    out = pd.DataFrame({
+        "로트번호": raw["로트번호"].astype(str), "제품": raw["제품"],
+        "표준shape": raw["표준shape"], "설비코드": raw["설비코드"].astype(str),
+        "성형기": raw["설비명"].map(lambda i: names[i] if isinstance(i, (int, float)) and names else i),
+        "원본파일": raw["원본파일"].map(lambda i: files[i] if isinstance(i, (int, float)) and files else i),
+        "엑셀행": raw["엑셀행"],
+        "_날짜": pd.to_datetime(raw["성형시각"], errors="coerce"),
+        "로트전환후_순번": raw["로트전환후_순번"],
+    })
+    for c, lab in SHOT_COLS.items():
+        if c in raw.columns:
+            out[lab] = pd.to_numeric(raw[c], errors="coerce")
+    # 상대 충진 = 그 타 충진비율 / 같은 제품·형상 충진비율 중앙값. 형상마다 충진비율 수준이 달라
+    # (형상 중앙값 1.33~3.28) 한 축에서 비교하려면 형상 기준으로 맞춘다(2026-11-09 사용자 지시).
+    if "충진비율(타)" in out:
+        med = out.groupby(["제품", "표준shape"])["충진비율(타)"].transform("median")
+        out["상대충진(타)"] = out["충진비율(타)"] / med.where(med > 0)
+        # 이상치: 형상 대비 ×1.3 초과 또는 ×(1/1.3) 미만 — 그래프에서만 숨긴다(사용자 지시 '엄격').
+        # 크게 벗어난 타의 97% 는 충진깊이만 튄 것(성형치수 정상) — 센서 순간 이상으로 본다.
+        bad = (out["상대충진(타)"] > FILL_REL_CAP) | (out["상대충진(타)"] < 1 / FILL_REL_CAP)
+        out["_무효_충진비율(타)"] = bad.fillna(False)
+        out["_무효_상대충진(타)"] = out["_무효_충진비율(타)"]
     return out
 
 

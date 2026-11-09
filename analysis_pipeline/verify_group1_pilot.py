@@ -174,7 +174,35 @@ def read_group2(cfg, group2_json: Path, lots: set[str]):
 # 계측실패 — 본체(group1_feature_pipeline.INVALID_RULES)를 import 하지 않고 따로 적는다.
 # 혼련물 온도 < 0 은 물리적으로 불가(2026-11-04 사용자 확정). 통계에서만 빼고 행은 둔다.
 def _bad_mix_temp(value):
-    return value is not None and value < 0
+    # 2026-11-09: 0℃ 도 계측실패(사용자 확정 B안)
+    return value is not None and value <= 0
+
+
+# 바인더온도 (2) = 0 은 계측실패(2026-11-05 사용자 확정). 본체를 import 하지 않고 따로 적는다.
+def _bad_binder2(value):
+    return value is not None and value == 0
+
+
+# 2026-11-09 사용자 확정: 바인더온도 (1) 상한 150℃, Mixer모터 전류 0A 계측실패
+def _bad_binder1(value):
+    return value is not None and value > 150
+
+
+def _bad_motor(value):
+    return value is not None and value == 0
+
+
+# 2026-11-09 사용자 확정: 총 혼련시간 0초 계측실패
+def _bad_mixsec(value):
+    return value is not None and value == 0
+
+
+def _is_bad(name, value):
+    return ((name == "혼련물 온도" and _bad_mix_temp(value))
+            or (name == "총 혼련시간 (초)" and _bad_mixsec(value))
+            or (name == "바인더온도__1" and _bad_binder1(value))
+            or (name == "바인더온도__2" and _bad_binder2(value))
+            or (name == "Mixer모터 전류값" and _bad_motor(value)))
 
 
 def stat_row(lot, equipment, name, values):
@@ -232,11 +260,11 @@ def recompute(records, lots, g2_by_lot):
         shared_weight = [number(row[COL["total_weight"]]) for row, sh in zip(values, shared_flags)
                          if sh and number(row[COL["total_weight"]]) is not None]
 
-        mix_time = [number(row[COL["mix_total_sec"]]) for row in values if number(row[COL["mix_total_sec"]]) is not None]
+        mix_time = [v for v in (number(row[COL["mix_total_sec"]]) for row in values) if v is not None and not _bad_mixsec(v)]
         mix_temp_all = [number(row[COL["mix_temp"]]) for row in values if number(row[COL["mix_temp"]]) is not None]
         mix_temp = [v for v in mix_temp_all if not _bad_mix_temp(v)]
         hot_temp = [number(row[COL["hot_temp"]]) for row in values if number(row[COL["hot_temp"]]) is not None]
-        motor = [number(row[COL["motor"]]) for row in values if number(row[COL["motor"]]) is not None]
+        motor = [v for v in (number(row[COL["motor"]]) for row in values) if v is not None and not _bad_motor(v)]
 
         g2_rows = g2_by_lot.get(lot, [])
         g2_times = [entry["time"] for entry in g2_rows if entry["time"]]
@@ -296,12 +324,20 @@ def recompute(records, lots, g2_by_lot):
         for name in STAT_COLUMNS:
             column = COL_STAT[name]
             nums = [number(row[column]) for row in values]
-            nums = [value for value in nums if value is not None
-                    and not (name == "혼련물 온도" and _bad_mix_temp(value))]
+            nums = [value for value in nums if value is not None and not _is_bad(name, value)]
             if nums:
                 stats.append(stat_row(lot, equipment, name, nums))
         if cycle_seconds:
             stats.append(stat_row(lot, equipment, "실제 혼련 소요시간(초)", cycle_seconds))
+        # (1)·(2) 배치 평균 — 둘 다 있고 계측실패가 아닐 때만
+        if "바인더온도__1" in COL_STAT and "바인더온도__2" in COL_STAT:
+            pair = []
+            for row in values:
+                a, b = number(row[COL_STAT["바인더온도__1"]]), number(row[COL_STAT["바인더온도__2"]])
+                if a is not None and b is not None and not _bad_binder1(a) and not _bad_binder2(b):
+                    pair.append((a + b) / 2)
+            if pair:
+                stats.append(stat_row(lot, equipment, "바인더온도__평균(1·2)", pair))
 
         for rec, shared in group:
             bridge.append([
