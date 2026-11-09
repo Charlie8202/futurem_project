@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 import altair as alt
 import pandas as pd
@@ -356,7 +357,7 @@ def _specs():
 
 
 @st.cache_data
-def _process_ranges():
+def _process_ranges(_mtime: float = 0.0):
     return load_process_ranges()
 
 
@@ -3268,7 +3269,8 @@ def render_process_ranges():
     아니라 감시 기준이다 — 걸린 로트의 품질이 실제로 나쁜지 확인하는 화면.
     """
     st.title("조건 관리범위 감시")
-    pr = _process_ranges()
+    _pr_fp = Path(__file__).resolve().parents[1] / "analysis_pipeline" / "process_ranges.json"
+    pr = _process_ranges(_pr_fp.stat().st_mtime if _pr_fp.exists() else 0.0)
     if not pr:
         st.info("analysis_pipeline/process_ranges.json 이 없습니다.")
         return
@@ -3282,9 +3284,17 @@ def render_process_ranges():
         "규격이 아니라 **감시 기준**입니다 — 조업을 바꾸기 전에 '벗어난 로트의 품질이 "
         "실제로 나쁜지' 확인하는 단계입니다."
     )
-    if "바인더온도_평균" in knobs:
-        st.warning("**바인더온도 권고(≥40℃)는 센서 (1) 값으로 만든 것이며 재검토 대상입니다.** "
-                   + BINDER_MIXER4_NOTE.replace("⚠ ", ""), icon="🔍")
+    for k, w in pr.get("withdrawn", {}).items():
+        with st.expander(f"철회한 권고 — {k} {w.get('was', '')} ({w.get('withdrawn', '')} 철회)"):
+            st.markdown(f"**철회 사유** — {_md_safe(w.get('reason', ''))}")
+            if w.get("review_30_35"):
+                st.markdown(f"**이론 권고 30~35℃ 검토** — {_md_safe(w['review_30_35'])}")
+            if w.get("standard"):
+                st.markdown(f"**사내 기술기준서 대조** — {_md_safe(w['standard'])}")
+            if w.get("sensor1_hypothesis"):
+                st.markdown(f"**#4 센서 (1) 가설** — {_md_safe(w['sensor1_hypothesis'])}")
+            if w.get("next"):
+                st.caption(f"다음 — {_md_safe(w['next'])}")
 
     # ── 적용 가능 여부
     if base_product not in sel_products and sel_products:
@@ -3451,6 +3461,11 @@ def _violations(v, lo, hi):
     if hi is not None:
         bad |= v > hi
     return bad
+
+
+def _md_safe(text: str) -> str:
+    """마크다운에서 '30~35' 의 ~ 가 취소선으로 바뀌지 않게 한다."""
+    return str(text).replace("~", "\\~")
 
 
 def _range_mask(frame, picks, knobs):
