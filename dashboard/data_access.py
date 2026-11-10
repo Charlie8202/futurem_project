@@ -84,6 +84,7 @@ SAMPLE_COLS = {
 
 # 충진비율 이상치(그래프에서만 숨김) — 같은 제품·형상 중앙값 대비 이 배수 밖 (2026-11-09 사용자 지시)
 FILL_REL_CAP = 1.3
+FILL_REL_MIN_LOTS = 3  # 로트 단위 상대충진의 형상 기준 — 같은 제품·형상 로트 3개 이상일 때만 (LOG 41절 ⑧)
 
 # 성형 1타(shot_fill 산출물) 점 그래프용 지표 — 산출물 열 이름 → 화면 이름
 SHOT_COLS = {"충진비율": "충진비율(타)", "충진깊이": "충진깊이(타)", "성형치수": "성형치수(타)",
@@ -362,6 +363,15 @@ def load_dataset() -> tuple[pd.DataFrame, dict]:
         df["충진비율"] = df["충진깊이_평균"] / denom
         if "충진비율" not in numeric_cols:
             numeric_cols.append("충진비율")
+        # 상대충진 = 로트 충진비율 / 같은 제품·형상 로트들의 충진비율 중앙값 (LOG 41절 ⑧ 과 같은 정의).
+        # 필터 전 Dataset 전체로 기준을 잡는다 — 필터에 따라 기준이 바뀌지 않게. 형상 로트 3개 미만이면 비움.
+        # 성형 1타의 '상대충진(타)' 는 타 단위 중앙값이 기준이라 값이 조금 다를 수 있다.
+        if {"제품", "표준shape"} <= set(df.columns):
+            grp = df.groupby(["제품", "표준shape"], dropna=False)["충진비율"]
+            med = grp.transform("median").where(grp.transform("count") >= FILL_REL_MIN_LOTS)
+            df["상대충진"] = df["충진비율"] / med.where(med > 0)
+            if "상대충진" not in numeric_cols:
+                numeric_cols.append("상대충진")
 
     meta = {
         "path": str(path),

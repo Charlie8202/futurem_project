@@ -317,8 +317,17 @@ LOT_GROUPS = {
 
 
 @st.cache_data(show_spinner="데이터 불러오는 중…")
-def _load():
+def _load_cached(ver: tuple):
     return load_dataset()
+
+
+def _load():
+    """Dataset + 파생 열. 캐시 키에 data_access.py 와 current.txt 의 수정 시각을 넣는다 —
+    파생 열(충진비율·상대충진 등)을 고치거나 run 이 바뀌면 서버를 다시 띄우지 않아도 새로 읽는다."""
+    here = Path(__file__).resolve().parent
+    ver = tuple(fp.stat().st_mtime if fp.exists() else 0.0
+                for fp in (here / "data_access.py", here.parent / "outputs" / "current.txt"))
+    return _load_cached(ver)
 
 
 @st.cache_data
@@ -357,7 +366,7 @@ def _specs():
 
 
 @st.cache_data
-def _process_ranges(_mtime: float = 0.0):
+def _process_ranges(mtime: float = 0.0):
     return load_process_ranges()
 
 
@@ -821,7 +830,8 @@ def _quality_trend():
         if c in f.columns and c not in seen and f[c].notna().sum() >= 3:
             pool.append(c)
             seen.add(c)
-    # 상대 충진(형상 대비)은 성형 1타 산출물에만 있다 — 다른 표시 방식에서 고르면 '단위에 없음' 안내가 뜬다
+    # 상대 충진(형상 대비)은 로트 Dataset 로드 때 만든다(data_access). 혹시 열이 없을 때만 풀에 따로 넣는다
+    # — 그때는 성형 1타에서만 그려지고 다른 표시 방식에서 '단위에 없음' 안내가 뜬다
     if "상대충진" not in seen:
         pool.append("상대충진")
         seen.add("상대충진")
@@ -960,6 +970,10 @@ def _quality_trend():
                        "사이드바에서 **혼련기**나 **기간**을 좁히거나 지표 수를 줄여 주세요.", icon="⚠️")
             return
         if norm:
+            # 원본이 정수뿐인 지표(혼련물온도·총혼련시간 등)는 '값' 이 int64 라 0~1 소수를 제자리에 못 쓴다 — 실수로 바꾼다
+            pt["값"] = pd.to_numeric(pt["값"], errors="coerce").astype(float)
+            if not steps.empty:
+                steps["값"] = pd.to_numeric(steps["값"], errors="coerce").astype(float)
             for lab in pt["지표"].unique():
                 mk = pt["지표"] == lab
                 lo, hi = pt.loc[mk, "값"].min(), pt.loc[mk, "값"].max()
@@ -1070,7 +1084,7 @@ def _quality_trend():
             st.caption(f"기온은 **기상청 포항(138) 관측값**이고 공장 안 온도가 아닙니다 — 혼련 배치가 있는 "
                        f"작업일(오전 8시~다음날 8시) {wx_days:,}일에 하루 1점씩 찍었습니다.")
 
-    def _one(default, key, note=None):
+    def _one(default, key, note=None, grain_default="월 평균", norm_default=False, trend_default=False):
         default = [c for c in default if c in pool]
         cc1, cc2, cc4, cc3, cc5, cc6, cc7 = st.columns([3, 1.3, 1.3, 1.1, 1.2, 0.9, 1.0])
         picked = cc1.multiselect("표시 지표", pool, default=default, format_func=lambda c: lbl_map.get(c, c),
@@ -1081,7 +1095,7 @@ def _quality_trend():
                               help="평균(합산) = 선택 지표를 월 평균 하나로. "
                                    "분리 기준을 고르면 그 값별로 선을 나눠 그린다 "
                                    "(여러 배합·제품이 한 평균에 섞이는 것을 피할 때).")
-        norm = cc3.checkbox("정규화(0~1)", value=False, key=f"{key}_norm",
+        norm = cc3.checkbox("정규화(0~1)", value=norm_default, key=f"{key}_norm",
                             help="지표별 최소~최대를 0~1로 스케일. 스케일이 다른 지표를 한 그래프에서 비교할 때 사용")
         hide_bad = cc5.checkbox("이상치 숨기기", value=True, key=f"{key}_hidebad",
                                 help="점 그래프에서 이상치를 숨긴다. ① 계측실패(평균에서도 빠짐): 혼련물온도 0℃ 이하 · "
@@ -1089,7 +1103,7 @@ def _quality_trend():
                                      "② 표시 상한(그래프에서만): 혼련물온도·바인더온도(1)(2)(평균) 80℃ 초과 · "
                                      "충진비율(성형 1타) 같은 형상 중앙값 대비 ×1.3 초과·×0.77 미만. "
                                      "데이터는 지우지 않고, 숨긴 점 수를 그래프 아래에 적는다.")
-        trend = cc6.checkbox("추세선", value=False, key=f"{key}_trend",
+        trend = cc6.checkbox("추세선", value=trend_default, key=f"{key}_trend",
                              help=f"점 그래프 위에 이동 중앙값 선을 겹친다. 창 안 점이 {TREND_MIN_PTS}개 미만인 "
                                   "구간은 선을 끊어 데이터가 없는 곳을 잇지 않는다. 중앙값이라 이상치에 끌려가지 않는다. "
                                   "월 평균 표시에는 해당 없음(이미 선).")
@@ -1097,7 +1111,7 @@ def _quality_trend():
                                format_func=lambda d: f"{d}일 창", key=f"{key}_window",
                                label_visibility="collapsed", disabled=not trend,
                                help="추세선 계산 창. 넓을수록 선이 많이 이어지지만 더 뭉뚱그려진다.")
-        grain = cc4.selectbox("표시 방식", POINT_GRAINS, key=f"{key}_grain",
+        grain = cc4.selectbox("표시 방식", POINT_GRAINS, index=POINT_GRAINS.index(grain_default), key=f"{key}_grain",
                               label_visibility="collapsed",
                               help="월 평균 = 선 그래프. 나머지는 평균 없이 값을 점으로 모두 찍는다 — "
                                    "로트(로트+shape 1개=점 1개) · 혼련 배치(혼련 원본 행, 혼련 변수만) · "
@@ -1187,7 +1201,8 @@ def _quality_trend():
         tr = tr.sort_values(["계열", "_월"]).reset_index(drop=True)
 
         if norm:
-            # 정규화는 지표 단위로 (분리된 계열끼리 같은 축에서 비교되도록)
+            # 정규화는 지표 단위로 (분리된 계열끼리 같은 축에서 비교되도록). 정수 열에 소수를 못 쓰므로 실수로 바꾼다
+            tr["값"] = pd.to_numeric(tr["값"], errors="coerce").astype(float)
             for lab in tr["지표"].unique():
                 mask = tr["지표"] == lab
                 lo, hi = tr.loc[mask, "값"].min(), tr.loc[mask, "값"].max()
@@ -1219,11 +1234,17 @@ def _quality_trend():
 
     NOTE = ("스케일이 다른 지표를 함께 보려면 **정규화(0~1)** 를 켜세요 (지표별 최소~최대 → 0~1, 경향만 비교). "
             "커버리지 낮은 지표(열간곡강도·제품화학·일부 원료·건조로)는 그 달 표본 n<3 이면 작고 흐린 점으로 표시.")
-    st.markdown("**그래프 1** &nbsp; <small>(기본: 소지비중·부피비중·기공률 — 지표 추가/제거 가능)</small>",
-                unsafe_allow_html=True)
-    _one(["소지비중_평균", "부피비중_평균", "기공률_평균"], "trend_g1", note=NOTE)
-    st.markdown("**그래프 2** &nbsp; <small>(기본: 압축강도·열간곡강도)</small>", unsafe_allow_html=True)
-    _one(["압축강도_평균", "열간곡강도_평균"], "trend_g2", note=NOTE)
+    # 기본 구성 (2026-11-09 사용자 확정) — 로트 단위 상관분석에서 관계가 가장 강한 두 갈래(LOG 45절).
+    # 그래프 1 = 혼련 갈래: 미분율 → 모터전류 → 상대충진 → 압축강도
+    # 그래프 2 = 성형 갈래: 고압측정(성형압)·상대충진 → 기공률
+    st.markdown("**그래프 1 · 혼련 갈래** &nbsp; <small>(기본: 상대충진·Mixer모터전류·압축강도·입도 0.075mm이하 — "
+                "미분율 → 모터전류 → 상대충진 → 압축강도 · 지표 추가/제거 가능)</small>", unsafe_allow_html=True)
+    _one(["상대충진", "Mixer모터전류_평균", "압축강도_평균", "혼련입도_0.075mm이하_평균"], "trend_g1", note=NOTE,
+         grain_default="점 · 로트", norm_default=True, trend_default=True)
+    st.markdown("**그래프 2 · 성형 갈래** &nbsp; <small>(기본: 고압측정·기공률·상대충진 — "
+                "성형압과 충진이 기공률을 정한다 · 지표 추가/제거 가능)</small>", unsafe_allow_html=True)
+    _one(["고압측정_평균", "기공률_평균", "상대충진"], "trend_g2", note=NOTE,
+         grain_default="점 · 로트", norm_default=True, trend_default=True)
 
 
 def _spec_pass_ratio(frame, spec_cols=None):
