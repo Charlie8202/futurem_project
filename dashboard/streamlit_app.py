@@ -226,7 +226,7 @@ SHOT_STEP_MAP = {k: [x for x in v if x not in DAILY_WEATHER_COLS]
                  for k, v in GRAIN_MAP["점 · 혼련 배치"].items() if k != "공장온도_종합"}
 # 기상청 값으로 채워질 수 있는 지표 (온습도_출처 = ESTIMATED). 분리해 볼 때 경고한다.
 WEATHER_PROXY_COLS = {"공장온도_종합", "공장습도_종합"}
-SPLIT_CANDIDATES = ["혼련기", "배합", "제품", "공장", "바인더유형", "표준shape", "G2설비코드"]
+SPLIT_CANDIDATES = ["혼련기", "배합", "제품", "공장", "바인더유형", "표준shape", "성형기(G2)"]
 MAX_TREND_SERIES = 12  # 계열이 이보다 많으면 읽기 어렵다는 안내만 (제한하지는 않는다)
 # 품질 Trend 계열 색 — 고정 순서 범주 팔레트(dataviz 기본, 검증: 인접 CVD ΔE≥9.1 · 정상시 ΔE≥19.6).
 # 앞 3색(파랑·주황·청록)은 '모든 쌍' 검증을 통과해 점 그래프(겹쳐 찍힘)에서도 확실히 갈린다
@@ -275,7 +275,7 @@ LOT_GROUPS = {
     "성형 (G2)": [
         "생산시작", "생산종료", "고압측정_평균", "진공도_평균", "성형치수_평균",
         "충진깊이_평균", "성형시간_평균", "NG구분기록수", "NG구분기록률",
-        "전체0행수", "G2전체행수", "G2통계사용행수", "G2설비코드",
+        "전체0행수", "G2전체행수", "G2통계사용행수", "성형기(G2)", "G2설비코드",
     ],
     "성형 검사 (G3)": [
         "G3최초채취", "소지비중_평균", "소지비중_표준편차", "소지비중_최소",
@@ -1000,7 +1000,7 @@ def _quality_trend():
         enc = {
             "x": alt.X("_날짜:T", title=None, axis=alt.Axis(format="%Y-%m")),
             "y": alt.Y("값:Q", title="정규화 (0~1)" if norm else None, scale=alt.Scale(zero=False)),
-            "color": alt.Color(f"{color_field}:N", title=None,
+            "color": alt.Color(f"{color_field}:N", title=None, legend=alt.Legend(labelLimit=0),
                                **({"scale": sc} if (sc := _series_scale(pt[color_field])) else {})),
             "tooltip": tip,
         }
@@ -1017,7 +1017,7 @@ def _quality_trend():
             sc_m = alt.Scale(domain=["혼련 " + m for m in mix_vals],
                              range=[MIXER_COLORS.get(m, "#888888") for m in mix_vals])
             senc = {"x": alt.X("_날짜:T"), "y": alt.Y("값:Q"),
-                    "color": alt.Color("계열:N", title=None, scale=sc_m), "detail": alt.Detail("_선:N"),
+                    "color": alt.Color("계열:N", title=None, scale=sc_m, legend=alt.Legend(labelLimit=0)), "detail": alt.Detail("_선:N"),
                     "tooltip": [alt.Tooltip("_날짜:T", title="배치 배출", format="%Y-%m-%d %H:%M"),
                                 alt.Tooltip("혼련기:N"), alt.Tooltip("지표:N"), "로트번호",
                                 alt.Tooltip("값:Q", format=".4g")]}
@@ -1222,7 +1222,7 @@ def _quality_trend():
         x = alt.X("_월:N", title=None, sort=months)
         y = alt.Y("값:Q", title="정규화 (0~1)" if norm else None, scale=alt.Scale(zero=False))
         sc = _series_scale(tr["계열"])
-        color = alt.Color("계열:N", title=None, **({"scale": sc} if sc else {}))
+        color = alt.Color("계열:N", title=None, legend=alt.Legend(labelLimit=0), **({"scale": sc} if sc else {}))
         enc = {"x": x, "y": y, "color": color}
         if by and len(use) > 1:
             # 지표가 여러 개면 선 모양으로도 구분해 색만으로 읽지 않게 한다
@@ -1979,7 +1979,7 @@ def render_stats():
     st.divider()
     st.markdown("#### 그룹별 비교")
     g1, g2, g3, g4 = st.columns([2, 2, 1.4, 1])
-    by = g1.selectbox("그룹 기준", ["제품", "공장", "배합", "바인더유형", "표준shape", "G2설비코드"], key="gb_by")
+    by = g1.selectbox("그룹 기준", [c for c in ["제품", "공장", "배합", "바인더유형", "표준shape", "성형기(G2)"] if c in f.columns], key="gb_by")
     metric = g2.selectbox("지표", [c for c in num_cols], key="gb_metric",
                           index=num_cols.index("소지비중_평균") if "소지비중_평균" in num_cols else 0)
     order_by = g3.selectbox("정렬", ["평균 높은 순", "평균 낮은 순", "건수 많은 순"], key="gb_order",

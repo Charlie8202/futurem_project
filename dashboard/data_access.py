@@ -373,6 +373,17 @@ def load_dataset() -> tuple[pd.DataFrame, dict]:
             if "상대충진" not in numeric_cols:
                 numeric_cols.append("상대충진")
 
+    # 성형기(G2) — G2설비코드(MES 성형 설비코드)를 성형기 이름으로 바꿔 보이는 표시용 열(2026-11-17).
+    # 대응표는 Dataset 안의 (G2설비코드, 성형기) 쌍에서 만든다 — 1:1 대응(B7 #1~#4). 코드가 비면 비워 둔다.
+    # 계산 키(그룹 비교·demean)는 그대로 G2설비코드를 쓴다. 원본 값은 바꾸지 않는다.
+    if {"G2설비코드", "성형기"} <= set(df.columns):
+        code = df["G2설비코드"].fillna("").astype(str).str.strip()
+        name = df["성형기"].fillna("").astype(str).str.strip()
+        pairs = pd.DataFrame({"c": code, "n": name})
+        pairs = pairs[(pairs.c != "") & (pairs.n != "")]
+        code_name = pairs.groupby("c")["n"].agg(lambda s: s.value_counts().index[0]).to_dict()
+        df["성형기(G2)"] = code.map(lambda c: code_name.get(c, c) if c else None)
+
     meta = {
         "path": str(path),
         "scope": raw.get("scope", {}),
