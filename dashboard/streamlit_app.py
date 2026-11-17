@@ -386,6 +386,13 @@ models = _models()
 SPEC_DOC = _specs()
 BASE_SPECS = SPEC_DOC.get("specs", {})
 SPEC_BY_PRODUCT = SPEC_DOC.get("by_product") or {}
+def _md_safe(text: str) -> str:
+    """마크다운에서 '30~35' 의 ~ 가 취소선으로 바뀌지 않게 한다.
+
+    파일(규격·관리범위·manifest)에서 온 설명 문구를 화면에 쓸 때 거친다. 사이드바보다 앞에 정의해야 한다."""
+    return str(text).replace("~", "\\~")
+
+
 PRODUCT_PENDING = SPEC_DOC.get("product_pending") or {}
 # 기준 제품 = specs 가 확정된 제품 (by_product 에 빈 dict 로 선언된 첫 제품)
 BASE_PRODUCT = next(iter(SPEC_BY_PRODUCT), "M-25FR")
@@ -625,7 +632,7 @@ with st.sidebar:
                        f"규격 확정 제품: {BASE_PRODUCT}"
                        + (f" · 미확정: {', '.join(PRODUCT_PENDING)}" if PRODUCT_PENDING else ""))
         elif pending_note:
-            st.caption(pending_note)
+            st.caption(_md_safe(pending_note))
         elif sel_product == "(전체)" and PRODUCT_PENDING:
             st.caption("_전체 보기의 적합 판정은 "
                        f"{BASE_PRODUCT} 규격 기준입니다._ 규격 미확정 제품: "
@@ -633,7 +640,7 @@ with st.sidebar:
         for field, sp in SPECS.items():
             st.caption(f"**{field.replace('_평균', '')}** {spec_label(sp)} {sp.get('unit', '')}  ·  {sp.get('kind', '')}")
         if SPEC_DOC.get("pending"):
-            st.caption("_미확정 항목:_ " + " / ".join(SPEC_DOC["pending"]))
+            st.caption("_미확정 항목:_ " + _md_safe(" / ".join(SPEC_DOC["pending"])))
 
     st.divider()
     steps = manifest.get("steps", [])
@@ -647,7 +654,7 @@ with st.sidebar:
         # SKIP 을 조용히 넘기면 '왜 빠졌는지' 가 묻힌다. 사유를 펼쳐 볼 수 있게 둔다.
         with st.expander(f"건너뛴 단계 {len(skipped)}개"):
             for s in skipped:
-                st.caption(f"**{s.get('name')}** — {s.get('detail') or '사유 미기록'}")
+                st.caption(f"**{s.get('name')}** — {_md_safe(s.get('detail') or '사유 미기록')}")
     if not ok:
         failed = [s.get("name") for s in steps if s.get("status") not in ("PASS", "OK", "SKIP")]
         st.caption("실패 단계: " + ", ".join(failed))
@@ -1232,7 +1239,7 @@ def _quality_trend():
         if note:
             st.caption(note)
 
-    NOTE = ("스케일이 다른 지표를 함께 보려면 **정규화(0~1)** 를 켜세요 (지표별 최소~최대 → 0~1, 경향만 비교). "
+    NOTE = ("스케일이 다른 지표를 함께 보려면 **정규화(0\\~1)** 를 켜세요 (지표별 최소\\~최대 → 0\\~1, 경향만 비교). "
             "커버리지 낮은 지표(열간곡강도·제품화학·일부 원료·건조로)는 그 달 표본 n<3 이면 작고 흐린 점으로 표시.")
     # 기본 구성 (2026-11-09 사용자 확정) — 로트 단위 상관분석에서 관계가 가장 강한 두 갈래(LOG 45절).
     # 그래프 1 = 혼련 갈래: 미분율 → 모터전류 → 상대충진 → 압축강도
@@ -1457,7 +1464,7 @@ def render_dashboard():
                            f"엇갈리는 로트 **{disagree:,}** 개 (양쪽 판정 가능 {int(both.sum()):,} 중) "
                            "— 상세는 **불량 원인 분석** 화면.")
         if SPEC_DOC.get("pending"):
-            st.caption("규격 미확정(pending) — 판정 제외: " + " / ".join(SPEC_DOC["pending"]))
+            st.caption("규격 미확정(pending) — 판정 제외: " + _md_safe(" / ".join(SPEC_DOC["pending"])))
         st.caption("**핵심 최종** = G4 물성(전수) · **보조 최종** = 열간곡강도·제품화학(커버리지 낮음) · "
                    "**중간 관문** = 소지비중·입도(최종 판정 아님).")
 
@@ -3353,7 +3360,7 @@ def render_process_ranges():
     for k in avail:
         ev = knobs[k].get("evidence")
         if ev:
-            st.caption(f"**{k}** — {ev}")
+            st.caption(f"**{k}** — {_md_safe(ev)}")
 
     # ── 2. 범위 안 vs 밖 품질 비교
     st.divider()
@@ -3416,7 +3423,7 @@ def render_process_ranges():
         "범위안 n", "범위안 SD", "범위안 Cpk"]), hide_index=True, width="stretch")
     for t, info in targets.items():
         if info.get("note"):
-            st.caption(f"**{t}** — {info['note']}")
+            st.caption(f"**{t}** — {_md_safe(info['note'])}")
 
     # ── 4. 벗어난 로트 목록
     st.divider()
@@ -3458,9 +3465,9 @@ def render_process_ranges():
             "- 설정 변경 지시로 쓰기 전에, 벗어난 로트의 품질이 실제로 나쁜지 "
             "이 화면으로 확인하는 것이 1단계입니다.\n\n"
             "**도출 방법**\n"
-            + "".join(f"- {m}\n" for m in pr.get("method", []))
+            + "".join(f"- {_md_safe(m)}\n" for m in pr.get("method", []))
             + "\n**한계 — 반드시 읽어 주세요**\n"
-            + "".join(f"- {c}\n" for c in pr.get("caveats", []))
+            + "".join(f"- {_md_safe(c)}\n" for c in pr.get("caveats", []))
         )
 
 
@@ -3482,11 +3489,6 @@ def _violations(v, lo, hi):
     if hi is not None:
         bad |= v > hi
     return bad
-
-
-def _md_safe(text: str) -> str:
-    """마크다운에서 '30~35' 의 ~ 가 취소선으로 바뀌지 않게 한다."""
-    return str(text).replace("~", "\\~")
 
 
 def _range_mask(frame, picks, knobs):
