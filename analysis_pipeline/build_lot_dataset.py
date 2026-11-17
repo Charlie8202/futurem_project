@@ -265,6 +265,12 @@ def material_cfmg_by_size(mc):
     return per
 
 
+def dry_furnace_plants(dr):
+    """건조로 산출물의 설비명 → 공장 코드 집합. 설비명을 못 읽으면 빈 집합(연결 안 함)."""
+    names = (dr.get("scope") or {}).get("equipment") or (dr.get("report") or {}).get("equipment") or []
+    return {p for p in (core_products.plant_of(n) for n in names) if p}
+
+
 def dry_furnace_by_hour(dr):
     """건조로 시간별 테이블 → {datetime(정시): {존:온도}}."""
     h = idx(dr["hourly_headers"])
@@ -580,6 +586,9 @@ def build(cfg, g1, g2, g3, g4, wx, kp=None, mc=None, dr=None):
     KP = knead_psd_by_lot(kp) if kp else {}
     MC = material_cfmg_by_size(mc) if mc else None
     DR = dry_furnace_by_hour(dr) if dr else None
+    # 건조로 원본 설비명(예: 'B7 건조 건조로') → 공장. 같은 공장 로트에만 연결한다(2026-11-17).
+    # 원본이 B7 1대뿐인데 공장 조건 없이 시각만으로 붙여 B5·B6 로트에 B7 값이 들어갔다.
+    DR_PLANTS = dry_furnace_plants(dr) if dr else set()
     BMAP = load_binder_map(cfg)
     mat_cache: dict = {}
 
@@ -736,8 +745,8 @@ def build(cfg, g1, g2, g3, g4, wx, kp=None, mc=None, dr=None):
             for a in MAT_ATTRS:
                 record[f"원료_{a}_가중"] = None
 
-        # 건조로 온도 — 성형종료(없으면 G3최초채취) 기준 [t, t+24h] 창
-        if DR is not None:
+        # 건조로 온도 — 성형종료(없으면 G3최초채취) 기준 [t, t+24h] 창. 건조로와 같은 공장 로트만.
+        if DR is not None and record["공장"] in DR_PLANTS:
             t_dry = as_dt(record["생산종료"]) or as_dt(record["G3최초채취"])
             record["건조로_투입기준"] = ("성형종료" if as_dt(record["생산종료"])
                                      else ("G3채취근사" if as_dt(record["G3최초채취"]) else ""))
@@ -750,7 +759,9 @@ def build(cfg, g1, g2, g3, g4, wx, kp=None, mc=None, dr=None):
             record["건조로_전체_평균"] = dc.get("전체") if dc else None
         else:
             record["건조로연결"] = "N"
-            record["건조로_투입기준"] = ""
+            # 건조로 기록이 있는데 공장이 다르거나 비었으면 사유를 남긴다(값은 비움 — 메우지 않는다)
+            record["건조로_투입기준"] = ("타공장(미수집)" if DR is not None and record["공장"]
+                                     else "공장미상" if DR is not None else "")
             record["건조로_창시간수"] = None
             for z in DRY_ZONES:
                 record[f"건조로_{z}_평균"] = None
@@ -833,6 +844,7 @@ def main():
         "uncollected": [
             ["원료 투입온도", "Disturbance", "미수집", "원료 장입 시 온도. 원본에 없음(바인더온도는 G1에 있음)"],
             ["흑연·바인더·산화방지제 품질", "State", "미수집", "CFMG(전융마그네시아) 성적만 확보, 나머지 원료 미공유"],
+            ["B5·B6 건조로 온도", "Process", "미수집", "건조로 원본이 B7 1대뿐. B5·B6 로트는 건조로 값 없음(건조로_투입기준 = 타공장(미수집))"],
         ],
         "rule_headers": ["구분", "적용기준"],
         "rules": [
@@ -848,7 +860,7 @@ def main():
             ["연결상태", "COMPLETE=G1·G2·G3·G4 모두, PARTIAL=2~3개, MINIMAL=1개 (혼련입도는 별도 플래그, 연결상태 산정 제외)"],
             ["혼련물 입도", "생산 LotNo 로 로트에 직접 연결 → 각 표준shape 행에 복제. 5개 관리점 평균·표준편차. 일반검사+TEST(검사유형 구분). LotNo 없는 검사는 미연결 보존"],
             ["원료(CFMG)", "혼련 시각 t(없으면 생산시작·G3채취) 의 [t-45일, t-0) 창에서 입도별 평균 → Σ(BOM비율×입도평균). 비율 5-3:0.15·3-1:0.30·1-:0.30·M:0.03, 흑연 0.19는 미정규화(합0.78). 대표값은 '배합 기여분'이지 원료 순도 아님(예: MgO≈76). 창은 원료 Lot No 실연결 13,321건의 실측 시간차(중앙 16.0일·P95 44.7일)에 맞춤 — 구 창 [t-90,t-30) 적중률은 10.3% 였다"],
-            ["건조로 온도", "로트+shape 의 [생산종료(없으면 G3최초채취), +24h] 창에서 존별 평균 6개(TI-01~06) + 피크(존 평균 최댓값) + 전체평균. 연속(터널)식이라 여러 로트가 시각 공유. 불소성 제품이라 소성 공정 없음 — 건조가 성형 후 유일한 열처리"],
+            ["건조로 온도", "건조로 원본 설비명의 공장(현재 B7 1대)과 로트 공장이 같을 때만 연결 — 다른 공장은 '타공장(미수집)', 공장 공백은 '공장미상' 으로 값 없음(2026-11-17). 로트+shape 의 [생산종료(없으면 G3최초채취), +24h] 창에서 존별 평균 6개(TI-01~06) + 피크(존 평균 최댓값) + 전체평균. 연속(터널)식이라 여러 로트가 시각 공유. 불소성 제품이라 소성 공정 없음 — 건조가 성형 후 유일한 열처리"],
             ["제품 화학성분", "G4 성분 블록의 로트+shape 평균. 실측 있는 6개(MgO·T.C·Al2O3·SiO2·CaO·Fe2O3)만. 규격(MgO≥68.8·T.C≥16.2·Al2O3 3~9·SiO2≤1.2)은 quality_specs.json 참조. 계획 배합 대비 실제 원료 투입 오차 점검용"],
             ["바인더유형", "배합코드를 1_혼련_배합_바인더.xlsx(정적 매핑)로 분류: 일액형(액상 1종)·이액형(액상+파우더)·혼재(배합 결합이 두 유형 걸침)·미상(배합 공란)·미매핑. 별칭 96→9(입력 오타). 배합 필드는 원본대로 보존"],
             ["데이터품질점수", "Traceability·Completeness·Consistency·Timeliness 4축 평균(0~100)"],

@@ -18,7 +18,7 @@ import json
 import math
 import re
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
 
@@ -340,6 +340,23 @@ def read_dry_furnace(cfg):
     return out
 
 
+def read_dry_plants(cfg):
+    """건조로 원본 설비명(3번째 열)의 앞머리 'B숫자' → 공장 집합. 본체 core_products 를 쓰지 않고 독립으로 읽는다."""
+    if "dry_furnace" not in cfg.get("sources", {}):
+        return None
+    import openpyxl
+    plants = set()
+    for fp in core_config.source_files(cfg, "dry_furnace"):
+        wb = openpyxl.load_workbook(fp, read_only=True, data_only=True)
+        for i, row in enumerate(wb.active.iter_rows(values_only=True)):
+            if i < 1 or len(row) < 3:
+                continue
+            m = re.match(r"\s*(B\d)", str(row[2] or ""))
+            if m:
+                plants.add(m.group(1))
+    return plants
+
+
 def dry_ref(by_hour, t_in):
     from datetime import timedelta
     if t_in is None:
@@ -595,6 +612,22 @@ def main():
             checked += 1
         checks.append(["건조로 온도 재현 (시간창 표본)", "PASS" if not bad else "FAIL",
                        f"표본 {checked}개 검증; " + ("전부 일치" if not bad else f"불일치 {bad[:3]}")])
+
+    # 5e. 건조로 공장 일치 — 건조로 원본의 공장과 같은 공장 로트만 연결돼야 한다(2026-11-17).
+    #     B5·B6 로트에 B7 건조로 값이 붙던 결함의 재발 방지. 공장 공백 로트도 연결되면 안 된다.
+    dplants = read_dry_plants(cfg)
+    if dplants is not None and "건조로연결" in H and "공장" in H:
+        linked = [r for r in rows.values() if r[H["건조로연결"]] == "Y"]
+        wrong = [(k, r[H["공장"]]) for k, r in rows.items()
+                 if r[H["건조로연결"]] == "Y" and r[H["공장"]] not in dplants]
+        missed = sum(1 for r in rows.values()
+                     if r[H["공장"]] in dplants and r[H["건조로연결"]] != "Y"
+                     and (r[H["생산종료"]] or r[H["G3최초채취"]]))
+        other = Counter(r[H["공장"]] or "(공백)" for r in rows.values() if r[H["공장"]] not in dplants)
+        checks.append(["건조로 공장 일치", "PASS" if not wrong else "FAIL",
+                       f"건조로 공장 {sorted(dplants)} · 연결 {len(linked)} · 타공장·공백 연결 {len(wrong)}"
+                       + (f" {wrong[:3]}" if wrong else "")
+                       + f" · 미연결(타공장·공백) {dict(other)} · 같은 공장인데 미연결 {missed}"])
 
     # 6. 성형시점 기상 재현 (기상 CSV + G2 샷 시각)
     wx_by_key = defaultdict(list)
