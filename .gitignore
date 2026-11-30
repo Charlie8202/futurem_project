@@ -26,3 +26,7 @@ dashboard/__pycache__/
 /4_검사_B7 4호.xlsx
 /4_검사_B7_2호_MY-H53.xlsx
 /4_검사_B7_3호_MY-H53.xlsx
+# 대시보드 접속 기록 — 동료 IP 가 들어 있어 커밋하지 않는다 (2026-11-23)
+/logs/
+# DRM 원본 추출값(Excel 읽기 전용 → .json) — 원본 사본이라 커밋하지 않는다 (2026-11-25)
+outputs/_drm_extract/

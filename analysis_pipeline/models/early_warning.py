@@ -76,7 +76,7 @@ def _prep(df, specs, spec_doc=None):
     if "통계제외" in d.columns:
         d = d[d["통계제외"] != "Y"].reset_index(drop=True)
     for c in d.columns:
-        if c not in ("로트번호", "제품", "통계제외", "표준shape", "배합", "바인더유형", "연결상태", "온습도_출처",
+        if not (str(c).startswith("판정_") or (str(c).startswith("규격_") and str(c).endswith("_출처"))) and c not in ("로트번호", "제품", "통계제외", "표준shape", "배합", "바인더유형", "연결상태", "온습도_출처",
                      "재질", "G1연결", "G2연결", "G3연결", "G4연결", "4그룹완비", "미수집변수",
                      "G2설비코드", "G2원본코드", "혼련최초시작", "혼련최종배출",
                      "생산시작", "생산종료", "G3최초채취", "G4최초채취"):
@@ -89,7 +89,11 @@ def _prep(df, specs, spec_doc=None):
         row_specs = [specs] * len(d)
 
     def _col_verdict(field):
-        """물성 3개는 최악값으로, 그 밖은 평균으로 판정한다."""
+        """Dataset 의 판정 열(판정_<항목>, core/lot_specs — MES 규격 행 일원화 2026-11-30)이 있으면 그것을 쓴다.
+        없을 때(예전 Dataset)만 예전처럼 quality_specs 로 직접 판정한다 — 물성 3개는 최악값, 그 밖은 평균."""
+        vcol = "판정_" + field.replace("_평균", "")
+        if vcol in d.columns:
+            return d[vcol].fillna("미상").astype(str)
         cols = WORST_COLS.get(field)
         if cols and all(c in d.columns for c in cols):
             lo_s = pd.to_numeric(d[cols[0]], errors="coerce")
@@ -283,6 +287,11 @@ def main():
 
     raw = json.loads(Path(args.dataset_json).read_text(encoding="utf-8"))
     df = pd.DataFrame(raw["dataset"], columns=raw["dataset_headers"])
+    # 모델 범위는 config.model_products 로 고정한다(2026-11-25 — 분석 대상 확대와 분리).
+    from analysis_pipeline.core import config as core_config
+    allowed = core_products.model_products(core_config.load_config(args.config))
+    if "제품" in df.columns and allowed:
+        df = df[df["제품"].isin(allowed)].reset_index(drop=True)
     spec_doc = json.loads(Path(args.specs_json).read_text(encoding="utf-8"))
     specs = spec_doc["specs"]
 

@@ -276,15 +276,31 @@
 
 전부 원본을 고치지 않는다. 산출물은 stdout 요약 또는 별도 파일.
 
-## 현재 상태 (2026-11-04)
+## 현재 상태 (2026-11-30) — 이 절이 최신
 
-- 현재 run `outputs/run_20261117_101054` — **38단계: 36 PASS + 2 SKIP, 전체 검증 PASS** · 원본은 git 커밋본에서 읽는다
+- 현재 run `outputs/run_20261130_130954` — **40단계: 38 PASS + 2 SKIP, 전체 검증 PASS**. Dataset **7,070 × 245**
+- **원본 읽기**: 커밋본 27개(`core/snapshot.py`, git 커밋본) + 새 MES 다운로드(DRM) → `analysis_pipeline/drm_extract.ps1`(Excel 읽기 전용) → `outputs/_drm_extract/*.json` →
+  `core/drm_extract.materialize`(평문 사본 · 셀 값 해시). 양식 변환: `core/g4_all.py`(검사 All 2행=1시료) · `core/g2_all.py`(성형 28→27열) · `core/material_all.py`(원료 49열) · `core/knead_from_usage.py`(1c → G1)
+- **config**: `sources`(파일 이름 목록 · 패턴 목록) · `sources_new`(2단계 대기: 입도 All) · `reference`(해시만 — 기존 G3) · `material_inbound`(CFMG·CFMR·CFMH 실연결) · `knead_from_usage` · `knead_condition_equipment=["B7"]` · `model_products`
+- **신규 단계**: `product_inspection_pipeline.py`(제품검사 시료 16,046 · 규격 이력표 · 독립 검증 4항목) → `core/lot_specs.py`(Dataset 규격 · 판정 48열) → `verify_lot_dataset` 「로트 적용 규격 · 판정 재현」
+- **조기경보**: Dataset `판정_<항목>` 열로 불량 라벨(없으면 예전 방식). `train_models` · `early_warning` 은 `model_products` 만 학습
+- **사용자재**: 원료 묶음 CFMG · CFMR · CFMH 각 4입도 · 시험원료 CFMI · `inbound_by_lot`(실투입 물성) · 독립 검증 「실투입 원료 물성 재현」
+- **공장 온·습도**: `기상청_성형시각` / `기상청_G3채취`(`attach_weather.link_group3`) / MISSING
+- **대시보드 미완(③)**: 판정 17곳은 아직 quality_specs 직접 판정(값은 Dataset 판정 열과 같음 — 바뀐 로트 0) · 제품검사 조회 메뉴 · 시료 Trend · 규격선 없음
+- 알려진 것: `vocab_baseline.json` 미갱신 · `use_container_width` 폐기 예정 · SKIP 2건(artifact-tool)
+
+## 현재 상태 (2026-11-24)
+
+- 현재 run `outputs/run_20261124_134815` — **38단계: 36 PASS + 2 SKIP, 전체 검증 PASS** · 원본은 git 커밋본에서 읽는다
 - 대시보드 메뉴 **10개** (조건 관리범위 추가). 원본 **27개** 해시 일치
-- 통합 Dataset **2,012 × 145열**. 검증 16항목 PASS. **최종물성 커버리지 99.6%**
+- 통합 Dataset **2,012 × 147열**. 검증 16항목 PASS. **최종물성 커버리지 99.6%**
 - **바인더온도**: `바인더온도_평균` = 센서 (1)(이름 유지, 모델·권고 근거) · `바인더온도2_평균` · `바인더온도12_평균` 신설(2026-11-05).
   계측실패·상한(`INVALID_RULES`, 평균만 제외·원본 보존): 혼련물온도 ≤0 · 바인더온도(1) >150 · 바인더온도(2) =0 · 모터전류 =0 · 총혼련시간 =0 (2026-11-09).
   대시보드 품질 Trend: 고정 색 팔레트(`SERIES_COLORS`·`MIXER_COLORS`) · '이상치 숨기기'(`data_access.BATCH_INVALID_RULES`) · 높이 486/454 · 추세선(`_rolling_median`, 이동 중앙값 30/60/90일 · 최소 5점 · 간격 끊기) · 점 상한 300,000(툴팁 유지) · 「점 · 성형 1타」(`shot_fill_pipeline`·`verify_shot_fill`, 혼련 지표 혼련기별 계단선 `_step_lines`) · 5,000점 초과 canvas 렌더러 · 온도 표시 상한 80℃(`TEMP_DISPLAY_CAP`, 그래프에서만 숨김). 대시보드 혼련 배치 점: (1)/(2)/(평균) + 작업일(08시) 기상청 일평균·최고·최저 기온(`data_access.load_daily_weather`)
 - 조건 관리범위: 바인더온도 ≥40℃ 권고 **철회**(2026-11-09, `process_ranges.json` `withdrawn`). 감시 조건 3개(전류·미분율·성형압)
+- **바인더유형 = 1c 실투입 우선**(2026-11-24): `material_usage_pipeline.binder_by_lot` → `build_lot_dataset.binder_by_lot`(`--material-usage-json`). 1c 에 로트가 없으면 배합 매핑. 신규 열 `바인더유형_근거`·`이액형_배치비율`. 검증은 원본 1c 독립 재판정(LOG 49절)
+- ⚠ **작업 폴더 새 원본 12개**(`*_2609-2611`, 미커밋·DRM)가 config 패턴(group1·material_usage)에 걸린다 — 저장소 config 로 돌리면 Group 1 에서 실패. 11-24 run 은 임시 config 로 커밋 원본 27개에 한정했다
+- 대시보드 접속 기록 `dashboard/access_log.py` → `logs/dashboard_access.log`(.gitignore) · 시스템 관리 「접속 기록」
 - 건조로 온도: 건조로 원본 설비명의 공장과 같은 로트만 연결(2026-11-17) — B7 799 · B5·B6 `타공장(미수집)` · 공백 `공장미상`. 검증 「건조로 공장 일치」
 - 샘플 단위 연계 **3,814매** (검증 6항목 PASS)
 - 모델 **n=589** — 라벨은 2,001행인데 B5·B6 에 혼련·성형 입력이 없어 탈락한다. 일반화 2개(소지비중 **+0.226** · 기공률 **+0.256**), 압축강도 +0.038·부피비중 −0.035 미일반화. 원료 시간창 교정으로 **폴드별 음수가 사라졌다**

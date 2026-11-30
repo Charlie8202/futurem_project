@@ -67,7 +67,10 @@ def load_group2(project_or_cfg) -> tuple[pd.DataFrame, list[str]]:
     # 근거: 공백 행의 96.1% 가 로트 선두에 몰리고 NG 기록률이 77.7%(정상 3.6%)다.
     # 치수·깊이가 양극단으로 흩어져(P10 -7.3 ~ P90 +9.4) 분산을 키우므로 수치 통계에서 뺀다.
     # 비가동 0행(_all_zero)과는 다른 집단이다 — 겹침 263행뿐. 별도 플래그로 센다.
-    frame["_adjust"] = frame[hdr["pallet"]].astype(str).str.strip().isin(["", "nan", "None"])
+    # 빈칸은 원본에 따라 "" 또는 None(→ pandas NaN)으로 온다. NaN 은 astype(str) 하면 'nan' 이 되므로
+    # isna() 로 먼저 가린다(2026-11-25 — Excel 추출 원본은 빈칸이 None 이라 조정품 1,351타가 빠질 뻔했다).
+    pal = frame[hdr["pallet"]]
+    frame["_adjust"] = pal.isna() | pal.astype(str).str.strip().isin(["", "nan", "None"])
     return frame, headers
 
 

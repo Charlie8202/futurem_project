@@ -31,6 +31,10 @@ LO, HI = 0.90, 1.10
 G = {
     "CFMG_5-3mm": {"CCFMG_5-3"}, "CFMG_3-1mm": {"CCFMG_3-1"},
     "CFMG_1mm이하": {"CCFMG_1-"}, "CFMG_미분": {"CCFMG_M"},
+    "CFMR_5-3mm": {"CCFMR_5-3"}, "CFMR_3-1mm": {"CCFMR_3-1"},
+    "CFMR_1mm이하": {"CCFMR_1-"}, "CFMR_미분": {"CCFMR_M"},
+    "CFMH_5-3mm": {"CCFMH_5-3"}, "CFMH_3-1mm": {"CCFMH_3-1"},
+    "CFMH_1mm이하": {"CCFMH_1-"}, "CFMH_미분": {"CCFMH_M"},
     "흑연": {"CGRP98_100-", "CGRP98_100+", "CTNGRP", "CXPGRP_CN"},
     "폐배토": {"CRECYCLE"}, "파연와": {"CREMGOC_4-"}, "재생MgO": {"CCRM96_5-"},
     "바인더_일액형": {"TKRM-328"}, "바인더_이액형": {"TPN_L", "TPN_P"},
@@ -186,6 +190,63 @@ def lot_ratios(used):
     return out
 
 
+# 실투입 원료 물성 독립 재계산용 — 입고검사 열 위치(커밋본 49열 양식, schemas/material_cfmg.json 과 같은 자리)
+IN_C = {"lot": 2, "code": 3, "MgO": 41, "SiO2": 42, "CaO": 38, "Fe2O3": 39, "Al2O3": 37, "IgLoss": 40,
+        "부피비중": 34, "기공율": 33, "흡수율": 35}
+IN_ATTRS = ["MgO", "SiO2", "CaO", "Fe2O3", "Al2O3", "IgLoss", "부피비중", "기공율", "흡수율"]
+
+
+def read_inbound_raw(cfg):
+    key = "material_inbound" if "material_inbound" in cfg.get("sources", {}) else "material_cfmg"
+    if key not in cfg.get("sources", {}):
+        return {}
+    acc = defaultdict(lambda: defaultdict(list))
+    for fp in core_config.source_files(cfg, key):
+        wb = openpyxl.load_workbook(fp, read_only=True, data_only=True)
+        for n, row in enumerate(wb.active.iter_rows(values_only=True)):
+            if n < 2 or not row:
+                continue
+            lot, code = txt(row[IN_C["lot"]]), txt(row[IN_C["code"]])
+            if not lot or not code:
+                continue
+            for a in IN_ATTRS:
+                v = num(row[IN_C[a]]) if IN_C[a] < len(row) else None
+                if v is not None:
+                    acc[(lot, code)][a].append(v)
+        wb.close()
+    return {k: {a: sum(v) / len(v) for a, v in d.items()} for k, d in acc.items()}
+
+
+def inbound_ref(used, quality):
+    """로트 → {원료종류: {물성: 가중평균}} — 본체와 같은 규칙을 독립으로."""
+    acc = defaultdict(lambda: defaultdict(lambda: defaultdict(lambda: [0.0, 0.0])))
+    for b in used:
+        if not b["lot"]:
+            continue
+        wsum = defaultdict(float)
+        for code, w in b["mats"]:
+            if w is not None:
+                wsum[code] += w
+        raws = defaultdict(list)
+        for code, r in b["raws"]:
+            raws[code].append(r)
+        for code, w in wsum.items():
+            base = strip_plant(code)
+            fam = next((f for f in ("CFMG", "CFMR", "CFMH") if base.startswith("C" + f)), None)
+            if fam is None or not raws.get(code):
+                continue
+            share = w / len(raws[code])
+            for r in raws[code]:
+                q = quality.get((r, "T" + base[1:]))
+                if not q:
+                    continue
+                for a, v in q.items():
+                    acc[b["lot"]][fam][a][0] += v * share
+                    acc[b["lot"]][fam][a][1] += share
+    return {lot: {f: {a: x[0] / x[1] for a, x in d.items() if x[1]} for f, d in fams.items()}
+            for lot, fams in acc.items()}
+
+
 def main():
     ap = argparse.ArgumentParser(description="사용 자재 산출물 독립 검증")
     ap.add_argument("--config", default="analysis_pipeline/config.json")
@@ -292,6 +353,27 @@ def main():
     neg = sum(1 for x in lag if x < 0)
     checks.append(["실연결 시간차 음수 없음", "PASS" if neg == 0 else "FAIL",
                    f"{len(lag)}건 중 음수 {neg}건, 최소 {min(lag)}일"])
+
+    # 9. 실투입 원료 물성 (2026-11-25) — 로트별 CFMG·CFMR·CFMH 가중 평균 독립 재계산
+    ref = inbound_ref(used, read_inbound_raw(cfg))
+    li = {h: i for i, h in enumerate(data["lot_headers"])}
+    bad, n_val = [], 0
+    for r in data["lots"]:
+        lot = r[li["로트번호"]]
+        for f in ("CFMG", "CFMR", "CFMH"):
+            for a in IN_ATTRS:
+                col = f"원료실투입_{f}_{a}"
+                if col not in li:
+                    continue
+                got = r[li[col]]
+                exp = ref.get(lot, {}).get(f, {}).get(a)
+                if got is None and exp is None:
+                    continue
+                n_val += 1
+                if got is None or exp is None or abs(got - exp) > 1e-3:
+                    bad.append((lot, col, got, exp))
+    checks.append(["실투입 원료 물성 재현 (CFMG·CFMR·CFMH 투입 중량 가중)", "PASS" if not bad else "FAIL",
+                   f"값 {n_val}개 대조; 불일치 {len(bad)}" + (f" 예 {bad[:3]}" if bad else "")])
 
     overall = all(c[1] == "PASS" for c in checks)
     checks.append(["종합", "PASS" if overall else "FAIL",

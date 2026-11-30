@@ -115,6 +115,15 @@ def product_of_knead(cfg: dict, code: str) -> str:
     return ""
 
 
+def model_products(cfg: dict) -> list[str]:
+    """예측 모델·조기 경보 학습 대상 제품. config.model_products, 없으면 products 전체.
+
+    2026-11-25: 분석(통계) 대상은 넓히되 모델 범위는 M-25FR · MY-H53 로 고정(사용자 결정).
+    """
+    v = cfg.get("model_products")
+    return [str(x) for x in v] if v else list(product_table(cfg).keys())
+
+
 def is_excluded(cfg: dict, product: str) -> bool:
     """통계 제외 대상인지 (확인필요 로 보존하되 수치 통계에서 뺀다)."""
     return product in set(excluded_products(cfg))

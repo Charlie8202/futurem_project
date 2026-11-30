@@ -14,6 +14,12 @@ C:\Users\user\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\py
 
 파이프라인(`run_pipeline.py`)을 먼저 한 번 실행해 `outputs/current.txt` 가 통합 Dataset을 가리켜야 한다.
 
+## 로그인 (2026-11-25)
+
+사람은 http://192.168.214.57:8502 로 들어와 「EP 로그인」(회사 SSO)으로 확인받는다. 관리자가 승인한 사번만 열람한다. 이 PC 의 localhost 는 로그인 없이 열람.
+`run_dashboard.ps1` 이 대시보드(8502)와 SSO 중계 서버(8503, `sso_relay.py`)를 함께 띄운다 — 8503 이 꺼져 있으면 로그인이 안 된다.
+관리자(시작 220446)는 「관리자」 메뉴에서 승인 · 차단 · 관리자 지정과 사람별 접속 기록을 본다. 사용자 · 세션 · 접속 기록은 `logs/`(커밋 제외).
+
 ## 구성
 
 | 파일 | 역할 |

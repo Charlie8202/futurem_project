@@ -56,11 +56,21 @@ from analysis_pipeline.core import config as core_config  # noqa: E402
 from analysis_pipeline.core import sources as core_sources  # noqa: E402
 
 # 자재 묶음 — 재생 3종은 각각 따로 둔다
+# 전융마그네시아 3종(CFMG · CFMR · CFMH)은 모두 정식 원료 — 입도 4종(5-3 · 3-1 · 1- · M) 구성이 같다
+# (2026-11-25 사용자 확인: CFMR · CFMH 는 시험 원료가 아니다. CFMR 만 쓴 배치 1,274 · CFMG+CFMR 723 · CFMG+CFMH 427).
 GROUPS = {
     "CFMG_5-3mm": ["CCFMG_5-3"],
     "CFMG_3-1mm": ["CCFMG_3-1"],
     "CFMG_1mm이하": ["CCFMG_1-"],
     "CFMG_미분": ["CCFMG_M"],
+    "CFMR_5-3mm": ["CCFMR_5-3"],
+    "CFMR_3-1mm": ["CCFMR_3-1"],
+    "CFMR_1mm이하": ["CCFMR_1-"],
+    "CFMR_미분": ["CCFMR_M"],
+    "CFMH_5-3mm": ["CCFMH_5-3"],
+    "CFMH_3-1mm": ["CCFMH_3-1"],
+    "CFMH_1mm이하": ["CCFMH_1-"],
+    "CFMH_미분": ["CCFMH_M"],
     "흑연": ["CGRP98_100-", "CGRP98_100+", "CTNGRP", "CXPGRP_CN"],
     "폐배토": ["CRECYCLE"],
     "파연와": ["CREMGOC_4-"],
@@ -70,7 +80,7 @@ GROUPS = {
     "산화방지제": ["TAL_P", "TB4C", "TMGAL_P"],
 }
 # 시험 원료 — 모델 변수로 쓰지 않고 플래그로만 표시한다
-TRIAL_MATERIALS = ["CCFMH", "CCFMI"]
+TRIAL_MATERIALS = ["CCFMI"]   # CCFMH 는 정식 원료(2026-11-25 사용자 확인) — 시험 원료는 CCFMI 만
 # 개발시험품 현장제조 배합. 사용자재 원본에는 배합코드가 없고 MES 생산버젼(M201)만
 # 있으므로 여기서는 판정하지 않는다 — Dataset 의 `배합`(Group 2 성형 모니터링
 # 배합코드)으로 가린다. 실측: 2T 로트 4개(251202P0010·P0011 · 251223P0021·P0022).
@@ -284,10 +294,12 @@ def trial_flags(batch):
 
 def read_cfmg_inbound(cfg):
     """입고검사 원료 LotNo → [(자재코드, 채취일)]. 실연결 시간차 산출용."""
-    if "material_cfmg" not in cfg.get("sources", {}):
+    # 실연결 대상 = material_inbound(CFMG · CFMH · CFMR, 2026-11-25). 없으면 예전처럼 material_cfmg.
+    key = "material_inbound" if "material_inbound" in cfg.get("sources", {}) else "material_cfmg"
+    if key not in cfg.get("sources", {}):
         return {}
     schema = core_config.load_schema("material_cfmg")
-    tables = core_sources.load_source(core_config.source_files(cfg, "material_cfmg"), schema,
+    tables = core_sources.load_source(core_config.source_files(cfg, key), schema,
                                       log=lambda m: None)
     out = defaultdict(list)
     for table in tables:
@@ -309,7 +321,9 @@ def link_raw_lots(batches, inbound):
         if t is None:
             continue
         for code, raw in b["raw_lots"]:
-            want = base_code(code).replace("CCFMG", "TCFMG")
+            # 사용자재 코드 C… ↔ 입고검사 코드 T… (CCFMG→TCFMG · CCFMH→TCFMH · CCFMR→TCFMR)
+            bc = base_code(code)
+            want = "T" + bc[1:] if bc.startswith("CCFM") else bc
             recs = inbound.get(raw)
             if not recs:
                 unmatched += 1
@@ -403,6 +417,148 @@ def dispersion(lot_rows):
     return out
 
 
+# 바인더유형 실투입 판정 (2026-11-24 사용자 승인) — 일액형·이액형을 배합코드가 아니라
+# 실제로 투입한 바인더 자재로 가린다. 판정 근거는 **그 성형 Lot 으로 기록된 모든 자재 줄**
+# (채택·병합·제외 배치 전부)이다. 비율이 아니라 「들어갔나」만 보므로 조각 상태와 무관하다.
+# 바인더 줄이 다른 Lot 조각에 기록된 경우는 기록된 Lot 의 근거가 된다(원본 그대로).
+BINDER_ONE = set(GROUPS["바인더_일액형"])
+BINDER_TWO = set(GROUPS["바인더_이액형"])
+
+
+def binder_kind(codes) -> str:
+    """기본 자재코드 집합 → 일액형 / 이액형 / 혼재 / 미상."""
+    one, two = bool(codes & BINDER_ONE), bool(codes & BINDER_TWO)
+    if one and two:
+        return "혼재"
+    if one:
+        return "일액형"
+    if two:
+        return "이액형"
+    return "미상"
+
+
+def binder_by_lot(batches, used):
+    """성형 Lot → 바인더 실투입 판정. 배치 비율 분모는 채택 배치(사용 + 병합 후)."""
+    # 성형 Lot 칸에 쉼표로 두 로트가 적힌 배치(예: 240311P0046,240311P0047)는 두 로트 모두에
+    # 들어간 것이므로 각 로트의 근거로 넣는다. 키는 (로트, 제품) — 제품이 섞이지 않게 한다.
+    def lots_of(b):
+        return [x.strip() for x in str(b["lot"] or "").split(",") if x.strip()]
+
+    per_lot_codes = defaultdict(set)
+    nobind_rows = Counter()
+    for b in batches:
+        codes = {base_code(c) for c, _w, _q in b["materials"]}
+        for lot in lots_of(b):
+            key = (lot, b["product"])
+            per_lot_codes[key] |= codes & (BINDER_ONE | BINDER_TWO)
+            if not codes & (BINDER_ONE | BINDER_TWO):
+                nobind_rows[key] += 1
+    adopted = defaultdict(Counter)
+    for b in used:
+        kind = binder_kind({base_code(c) for c, _w, _q in b["materials"]})
+        for lot in lots_of(b):
+            adopted[(lot, b["product"])][kind] += 1
+    out = []
+    for key in sorted(per_lot_codes):
+        lot, product = key
+        kinds = adopted.get(key, Counter())
+        n_bind = kinds["일액형"] + kinds["이액형"] + kinds["혼재"]
+        out.append({
+            "로트번호": lot,
+            "제품": product,
+            "바인더유형_실투입": binder_kind(per_lot_codes[key]),
+            "바인더자재": " | ".join(sorted(per_lot_codes[key])),
+            "채택배치수": sum(kinds.values()),
+            "일액형배치": kinds["일액형"],
+            "이액형배치": kinds["이액형"],
+            "혼재배치": kinds["혼재"],
+            "바인더없는배치": kinds["미상"],
+            "바인더없는조각": nobind_rows[key],
+            "이액형_배치비율": round((kinds["이액형"] + kinds["혼재"]) / n_bind * 100, 2) if n_bind else None,
+        })
+    return out
+
+
+# 실투입 원료 물성(2026-11-25 사용자 결정 (가)) — 원료 종류 · 물성 항목
+FAMILIES = ["CFMG", "CFMR", "CFMH"]
+INBOUND_ATTRS = ["MgO", "SiO2", "CaO", "Fe2O3", "Al2O3", "IgLoss", "bulk_density", "porosity", "absorption"]
+INBOUND_LABEL = {"MgO": "MgO", "SiO2": "SiO2", "CaO": "CaO", "Fe2O3": "Fe2O3", "Al2O3": "Al2O3",
+                 "IgLoss": "IgLoss", "bulk_density": "부피비중", "porosity": "기공율", "absorption": "흡수율"}
+
+
+def read_inbound_quality(cfg):
+    """입고검사 → {(원료 Lot, 자재코드 T…): {물성: 검사번호 평균}}. 값은 원본 그대로 평균만 낸다."""
+    key = "material_inbound" if "material_inbound" in cfg.get("sources", {}) else "material_cfmg"
+    if key not in cfg.get("sources", {}):
+        return {}
+    schema = core_config.load_schema("material_cfmg")
+    tables = core_sources.load_source(core_config.source_files(cfg, key), schema, log=lambda m: None)
+    acc = defaultdict(lambda: defaultdict(list))
+    for table in tables:
+        for _excel_row, row in table.iter_rows():
+            lot, code = table.text(row, "lot"), table.text(row, "size")
+            if not lot or not code:
+                continue
+            for a in INBOUND_ATTRS:
+                if table.has_role(a):
+                    v = number(table.value(row, a))
+                    if v is not None:
+                        acc[(lot, code)][a].append(v)
+    return {k: {a: float(np.mean(v)) for a, v in d.items()} for k, d in acc.items()}
+
+
+def inbound_by_lot(used, quality):
+    """성형 로트별 실투입 원료 물성: 그 로트가 쓴 원료 Lot 의 입고 성적을 투입 중량으로 가중 평균.
+
+    자재 줄 하나(코드 · 중량)에 원료 Lot 이 여럿 적히면 Lot 별 투입량이 없으므로 중량을 Lot 수로 나눈다.
+    입고 성적이 없는 Lot 은 빼고, 원료 종류별 '연결 중량 비율'(성적 있는 중량 / 그 종류 투입 중량)을 함께 남긴다.
+    """
+    per = defaultdict(lambda: {f: {"w": 0.0, "w_link": 0.0, "acc": defaultdict(float), "wa": defaultdict(float)}
+                               for f in FAMILIES})
+    for b in used:
+        if not b["lot"]:
+            continue
+        # 같은 자재코드 줄이 한 배치에 여럿이면(자재코드중복) 중량을 합치고 그 코드의 Lot 목록 전체에 나눈다
+        w_by_code = defaultdict(float)
+        for code, w, _q in b["materials"]:
+            if w is not None:
+                w_by_code[code] += w
+        lots_by_code = defaultdict(list)
+        for code, raw in b["raw_lots"]:
+            lots_by_code[code].append(raw)
+        for code, w in w_by_code.items():
+            bc = base_code(code)
+            fam = next((f for f in FAMILIES if bc.startswith("C" + f)), None)
+            if fam is None:
+                continue
+            ent = per[b["lot"]][fam]
+            ent["w"] += w
+            raws = lots_by_code.get(code) or []
+            if not raws:
+                continue
+            share = w / len(raws)
+            want = "T" + bc[1:]
+            for raw in raws:
+                q = quality.get((raw, want))
+                if not q:
+                    continue
+                ent["w_link"] += share
+                for a, v in q.items():
+                    ent["acc"][a] += v * share
+                    ent["wa"][a] += share
+    out = {}
+    for lot, fams in per.items():
+        rec = {}
+        for f in FAMILIES:
+            e = fams[f]
+            rec[f"원료실투입_{f}_연결중량비율"] = round(e["w_link"] / e["w"] * 100, 2) if e["w"] else None
+            for a in INBOUND_ATTRS:
+                rec[f"원료실투입_{f}_{INBOUND_LABEL[a]}"] = (round(e["acc"][a] / e["wa"][a], 4)
+                                                         if e["wa"][a] else None)
+        out[lot] = rec
+    return out
+
+
 def main():
     parser = argparse.ArgumentParser(description="혼련 사용 자재 → 원료 투입 비율")
     parser.add_argument("--config", default="analysis_pipeline/config.json")
@@ -420,6 +576,12 @@ def main():
     excluded = [b for b in batches if b["판정"] == "제외"]
 
     lot_rows = by_lot(used)
+    quality = read_inbound_quality(cfg)
+    inbound_props = inbound_by_lot(used, quality)
+    for r in lot_rows:
+        r.update(inbound_props.get(r["로트번호"]) or
+                 {f"원료실투입_{f}_{x}": None for f in FAMILIES
+                  for x in ["연결중량비율"] + [INBOUND_LABEL[a] for a in INBOUND_ATTRS]})
     inbound = read_cfmg_inbound(cfg)
     link_rows, link_scope = link_raw_lots(used, inbound)
 
@@ -434,12 +596,16 @@ def main():
                   for b in sorted(batches, key=lambda x: (x["file"], x["excel_row"]))]
 
     lot_headers = list(lot_rows[0].keys()) if lot_rows else []
+    binder_rows = binder_by_lot(batches, used)
+    binder_headers = list(binder_rows[0].keys()) if binder_rows else []
     data = {
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "batch_headers": batch_headers,
         "batches": batch_rows,
         "lot_headers": lot_headers,
         "lots": [[r[h] for h in lot_headers] for r in lot_rows],
+        "binder_headers": binder_headers,
+        "binder_lots": [[r[h] for h in binder_headers] for r in binder_rows],
         "raw_lot_link_headers": ["성형Lot", "혼련Pallet", "자재코드", "원료LotNo",
                                  "입고채취일", "혼련시각", "시간차일"],
         "raw_lot_link": link_rows,
@@ -456,10 +622,12 @@ def main():
             ["비율 분모", "배치 총중량. 조각을 합치지 않으면 자재 1종 조각이 비율 100% 로 계산된다"],
             ["재생 원료", "폐배토(CRECYCLE)·파연와(CREMGOC_4-)·재생MgO(CCRM96_5-) 를 묶지 않는다 — 재활용 단계가 달라 열이력이 다르다"],
             ["폐배토", "혼련 이상으로 발생(비정상) → 공정 상태 지표로도 쓴다. 파연와는 금형교체·불량선별로 주기적 발생이라 원료 변수로만 쓴다"],
-            ["시험 원료", "CCFMH(98%급)·CCFMI(98.3%급) 는 플래그로만 표시하고 모델 변수로 쓰지 않는다"],
+            ["시험 원료", "CCFMI(98.3%급) 만 플래그로 표시하고 모델 변수로 쓰지 않는다. CCFMH · CCFMR 은 정식 원료 — CFMG 와 같이 입도별 비율로 집계(2026-11-25 사용자 확인)"],
             ["배합", "사용자재 원본에는 배합코드가 없다 — MES 생산버젼(M-25FR 전 기간 'M201' 단일)만 있다. 개발시험배합(2T) 판정은 Dataset 의 '배합'(G2 성형 모니터링 배합코드) 으로 한다"],
             ["로트 집계", "배치 총중량으로 가중. 반복 행끼리 조인하지 않는다"],
-            ["원료 Lot 실연결", "사용자재 Lot No(쉼표 분해) = 입고검사 Lot No. 자재코드는 C→T 변환 후 접미 공장번호 제거. 2025-11 부터 입력"],
+            ["바인더유형 실투입", "성형 Lot 으로 기록된 모든 자재 줄(채택·병합·제외 배치 전부)에서 TKRM-328 만 → 일액형, TPN_L·TPN_P 만 → 이액형, 둘 다 → 혼재, 없음 → 미상. 들어갔나만 보므로 조각 상태와 무관. 이액형_배치비율 분모 = 채택 배치(사용 + 병합 후) 중 바인더가 있는 배치 (2026-11-24 사용자 승인)"],
+            ["원료 Lot 실연결", "사용자재 Lot No(쉼표 분해) = 입고검사 Lot No(CFMG · CFMR · CFMH). 자재코드는 C→T 변환 후 접미 공장번호 제거. 2025-11 부터 입력"],
+            ["실투입 원료 물성", "로트가 실제로 쓴 원료 Lot 의 입고 성적(원료 Lot+자재코드의 검사번호 평균)을 그 Lot 이 적힌 자재 줄의 투입 중량으로 가중 평균. 원료 종류(CFMG·CFMR·CFMH)별. 한 자재 줄에 원료 Lot 이 여럿이면 중량을 Lot 수로 나눈다(Lot 별 투입량 미기재). 입고 성적이 없는 Lot 은 빼고 연결 중량 비율로 기록(2026-11-25 사용자 결정)"],
         ],
         "scope": {
             "배치_전체": len(batches),
@@ -474,6 +642,8 @@ def main():
             "시험원료_로트": sum(1 for r in lot_rows if r["시험원료_사용"] == "Y"),
             "개발시험배합_로트": "확인필요 — 사용자재 원본에 배합코드 없음(생산버젼 M201 단일). Dataset 의 배합으로 가린다",
             "원료Lot_실연결": link_scope,
+            "바인더_실투입_로트": dict(Counter(r["바인더유형_실투입"] for r in binder_rows)),
+            "바인더없는_조각": sum(r["바인더없는조각"] for r in binder_rows),
             "머리행_이전_행": skipped.get("머리행_이전", 0),
         },
     }

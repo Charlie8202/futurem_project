@@ -418,6 +418,123 @@ def g2_shot_weather(cfg, by_hour):
     return raw
 
 
+def _check_lot_specs(cfg, data, H):
+    """로트 판정 독립 재계산. 규격 = 검사 All 추출본의 시료 위 행(열 위치로 직접 읽음) + quality_specs."""
+    import json as _json
+    import re as _re
+    from collections import defaultdict as _dd
+    from pathlib import Path as _P
+    project = _P(cfg["project_dir"])
+    lot_re = _re.compile(r"\d{6}P\d{4}")
+    req_re = _re.compile(r"\b(\d{6})-(\d{3})\b")
+    # 검사 All 53열 양식 — 항목 첫 칸(하한/측정값) 위치. 다음 칸 = 상한
+    pos = {"기공률": 11, "부피비중": 13, "압축강도": 15, "열간곡강도": 17, "MgO": 19, "T.C": 23, "Al2O3": 25, "SiO2": 27}
+    fields = {"부피비중": "부피비중_평균", "기공률": "기공률_평균", "압축강도": "압축강도_평균", "열간곡강도": "열간곡강도_평균",
+              "MgO": "제품_MgO_평균", "T.C": "제품_TC_평균", "Al2O3": "제품_Al2O3_평균", "SiO2": "제품_SiO2_평균"}
+    worst = {"부피비중", "기공률", "압축강도"}
+
+    def t(v):
+        if v is None:
+            return ""
+        if isinstance(v, float) and v.is_integer():
+            v = int(v)
+        return str(v).strip()
+
+    def n(v):
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            return None
+    samples, req2lot = [], _dd(set)
+    for p in core_config.source_files(cfg, "group4"):
+        if "_All_" not in p.name:
+            continue
+        rows = _json.loads((project / "outputs" / "_drm_extract" / (p.name + ".json")).read_text(encoding="utf-8"))["rows"]
+        rows = [r["value"] if isinstance(r, dict) and "value" in r else r for r in rows]
+        i = 2
+        while i < len(rows) - 1:
+            top = rows[i]
+            if top and t(top[0]).isdigit():
+                if t(top[8]) not in ("평균", "표준편차", "시료수", "최대값", "최소값"):
+                    samples.append(top)
+                    if lot_re.fullmatch(t(top[4])):
+                        req2lot[t(top[1])].add(t(top[4]))
+                i += 2
+            else:
+                i += 1
+    spec = _dd(lambda: _dd(set))   # (로트, 자재코드) → 항목 → {(하한, 상한)}
+    # 비고의 의뢰번호는 커밋본 G4(~2026-08) 의뢰를 가리키기도 한다(예: 2026-08 의 열간곡강도 추가 의뢰 → 07월 의뢰).
+    # 커밋본 G4 의 의뢰번호 → 로트도 모은다(열 위치 직접: 의뢰번호 1 · 생산 LotNo. 4).
+    import openpyxl as _ox
+    for p in core_config.source_files(cfg, "group4"):
+        if "_All_" in p.name:
+            continue
+        wb = _ox.load_workbook(p, read_only=True, data_only=True)
+        for r in wb.active.iter_rows(min_row=3, values_only=True):
+            if r and lot_re.fullmatch(t(r[4])):
+                req2lot[t(r[1])].add(t(r[4]))
+        wb.close()
+    # G3 성형검사의 「제품검사 의뢰번호」(열 2) → 생산 LotNo.(열 6) — G4 집계 · 제품검사 산출물과 같은 출처
+    for p in core_config.source_files(cfg, "group3"):
+        wb = _ox.load_workbook(p, read_only=True, data_only=True)
+        for r in wb.active.iter_rows(min_row=4, values_only=True):
+            if r and len(r) > 6 and t(r[2]) and lot_re.fullmatch(t(r[6])):
+                req2lot[t(r[2])].add(t(r[6]))
+        wb.close()
+    for top in samples:
+        lot = t(top[4])
+        if not lot_re.fullmatch(lot):
+            memo = t(top[52]) if len(top) > 52 else ""
+            m = lot_re.search(memo)
+            if m:
+                lot = m.group(0)
+            else:
+                d = req_re.search(memo)
+                c = req2lot.get(d.group(1) + d.group(2)) if d else None
+                lot = next(iter(c)) if c and len(c) == 1 else ""
+        if not lot:
+            continue
+        for item, j in pos.items():
+            lo, hi = n(top[j]), n(top[j + 1])
+            if lo is None and hi is None:
+                continue
+            spec[(lot, t(top[2]))][item].add((lo, hi))
+    bad, checked, mixed = [], 0, 0
+    for r in data["dataset"]:
+        mat = f"{r[H['제품']]}_{r[H['표준shape']]}"
+        sp = spec.get((r[H["로트번호"]], mat), {})
+        for item, field in fields.items():
+            s = field.replace("_평균", "")
+            src = r[H[f"규격_{s}_출처"]]
+            cand = sp.get(item)
+            if cand and len(cand) > 1:
+                mixed += 1
+                if src != "규격혼재":
+                    bad.append((r[H["로트번호"]], s, "혼재여야 함", src))
+                continue
+            if not cand:
+                if src == "MES 규격행":
+                    bad.append((r[H["로트번호"]], s, "MES 규격 없음", src))
+                continue
+            lo, hi = next(iter(cand))
+            if src != "MES 규격행" or r[H[f"규격_{s}_하한"]] != lo or r[H[f"규격_{s}_상한"]] != hi:
+                bad.append((r[H["로트번호"]], s, (lo, hi), (src, r[H[f"규격_{s}_하한"]], r[H[f"규격_{s}_상한"]])))
+                continue
+            if item in worst:
+                vmin, vmax = r[H[s + "_최소"]], r[H[s + "_최대"]]
+                exp = ("미상" if vmin is None and vmax is None else
+                       "이탈" if (lo is not None and vmin is not None and vmin < lo) or (hi is not None and vmax is not None and vmax > hi)
+                       else "적합")
+            else:
+                v = r[H[field]]
+                exp = ("미상" if v is None else "이탈" if (lo is not None and v < lo) or (hi is not None and v > hi) else "적합")
+            checked += 1
+            if r[H[f"판정_{s}"]] != exp:
+                bad.append((r[H["로트번호"]], s, exp, r[H[f"판정_{s}"]]))
+    return ["로트 적용 규격 · 판정 재현 (MES 규격 행)", "PASS" if not bad else "FAIL",
+            f"MES 규격행 판정 {checked}개 · 규격혼재 {mixed}개 대조; 불일치 {len(bad)}" + (f" 예 {bad[:3]}" if bad else "")]
+
+
 def main():
     parser = argparse.ArgumentParser(description="통합 Dataset 독립 검증")
     parser.add_argument("--config", default="analysis_pipeline/config.json")
@@ -644,17 +761,26 @@ def main():
 
     # 7. 온습도_출처 규칙
     bad = []
+    # 기상청 값만(2026-11-25): 성형시각 값이 있으면 그것, 없으면 G3 채취 기준(종합값만 있음), 둘 다 없으면 MISSING
     for key, r in rows.items():
-        meas = r[H["공장온도_측정_평균"]]
         est = r[H["성형_기온_평균"]]
-        exp = "MEASURED" if meas is not None else ("ESTIMATED" if est is not None else "MISSING")
-        if r[H["온습도_출처"]] != exp:
+        fin = r[H["공장온도_종합"]]
+        src = r[H["온습도_출처"]]
+        if est is not None:
+            ok7 = src == "기상청_성형시각" and close(fin, est)
+        elif fin is not None:
+            ok7 = src == "기상청_G3채취" and r[H["G3연결"]] == "Y"
+        else:
+            ok7 = src == "MISSING"
+        if not ok7:
             bad.append(key)
-        final_exp = meas if meas is not None else est
-        if not close(r[H["공장온도_종합"]], final_exp):
-            bad.append((key, "종합"))
     checks.append(["온습도 출처·종합값 규칙", "PASS" if not bad else "FAIL",
                    "전부 규칙대로" if not bad else f"불일치 {bad[:3]}"])
+
+    # 7-b. 로트 적용 규격 · 판정 (2026-11-30 — MES 규격 행 일원화). 본체 core/lot_specs 를 쓰지 않고
+    #      제품검사 원본(추출본 위 행 규격)과 Dataset 의 최소·최대·평균 값으로 다시 판정해 대조한다.
+    if "판정_부피비중" in H:
+        checks.append(_check_lot_specs(cfg, data, H))
 
     # 8. 검사행 곱 방지: Dataset 의 G3/G4 검사행수 합 == 원본 유효행수
     g3_sum = sum(r[H["G3검사행수"]] or 0 for r in data["dataset"])
@@ -704,15 +830,54 @@ def main():
                     return "이액형"
                 return "혼재"
 
-            bbad = [(r[H["로트번호"]], r[H["제품"]], r[H["표준shape"]], r[H["배합"]], r[H["바인더유형"]])
-                    for r in data["dataset"]
-                    if _cls(r[H["배합"]], r[H["제품"]]) != r[H["바인더유형"]]]
-            dist = {}
+            # 실투입(1c) 판정을 원본 사용자재에서 **독립으로** 다시 만든다(2026-11-24).
+            # 파이프라인 산출물(material_usage.json)을 읽지 않고 원본 행을 직접 훑는다:
+            # 배치 머리행(총중량·혼련시작시각) 아래 자재 줄을 그 배치의 성형 Lot(쉼표 분해)에 모은다.
+            one_codes, two_codes = {"TKRM-328"}, {"TPN_L", "TPN_P"}
+            actual = {}
+            if "material_usage" in cfg.get("sources", {}):
+                try:
+                    mfiles = core_config.source_files(cfg, "material_usage")
+                except KeyError:
+                    mfiles = []
+                if mfiles:
+                    mschema = core_config.load_schema("material_usage")
+                    seen = defaultdict(set)
+                    for mt in core_sources.load_source(mfiles, mschema, log=lambda m: None):
+                        lots, prod = [], ""
+                        for _, mr in mt.iter_rows():
+                            if mt.value(mr, "total_weight") not in (None, "") or mt.value(mr, "knead_start") not in (None, ""):
+                                lots = [x.strip() for x in mt.text(mr, "form_lot").split(",") if x.strip()]
+                                prod = mt.text(mr, "product")
+                            code = re.sub(r"_[1-7]$", "", mt.text(mr, "used_code"))
+                            if code in one_codes | two_codes:
+                                for lt in lots:
+                                    seen[(lt, prod)].add(code)
+                    for k, cs in seen.items():
+                        o, t = bool(cs & one_codes), bool(cs & two_codes)
+                        actual[k] = "혼재" if o and t else "일액형" if o else "이액형"
+
+            bbad = []
             for r in data["dataset"]:
-                dist[r[H["바인더유형"]]] = dist.get(r[H["바인더유형"]], 0) + 1
-            checks.append(["바인더유형 매핑 재현 (배합코드→유형, 별칭 96→9)",
+                key = (str(r[H["로트번호"]]), str(r[H["제품"]]))
+                if key in actual:
+                    exp, exp_src = actual[key], "실투입(1c)"
+                else:
+                    exp, exp_src = _cls(r[H["배합"]], r[H["제품"]]), "배합매핑"
+                got_src = r[H["바인더유형_근거"]] if "바인더유형_근거" in H else "배합매핑"
+                if exp != r[H["바인더유형"]] or exp_src != got_src:
+                    bbad.append((key, r[H["표준shape"]], exp_src, exp, got_src, r[H["바인더유형"]]))
+            dist = Counter(r[H["바인더유형"]] for r in data["dataset"])
+            srcs = Counter(r[H["바인더유형_근거"]] for r in data["dataset"]) if "바인더유형_근거" in H else {}
+            # 실투입 판정이 배합 매핑과 다른 행 — 결함이 아니라 기록(1c 가 실제 투입을 보여 준다)
+            diff = sorted({(str(r[H["로트번호"]]), r[H["배합"]], _cls(r[H["배합"]], r[H["제품"]]), r[H["바인더유형"]])
+                           for r in data["dataset"]
+                           if (str(r[H["로트번호"]]), str(r[H["제품"]])) in actual
+                           and _cls(r[H["배합"]], r[H["제품"]]) not in ("미상", "미매핑", r[H["바인더유형"]])})
+            checks.append(["바인더유형 재현 (1c 실투입 우선 · 없으면 배합코드 매핑, 별칭 96→9)",
                            "PASS" if not bbad else "FAIL",
-                           f"전 행 일치 · 분포 {dist}" if not bbad else f"불일치 {bbad[:3]}"])
+                           (f"전 행 일치 · 분포 {dict(dist)} · 근거 {dict(srcs)} · 배합매핑과 다른 로트 {len(diff)} {diff[:8]}")
+                           if not bbad else f"불일치 {len(bbad)} {bbad[:3]}"])
 
     # 9. 연결상태·품질점수 범위
     bad = []

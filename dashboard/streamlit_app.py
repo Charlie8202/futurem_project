@@ -34,8 +34,47 @@ from data_access import (
     read_source_hashes,
     run_paths,
 )
+import access_log
+import auth
 
 st.set_page_config(page_title="내화물 제조 AI 품질분석", layout="wide", page_icon="🧱")
+
+
+# ---------------------------------------------------------------- 로그인 관문 (2026-11-25)
+# 데이터를 읽기 전에 사람을 확인한다. 회사 SSO(EP 로그인) → 중계 서버(8503) → 세션 쿠키.
+# 이 PC(localhost) 접속은 로그인 없이 열람(자동 승인). 관리자 메뉴는 EP 로그인 + 관리자 사번만.
+def _gate():
+    ip = access_log.client_ip()
+    try:
+        sid = st.context.cookies.get(auth.COOKIE_NAME)
+    except Exception:
+        sid = None
+    user = auth.session_user(sid)
+    host = (st.context.headers.get("Host") or "") if hasattr(st, "context") else ""
+    if user and user.get("상태") == auth.STATUS_OK:
+        return {**user, "로컬": auth.is_local(ip)}
+    if not user and auth.is_local(ip):
+        return {"사번": "", "이름": "이 PC", "부서": "", "상태": auth.STATUS_OK, "관리자": False, "로컬": True}
+
+    st.markdown("## 내화물 제조 AI 품질분석")
+    if user and user.get("상태") == auth.STATUS_WAIT:
+        st.info(f"**{user.get('이름') or user['사번']}** ({user.get('부서', '')}) 님, 열람 승인을 기다리고 있습니다. "
+                "관리자가 승인하면 이 화면을 새로 고쳐 들어오실 수 있습니다.")
+        access_log.log_visit("승인대기", user)
+        st.link_button("다른 계정으로 · 로그아웃", f"http://{auth.allowed_host(host)}:{auth.RELAY_PORT}/auth/logout?next={auth.allowed_host(host)}")
+    elif user and user.get("상태") == auth.STATUS_BLOCK:
+        st.error("열람 권한이 없습니다. 관리자에게 문의해 주세요.")
+        access_log.log_visit("차단", user)
+    else:
+        st.write("사내 EP 로그인으로 들어옵니다. 관리자가 승인한 분만 볼 수 있습니다.")
+        st.link_button("EP 로그인", auth.login_url(auth.allowed_host(host)), type="primary")
+        st.caption(f"EP 에 로그인되어 있지 않으면 EP 홈에서 멈춥니다. 그때는 [EP]({auth.EP_HOME}) 에 먼저 로그인한 뒤 "
+                   "이 화면에서 버튼을 다시 눌러 주세요.")
+        access_log.log_visit("로그인화면", None)
+    st.stop()
+
+
+CURRENT_USER = _gate()
 
 # 재실행 표시 아이콘(우측 상단)을 streamlit 기본 'running man' 에서 내화물 벽돌로
 # 바꾼다. page_icon 의 🧱 과 같은 모티프다.
@@ -98,6 +137,8 @@ MAT_PROXY_NOTE = (
 # 공장 필터 기본값. 성형 모니터링이 B7 전용이라 충진깊이·성형치수가 B7 에만 있고,
 # 4그룹 연결성도 가장 좋다. 없으면 (전체)로 떨어진다.
 DEFAULT_PLANT = "B7"
+# 첫 화면 제품 기본값 — 기준 제품(CLAUDE.md). 1개 선택이라 첫 화면부터 규격 판정이 나온다 (2026-11-24 사용자 요청)
+DEFAULT_PRODUCT = "M-25FR"
 
 # 품질 Trend 분리 기준 후보 (존재하는 컬럼만 쓴다)
 # 품질 Trend 표시 방식. 월 평균 외에는 평균 없이 점만 찍는다(2026-11-04 사용자 지시).
@@ -224,7 +265,7 @@ GRAIN_MAP["점 · 성형 1타"] = {
 # 성형 1타 화면에서 계단선으로 겹칠 수 있는 혼련 지표 = 혼련 배치 매핑(기상청 일기온은 제외 — 이미 일 단위)
 SHOT_STEP_MAP = {k: [x for x in v if x not in DAILY_WEATHER_COLS]
                  for k, v in GRAIN_MAP["점 · 혼련 배치"].items() if k != "공장온도_종합"}
-# 기상청 값으로 채워질 수 있는 지표 (온습도_출처 = ESTIMATED). 분리해 볼 때 경고한다.
+# 기상청 값으로 채워질 수 있는 지표 (온습도_출처 = 기상청_성형시각 · 기상청_G3채취). 분리해 볼 때 경고한다.
 WEATHER_PROXY_COLS = {"공장온도_종합", "공장습도_종합"}
 SPLIT_CANDIDATES = ["혼련기", "배합", "제품", "공장", "바인더유형", "표준shape", "성형기(G2)"]
 MAX_TREND_SERIES = 12  # 계열이 이보다 많으면 읽기 어렵다는 안내만 (제한하지는 않는다)
@@ -304,8 +345,7 @@ LOT_GROUPS = {
         "건조로_피크_평균", "건조로_전체_평균",
     ],
     "공장 환경 / 기상": [
-        "온습도_출처", "공장온도_종합", "공장습도_종합", "공장온도_측정_평균",
-        "공장습도_측정_평균", "공장온도_측정행수", "성형_기온_평균", "성형_기온_범위",
+        "온습도_출처", "공장온도_종합", "공장습도_종합", "성형_기온_평균", "성형_기온_범위",
         "성형_습도_평균", "성형_습도_범위", "성형_강수_평균", "성형_이슬점_평균",
         "혼련_기온_평균", "혼련_습도_평균",
     ],
@@ -524,12 +564,21 @@ def _fmt_cell(col, v):
 with st.sidebar:
     st.markdown("### 내화물 제조\n#### AI 품질분석 시스템")
     st.caption("POC v1.0")
-    menu = st.radio(
-        "메뉴",
-        ["대시보드", "Lot 조회", "통계 분석", "불량 원인 분석", "규격 적합 분석",
-         "조건 관리범위", "품질 예측", "데이터 관리", "모델 성능", "시스템 관리"],
-        label_visibility="collapsed",
-    )
+    # 일반 사용자는 4개 화면만 본다. 관리자는 전체 + 「관리자」(사용자 결정 2026-11-25).
+    # 숨긴 화면의 코드는 그대로 둔다 — 메뉴에서만 뺀다.
+    _menus = ["대시보드", "Lot 조회", "통계 분석", "불량 원인 분석"]
+    if CURRENT_USER.get("관리자"):
+        _menus += ["규격 적합 분석", "조건 관리범위", "품질 예측", "데이터 관리", "모델 성능",
+                   "시스템 관리", "관리자"]
+    menu = st.radio("메뉴", _menus, label_visibility="collapsed")
+    _host = auth.allowed_host(st.context.headers.get("Host") or "")
+    if CURRENT_USER.get("사번"):
+        st.caption(f"👤 {CURRENT_USER.get('이름') or CURRENT_USER['사번']} · {CURRENT_USER.get('부서', '')}"
+                   + (" · 관리자" if CURRENT_USER.get("관리자") else ""))
+        st.markdown(f"[로그아웃](http://{_host}:{auth.RELAY_PORT}/auth/logout?next={_host})")
+    else:
+        st.caption("👤 이 PC 접속 (로그인 없이 열람)")
+        st.markdown(f"[EP 로그인]({auth.login_url(_host)}) — 관리자 메뉴용")
     st.divider()
     st.markdown("**필터 (공통)**")
 
@@ -540,9 +589,10 @@ with st.sidebar:
     # 제품은 공장·Shape·Recipe 처럼 다중 선택이다. 비우면 전체.
     # 규격(quality_specs)은 제품별로 다르므로, 2개 이상 고르면 규격 판정을 하지 않고
     # 측정값만 보여준다 — 서로 다른 규격을 한 판정선에 섞으면 적합률이 뜻을 잃는다.
+    default_products = [DEFAULT_PRODUCT] if DEFAULT_PRODUCT in products else []
     sel_products = st.multiselect(
-        "제품", products, default=[],
-        help=("제품별 자재코드 체계로 구분 (config.products). "
+        "제품", products, default=default_products,
+        help=(f"기본 {DEFAULT_PRODUCT}. 제품별 자재코드 체계로 구분 (config.products). "
               "비우면 전체입니다. 여러 제품을 고르면 규격이 서로 달라 "
               "적합 판정을 하지 않고 측정값만 표시합니다. "
               + (f"통계 제외 대상: {', '.join(excluded)}" if excluded else "")),
@@ -1174,19 +1224,18 @@ def _quality_trend():
             st.caption(dropped_note)
         elif by and tr["계열"].nunique() > MAX_TREND_SERIES:
             st.caption(f"계열 {tr['계열'].nunique()}개 — 읽기 어려우면 지표 수를 줄여 주세요.")
-        # 기상청 값이 섞인 지표를 분리해 보면, 계열 차이는 그 지표의 차이가 아니라
-        # '그 계열이 어느 날 생산됐나' 의 차이다. B7 은 공장 온·습도 실측이 없어
-        # 전부 기상청 기온이다(성형검사 온도 칸이 B7 11,612행 전부 공란·0).
+        # 공장 온·습도는 전부 기상청 값이다(2026-11-25 — 검사 파일 기록값은 쓰지 않는다).
+        # 분리해 보면 계열 차이는 그 지표의 차이가 아니라 '그 계열이 어느 날 생산됐나' 의 차이다.
         if by:
             wx = [lbl_map.get(c, c) for c in use if c in WEATHER_PROXY_COLS]
             if wx:
                 srcs = (f["온습도_출처"].value_counts().to_dict()
                         if "온습도_출처" in f.columns else {})
-                est = int(srcs.get("ESTIMATED", 0))
+                est = int(sum(v for k, v in srcs.items() if str(k).startswith("기상청")))
                 tot = int(sum(srcs.values())) or 1
                 st.warning(
                     f"**{' · '.join(wx)}** 은(는) 현재 필터에서 {est:,}/{tot:,}행"
-                    f"({est / tot * 100:.0f}%)이 **기상청 기온·습도**입니다(B7 은 실측이 없습니다). "
+                    f"({est / tot * 100:.0f}%)이 **기상청 기온·습도**입니다(공장 실측 온·습도는 아직 수집하지 않습니다). "
                     f"'{by}' 별로 나눠 보이는 차이는 공장 안 온도 차이가 아니라 "
                     f"**그 {by} 가 생산된 날짜(계절) 차이**입니다. 같은 날이면 값이 같습니다.",
                     icon="🌡️")
@@ -1340,10 +1389,14 @@ def kpi_row():
     fr, fn = _spec_pass_ratio(f, CORE_FINAL_SPECS + AUX_FINAL_SPECS)
     gr, gn = _spec_pass_ratio(f, GATE_SPECS)
     ar, an = _spec_pass_ratio(f)  # 전항목(참고)
+    # 재질마다 규격이 있는 계층이 다르다 — 새 재질 32종은 최종 규격만 있고 소지비중·입도는 미확정이다(2026-11-25).
+    # 판정 대상이 없는 계층은 숫자 대신 '규격 미확정' 으로 적는다(None 을 숫자 서식에 넣으면 화면 전체가 멈춘다).
+    def _pct(r, n_):
+        return f"{r:.1f} % / {n_:,}" if r is not None else "— (규격 미확정 · 판정 대상 없음)"
     k4.metric("최종 제품 규격 적합", f"{fr:.1f} %" if fr is not None else "—",
               help=(f"G4 물성·화학 규격 모두 적합 / 판정대상 {fn:,}\n"
-                    f"중간 관문(소지비중·입도) 통과: {gr:.1f} % / {gn:,}\n"
-                    f"전 규격 항목(중간 포함): {ar:.1f} % / {an:,}"
+                    f"중간 관문(소지비중·입도) 통과: {_pct(gr, gn)}\n"
+                    f"전 규격 항목(중간 포함): {_pct(ar, an)}"
                     if fr is not None else
                     (f"{sel_product} 규격 미확정 — 적합 판정하지 않음"
                      if pending_note else "판정 대상 없음")))
@@ -1819,7 +1872,8 @@ def render_data_mgmt():
         wsrc = sc.get("온습도출처", {})
         st.dataframe(pd.DataFrame([{"출처": k, "건수": v, "비율(%)": round(v / len(df) * 100, 1)}
                                    for k, v in wsrc.items()]), hide_index=True, use_container_width=True)
-        st.caption("MEASURED = G3 기록값 · ESTIMATED = 기상청 포항(138) · MISSING = 둘 다 없음")
+        st.caption("기상청_성형시각 = 성형 시각의 기상청 포항(138) 값 · 기상청_G3채취 = 성형 시각이 없어 성형검사 채취 시각 값 · "
+                   "MISSING = 둘 다 없음. 공장 실측 온·습도는 쓰지 않는다(검사 파일 기록률 낮고 이상치 — 2026-11-25)")
         st.markdown("#### 미수집 가설 변수")
         st.dataframe(pd.DataFrame(meta["uncollected"], columns=meta["uncollected_headers"]),
                      hide_index=True, use_container_width=True)
@@ -1862,7 +1916,7 @@ STATS_EXCLUDE = {
     "G2전체행수", "G2통계사용행수", "전체0행수",
     "G3검사행수", "G3합격건수", "G3불합격건수",
     "G4검사행수", "G4합격건수", "G4불합격건수", "G4재검사건수",
-    "제품화학_유효행수", "공장온도_측정행수",
+    "제품화학_유효행수",
     "혼련입도_검사행수", "혼련입도_불합격건수",
 }
 
@@ -2178,6 +2232,29 @@ def render_system():
     st.caption("모든 산출물은 프로젝트 폴더 안에만 저장됩니다. 외부 전송·Git 커밋 없음. "
                "원본 갱신 시: `rebaseline_hashes.py` → `run_pipeline.py --allow-source-change`.")
 
+    st.divider()
+    st.markdown("#### 접속 기록 &nbsp; <small>(2026-11-23 부터)</small>", unsafe_allow_html=True)
+    alog = access_log.load_log() if CURRENT_USER.get("관리자") else access_log.load_log().iloc[0:0]
+    if not CURRENT_USER.get("관리자"):
+        st.caption("접속 기록은 관리자만 볼 수 있습니다(관리자 메뉴).")
+    elif alog.empty:
+        st.caption("아직 기록이 없습니다.")
+    else:
+        by_ip, by_menu = access_log.summarize(alog)
+        m1, m2, m3 = st.columns(3)
+        m1.metric("접속 IP", f"{by_ip['IP'].nunique():,}")
+        m2.metric("방문(세션)", f"{alog['세션'].nunique():,}")
+        m3.metric("메뉴 조회", f"{len(alog):,}")
+        l1, l2 = st.columns([3, 2])
+        l1.markdown("**IP 별**")
+        l1.dataframe(by_ip, hide_index=True, use_container_width=True)
+        l2.markdown("**메뉴별 조회수**")
+        l2.dataframe(by_menu, hide_index=True, use_container_width=True)
+        with st.expander("최근 기록 200건"):
+            st.dataframe(alog.iloc[::-1].head(200), hide_index=True, use_container_width=True)
+    st.caption(f"기록 파일: `{access_log.LOG_PATH}` (Git 커밋 제외). 방문 = 브라우저 세션 1개 "
+               "(새로고침하면 새 세션). 이 PC 에서 연 접속은 `localhost` 로 적힌다.")
+
 
 # ================================================================ 공통 검증 블록
 def _verification_block():
@@ -2188,7 +2265,7 @@ def _verification_block():
     cc3.metric("최종품질 있는 행", sc.get("최종품질_있음"))
     st.write("**연결상태**", sc.get("연결상태"))
     st.write("**온·습도 출처**", sc.get("온습도출처"),
-             "— MEASURED: G3 기록값, ESTIMATED: 기상청 포항, MISSING: 둘 다 없음")
+             "— 기상청_성형시각: 성형 시각 기상청 포항 값, 기상청_G3채취: 성형검사 채취 시각 값, MISSING: 둘 다 없음")
     if meta["verification"]:
         st.markdown("**통합 Dataset 검증**")
         st.dataframe(pd.DataFrame(meta["verification"], columns=meta["verification_headers"]),
@@ -3523,6 +3600,79 @@ def _cpk(v, lo, hi):
     return None
 
 
+# ================================================================ 관리자 (2026-11-25)
+def render_admin():
+    if not CURRENT_USER.get("관리자"):
+        st.error("관리자만 볼 수 있습니다.")
+        return
+    me = CURRENT_USER["사번"]
+    st.title("관리자")
+    users = auth.load_users()
+    rows = [{"사번": k, "이름": v.get("이름", ""), "부서": v.get("부서", ""), "상태": v.get("상태", ""),
+             "관리자": "Y" if v.get("관리자") else "", "처음": v.get("처음", ""), "마지막": v.get("마지막", ""),
+             "승인자": v.get("승인자", ""), "승인시각": v.get("승인시각", "")} for k, v in users.items()]
+    udf = pd.DataFrame(rows)
+
+    st.markdown("#### 승인 대기")
+    wait = udf[udf["상태"] == auth.STATUS_WAIT] if not udf.empty else udf
+    if wait.empty:
+        st.caption("대기 중인 사람이 없습니다.")
+    for _, r in wait.iterrows():
+        c1, c2, c3 = st.columns([4, 1, 1])
+        c1.write(f"**{r['이름'] or r['사번']}** · {r['부서']} · 사번 {r['사번']} · 처음 {r['처음']}")
+        if c2.button("승인", key=f"ok_{r['사번']}"):
+            auth.set_status(r["사번"], auth.STATUS_OK, me); st.rerun()
+        if c3.button("거절", key=f"no_{r['사번']}"):
+            auth.set_status(r["사번"], auth.STATUS_BLOCK, me); st.rerun()
+
+    st.markdown("#### 사용자")
+    if not udf.empty:
+        st.dataframe(udf.sort_values(["상태", "마지막"], ascending=[True, False]), hide_index=True,
+                     use_container_width=True)
+    a1, a2, a3 = st.columns([2, 2, 2])
+    emp = a1.text_input("사번", key="adm_emp", placeholder="예: 123456")
+    act = a2.selectbox("작업", ["열람 승인", "열람 해제(차단)", "관리자 지정", "관리자 해제"], key="adm_act")
+    if a3.button("적용", key="adm_apply") and emp.strip():
+        e = emp.strip()
+        if e in auth.INITIAL_ADMINS:
+            st.warning("시작 관리자는 바꿀 수 없습니다.")
+        elif act == "열람 승인":
+            (auth.set_status(e, auth.STATUS_OK, me) if e in users else auth.add_user(e, me)); st.rerun()
+        elif act == "열람 해제(차단)":
+            auth.set_status(e, auth.STATUS_BLOCK, me); st.rerun()
+        elif act == "관리자 지정":
+            (None if e in users else auth.add_user(e, me)); auth.set_admin(e, True, me); st.rerun()
+        else:
+            auth.set_admin(e, False, me); st.rerun()
+    st.caption("아직 로그인한 적 없는 사번도 미리 승인할 수 있습니다(이름·부서는 첫 로그인 때 채워집니다). "
+               f"시작 관리자 {', '.join(auth.INITIAL_ADMINS)} 는 바꿀 수 없습니다.")
+
+    st.markdown("#### 접속 기록")
+    alog = access_log.load_log()
+    if alog.empty:
+        st.caption("기록이 없습니다.")
+        return
+    named = alog[alog["사번"] != ""] if "사번" in alog else alog.iloc[0:0]
+    m1, m2, m3 = st.columns(3)
+    m1.metric("로그인한 사람", f"{named['사번'].nunique():,}" if not named.empty else "0")
+    m2.metric("방문(세션)", f"{alog['세션'].nunique():,}")
+    m3.metric("메뉴 조회", f"{len(alog):,}")
+    if not named.empty:
+        by_person = (named.groupby(["사번", "이름", "부서"])
+                     .agg(**{"방문(세션)": ("세션", "nunique"), "메뉴 조회": ("메뉴", "size"),
+                             "IP": ("IP", lambda x: ", ".join(sorted(set(x)))),
+                             "마지막": ("시각", "max")})
+                     .reset_index().sort_values("방문(세션)", ascending=False))
+        st.markdown("**사람별**")
+        st.dataframe(by_person, hide_index=True, use_container_width=True)
+        by_dept = (named.groupby("부서").agg(**{"사람": ("사번", "nunique"), "방문(세션)": ("세션", "nunique")})
+                   .reset_index().sort_values("방문(세션)", ascending=False))
+        st.markdown("**부서별**")
+        st.dataframe(by_dept, hide_index=True, use_container_width=True)
+    with st.expander("최근 기록 300건"):
+        st.dataframe(alog.iloc[::-1].head(300), hide_index=True, use_container_width=True)
+
+
 # ================================================================ 라우터
 PLACEHOLDER = {}
 
@@ -3537,7 +3687,10 @@ RENDERERS = {
     "조건 관리범위": render_process_ranges,
     "모델 성능": render_model_perf,
     "시스템 관리": render_system,
+    "관리자": lambda: render_admin(),
 }
+
+access_log.log_visit(menu, CURRENT_USER if CURRENT_USER.get("사번") else None)
 
 if menu in RENDERERS:
     RENDERERS[menu]()

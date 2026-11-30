@@ -8,6 +8,15 @@ from datetime import datetime
 from pathlib import Path
 
 
+def _platform_text() -> str:
+    """플랫폼 문자열. Windows 에서 platform.platform() 은 WMI 를 부르는데, 이 PC 의 WMI 가 멈추면
+    실행 전체가 시작 직후에 멈춘다(2026-11-25 실측). WMI 를 쓰지 않는 값으로 대신한다."""
+    if sys.platform == "win32":
+        v = sys.getwindowsversion()
+        return f"Windows-{v.major}.{v.minor}.{v.build}"
+    return platform.platform()
+
+
 class RunManifest:
     def __init__(self, run_dir: Path, cfg: dict):
         self.run_dir = Path(run_dir)
@@ -15,7 +24,7 @@ class RunManifest:
         self.data = {
             "run_at": datetime.now().isoformat(timespec="seconds"),
             "python": sys.version.split()[0],
-            "platform": platform.platform(),
+            "platform": _platform_text(),
             "config_path": cfg.get("_config_path"),
             "config": {k: v for k, v in cfg.items() if not k.startswith("_")},
             "sources": {},

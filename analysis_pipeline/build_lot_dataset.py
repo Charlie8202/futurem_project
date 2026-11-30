@@ -2,7 +2,7 @@
 
 - 키: 로트번호 + 제품 + 표준shape (universe = G2·G3·G4 키의 합집합)
 - G1(혼련)은 로트 단위로 합쳐 그 로트의 각 shape 행에 반영
-- 공장 온·습도: G3 기록값(MEASURED) 우선, 없으면 기상청 성형시점 값(ESTIMATED)
+- 공장 온·습도: 기상청 값만(2026-11-25 사용자 결정). 성형 시각(G2) 기준, 없으면 G3 채취일시 기준. G3·G4 기록값은 쓰지 않는다
 - Traceability 상태 / data_source / 데이터 품질 점수
 - config.period / config.product_filter 적용
 
@@ -114,6 +114,40 @@ def classify_binder(recipe, bmap, product=""):
     if types == {"이액형"}:
         return "이액형"
     return "혼재"
+
+
+from analysis_pipeline.core import lot_specs as core_lot_specs  # noqa: E402
+from analysis_pipeline.material_usage_pipeline import FAMILIES as _MU_FAMILIES, GROUPS as _MU_GROUPS, \
+    INBOUND_ATTRS as _MU_ATTRS, INBOUND_LABEL as _MU_LABEL  # noqa: E402
+
+# 사용자재 로트 산출물에서 Dataset 으로 옮기는 열 (2026-11-25 사용자 승인 (가))
+USAGE_COLS = ([f"원료_{g}_비율" for g in _MU_GROUPS] + ["원료_미분류_비율", "원료_합계비율", "원료_Lot추적_비율", "시험원료_사용"]
+              + [f"원료실투입_{f}_{x}" for f in _MU_FAMILIES
+                 for x in ["연결중량비율"] + [_MU_LABEL[a] for a in _MU_ATTRS]])
+
+
+def usage_by_lot(mu):
+    """material_usage.json 의 lots → {로트: {열: 값}}. 1c 사용자재가 있는 로트만."""
+    if not mu or not mu.get("lot_headers"):
+        return {}
+    h = {n: i for i, n in enumerate(mu["lot_headers"])}
+    return {str(r[h["로트번호"]]): {c: r[h[c]] for c in USAGE_COLS if c in h} for r in mu["lots"]}
+
+
+def binder_by_lot(mu):
+    """material_usage.json 의 binder_lots → {(로트, 제품): 판정 dict}. 없으면 {}.
+
+    바인더유형은 1c 사용자재의 실제 투입 자재로 판정한 값을 먼저 쓰고(2026-11-24 사용자 승인),
+    1c 에 그 로트가 없을 때만 배합코드 매핑으로 판정한다.
+    """
+    if not mu or not mu.get("binder_headers"):
+        return {}
+    h = {n: i for i, n in enumerate(mu["binder_headers"])}
+    out = {}
+    for r in mu["binder_lots"]:
+        out[(str(r[h["로트번호"]]), str(r[h["제품"]]))] = {
+            "kind": r[h["바인더유형_실투입"]], "ratio": r[h["이액형_배치비율"]]}
+    return out
 
 
 def as_dt(v):
@@ -440,6 +474,19 @@ def weather_g1_by_lot(wx):
     return out
 
 
+def weather_g3_by_lot_shape(wx):
+    """G3 채취일시 기준 기상청 값 (성형 시각이 없는 로트의 대체 시각, 2026-11-25)."""
+    if "g3_weather_headers" not in wx:
+        return {}
+    h = idx(wx["g3_weather_headers"])
+    out = {}
+    for row in wx["g3_weather"]:
+        key = (row[h["로트번호"]], row[h["제품"]], row[h["표준shape"]])
+        out[key] = {"기온_평균": row[h["temp_평균"]], "습도_평균": row[h["humidity_평균"]],
+                    "매칭채취수": row[h["매칭채취수"]]}
+    return out
+
+
 def weather_g2_by_lot_shape(wx):
     h = idx(wx["g2_weather_headers"])
     out = {}
@@ -522,7 +569,7 @@ def quality_scores(row_get, links_count, has):
 # ---------------------------------------------------------------------------
 
 DATASET_HEADERS = [
-    "로트번호", "제품", "통계제외", "공장", "성형기", "표준shape", "재질", "배합", "바인더유형",
+    "로트번호", "제품", "통계제외", "공장", "성형기", "표준shape", "재질", "배합", "바인더유형", "바인더유형_근거", "이액형_배치비율",
     "G1연결", "G2연결", "G3연결", "G4연결", "연결그룹수", "연결상태", "4그룹완비",
     "데이터품질점수", "품질_Traceability", "품질_Completeness", "품질_Consistency", "품질_Timeliness",
     # 혼련
@@ -548,7 +595,6 @@ DATASET_HEADERS = [
     "제품화학_유효행수", "제품_MgO_평균", "제품_TC_평균", "제품_Al2O3_평균",
     "제품_SiO2_평균", "제품_CaO_평균", "제품_Fe2O3_평균",
     # 환경
-    "공장온도_측정_평균", "공장습도_측정_평균", "공장온도_측정행수",
     "성형_기온_평균", "성형_기온_범위", "성형_습도_평균", "성형_습도_범위", "성형_강수_평균", "성형_이슬점_평균",
     "혼련_기온_평균", "혼련_습도_평균",
     "공장온도_종합", "공장습도_종합", "온습도_출처",
@@ -565,6 +611,10 @@ DATASET_HEADERS = [
     "원료_MgO_가중", "원료_SiO2_가중", "원료_CaO_가중", "원료_Fe2O3_가중",
     "원료_Al2O3_가중", "원료_IgLoss_가중",
     "원료_부피비중_가중", "원료_기공율_가중", "원료_흡수율_가중",
+    # 혼련 사용자재(1c) 원료 투입 비율 · 실투입 원료 물성 (2026-11-25 사용자 승인 — 1c 있는 로트만)
+    *USAGE_COLS,
+    # 적용 규격 · 판정 (2026-11-30 사용자 승인 — 제품검사 항목은 MES 규격 행, 소지비중·입도는 quality_specs)
+    *core_lot_specs.spec_columns(),
     # 건조로 온도 — 성형종료 기준 [t, t+24h] 창, 6개 존 + 피크 + 전체
     "건조로연결", "건조로_투입기준", "건조로_창시간수",
     "건조로_TI01_평균", "건조로_TI02_평균", "건조로_TI03_평균",
@@ -575,7 +625,7 @@ DATASET_HEADERS = [
 ]
 
 
-def build(cfg, g1, g2, g3, g4, wx, kp=None, mc=None, dr=None):
+def build(cfg, g1, g2, g3, g4, wx, kp=None, mc=None, dr=None, mu=None, pi=None, spec_doc=None):
     G1 = g1_by_lot(g1)
     G2 = g2_by_lot_shape(g2)
     G3 = g3_by_lot_shape(g3)
@@ -583,6 +633,7 @@ def build(cfg, g1, g2, g3, g4, wx, kp=None, mc=None, dr=None):
     G4C = g4_chem_by_lot_shape(g4)
     W1 = weather_g1_by_lot(wx)
     W2 = weather_g2_by_lot_shape(wx)
+    W3 = weather_g3_by_lot_shape(wx)
     KP = knead_psd_by_lot(kp) if kp else {}
     MC = material_cfmg_by_size(mc) if mc else None
     DR = dry_furnace_by_hour(dr) if dr else None
@@ -590,10 +641,13 @@ def build(cfg, g1, g2, g3, g4, wx, kp=None, mc=None, dr=None):
     # 원본이 B7 1대뿐인데 공장 조건 없이 시각만으로 붙여 B5·B6 로트에 B7 값이 들어갔다.
     DR_PLANTS = dry_furnace_plants(dr) if dr else set()
     BMAP = load_binder_map(cfg)
+    BLOT = binder_by_lot(mu)
+    ULOT = usage_by_lot(mu)
     mat_cache: dict = {}
 
     keys = sorted(set(G2) | set(G3) | set(G4))
     rows = []
+    INSP = core_lot_specs.inspection_specs_by_lot(pi)
     for (lot, product, shape) in keys:
         g1e = G1.get(lot)
         g2e = G2.get((lot, product, shape))
@@ -609,14 +663,17 @@ def build(cfg, g1, g2, g3, g4, wx, kp=None, mc=None, dr=None):
                  "PARTIAL" if links >= 2 else
                  "MINIMAL")
 
-        temp_meas = g3e["공장온도_평균"] if g3e else None
-        hum_meas = g3e["공장습도_평균"] if g3e else None
+        # 공장 온·습도 = 기상청 값만(2026-11-25 사용자 결정). ① 성형 시각(G2) ② 없으면 G3 채취일시.
+        # G3·G4 검사 파일의 온도·습도 기록값은 쓰지 않는다(기록률 G3 20.9% · B7 1% · 이상치 909℃ 등, LOG 54).
+        w3e = W3.get((lot, product, shape))
         temp_est = w2e["기온_평균"] if w2e else None
         hum_est = w2e["습도_평균"] if w2e else None
-        temp_final = temp_meas if temp_meas is not None else temp_est
-        hum_final = hum_meas if hum_meas is not None else hum_est
-        src = ("MEASURED" if temp_meas is not None else
-               "ESTIMATED" if temp_est is not None else "MISSING")
+        if temp_est is not None:
+            temp_final, hum_final, src = temp_est, hum_est, "기상청_성형시각"
+        elif w3e and w3e["기온_평균"] is not None:
+            temp_final, hum_final, src = w3e["기온_평균"], w3e["습도_평균"], "기상청_G3채취"
+        else:
+            temp_final, hum_final, src = None, None, "MISSING"
 
         recipe_val = (g3e["G3배합코드"] if g3e else "") or (g4e["G4배합명"] if g4e else "")
         record = {
@@ -629,7 +686,15 @@ def build(cfg, g1, g2, g3, g4, wx, kp=None, mc=None, dr=None):
             "표준shape": shape,
             "재질": " | ".join(sorted(g2e["재질"])) if g2e else product,
             "배합": recipe_val,
-            "바인더유형": classify_binder(recipe_val, BMAP, product),
+            # 실투입(1c) 판정이 「미상」(바인더 자재 줄 없음)이면 근거가 아니므로 배합 매핑으로 간다
+            "바인더유형": (BLOT[(lot, product)]["kind"]
+                       if BLOT.get((lot, product), {}).get("kind") not in (None, "미상")
+                       else classify_binder(recipe_val, BMAP, product)),
+            "바인더유형_근거": ("실투입(1c)"
+                          if BLOT.get((lot, product), {}).get("kind") not in (None, "미상")
+                          else "배합매핑"),
+            "이액형_배치비율": (BLOT[(lot, product)]["ratio"]
+                         if BLOT.get((lot, product), {}).get("kind") not in (None, "미상") else None),
             "G1연결": "Y" if has_g1 else "N", "G2연결": "Y" if has_g2 else "N",
             "G3연결": "Y" if has_g3 else "N", "G4연결": "Y" if has_g4 else "N",
             "연결그룹수": links, "연결상태": state,
@@ -701,8 +766,6 @@ def build(cfg, g1, g2, g3, g4, wx, kp=None, mc=None, dr=None):
             "제품_SiO2_평균": G4C.get((lot, product, shape), {}).get("제품_SiO2_평균"),
             "제품_CaO_평균": G4C.get((lot, product, shape), {}).get("제품_CaO_평균"),
             "제품_Fe2O3_평균": G4C.get((lot, product, shape), {}).get("제품_Fe2O3_평균"),
-            "공장온도_측정_평균": temp_meas, "공장습도_측정_평균": hum_meas,
-            "공장온도_측정행수": g3e["공장온도_유효행수"] if g3e else None,
             "성형_기온_평균": temp_est, "성형_기온_범위": w2e["기온_범위"] if w2e else None,
             "성형_습도_평균": hum_est, "성형_습도_범위": w2e["습도_범위"] if w2e else None,
             "성형_강수_평균": w2e["강수_평균"] if w2e else None,
@@ -724,6 +787,11 @@ def build(cfg, g1, g2, g3, g4, wx, kp=None, mc=None, dr=None):
             },
             "미수집변수": " | ".join(UNCOLLECTED),
         }
+
+        # 사용자재(1c) 원료 투입 비율 · 실투입 물성 — 로트 단위 값(같은 로트의 shape 들에 같은 값)
+        ue = ULOT.get(lot) or {}
+        for c in USAGE_COLS:
+            record[c] = ue.get(c)
 
         # 원료(CFMG) 대표값 — 혼련 시각(없으면 생산시작·G3채취) 기준 시간창
         if MC is not None:
@@ -768,6 +836,9 @@ def build(cfg, g1, g2, g3, g4, wx, kp=None, mc=None, dr=None):
             record["건조로_피크_평균"] = record["건조로_전체_평균"] = None
 
         record.update(quality_scores(record.get, links, None))
+        # 적용 규격 · 판정 (2026-11-30 — MES 규격 행 일원화, core/lot_specs.py)
+        if spec_doc is not None:
+            core_lot_specs.apply(record, spec_doc, INSP)
         rows.append(record)
     return rows
 
@@ -819,6 +890,9 @@ def main():
     parser.add_argument("--knead-psd-json", help="혼련물 입도 로트 특성 (선택)")
     parser.add_argument("--material-cfmg-json", help="CFMG 원료 로트 성적 (선택)")
     parser.add_argument("--dry-furnace-json", help="건조로 시간별 온도 (선택)")
+    parser.add_argument("--material-usage-json", help="혼련 사용자재 — 바인더유형 실투입 판정 (선택)")
+    parser.add_argument("--product-inspection-json", help="제품검사 시료 단위 — 로트 적용 규격(MES 규격 행) (선택)")
+    parser.add_argument("--specs-json", default="analysis_pipeline/quality_specs.json")
     parser.add_argument("--output-json", required=True)
     args = parser.parse_args()
 
@@ -829,9 +903,12 @@ def main():
     kp = _opt(args.knead_psd_json)
     mc = _opt(args.material_cfmg_json)
     dr = _opt(args.dry_furnace_json)
+    mu = _opt(args.material_usage_json)
+    pi = _opt(args.product_inspection_json)
+    spec_doc = _opt(args.specs_json)
     rows = build(cfg, load_json(args.group1_json), load_json(args.group2_json),
                  load_json(args.group3_json), load_json(args.group4_json),
-                 load_json(args.weather_json), kp, mc, dr)
+                 load_json(args.weather_json), kp, mc, dr, mu, pi, spec_doc)
     kept, dropped = apply_filters(rows, cfg)
 
     state_counts = Counter(r["연결상태"] for r in kept)
@@ -856,13 +933,15 @@ def main():
             ["바인더온도 (1)·(2)", "바인더온도_평균 = 센서 (1)(이름 유지 — 모델·조건 관리범위 근거). 바인더온도2_평균 = 센서 (2), 0℃ 는 계측실패로 평균에서만 제외(원본 보존, 실측 12배치 #4 2025-11-14). 바인더온도12_평균 = 같은 배치에 둘 다 유효할 때만 (1+2)/2 의 로트 평균. #4 혼련기는 2025-10 까지 (1)·(2) 가 다른 값을 재(중앙 40~87 vs 21~39℃) 2025-11 부터 같아진다 — 이상 현상 확인 필요(공장 문의). (1) 고온(>100℃ 50배치)은 상한 미정이라 그대로 둔다"],
             ["혼련 응답변수", "총혼련시간·혼련물온도는 공정 결과(계절·바인더 점도에 좌우). 조절 노브 아님. 조절 가능: 바인더온도"],
             ["성형 제외행", "전체0행(18개 공정값 모두 0, 비가동 샷)과 조정품(재료번호 Pallet No 공백, 로트 전환 치수 조정 후 폐기품)은 수치 통계에서 제외하고 건수를 보존한다. 두 집단은 성격이 다르다 — 0행은 로트 전체에 균일하고 NG 기록 2.2%, 조정품은 96.1%가 로트 선두에 몰리고 NG 기록 77.7%(2026-10-19 사용자 확인)"],
-            ["공장 온·습도", "G3 기록값(MEASURED) 우선, 없으면 기상청 성형시점 값(ESTIMATED), 둘 다 없으면 MISSING"],
+            ["공장 온·습도", "기상청 포항(138) 값만. 성형 시각(G2) 기준(기상청_성형시각), 없으면 G3 채취일시 기준(기상청_G3채취), 둘 다 없으면 MISSING. G3·G4 검사 기록 온·습도는 쓰지 않는다 — 기록률 낮고(G3 20.9% · B7 1%) 이상치 있음(2026-11-25 사용자 결정)"],
             ["연결상태", "COMPLETE=G1·G2·G3·G4 모두, PARTIAL=2~3개, MINIMAL=1개 (혼련입도는 별도 플래그, 연결상태 산정 제외)"],
             ["혼련물 입도", "생산 LotNo 로 로트에 직접 연결 → 각 표준shape 행에 복제. 5개 관리점 평균·표준편차. 일반검사+TEST(검사유형 구분). LotNo 없는 검사는 미연결 보존"],
+            ["적용 규격 · 판정", "규격_<항목>_하한/상한/출처 + 판정_<항목>. 제품검사 항목(부피비중·기공률·압축강도·열간곡강도·MgO·T.C·Al2O3·SiO2) = 그 로트 제품검사 시료의 MES 규격 행(시료끼리 다르면 규격혼재 — 판정 안 함). 규격 행 없는 로트(커밋본 G4 만) = quality_specs(임시). 소지비중·입도 = quality_specs. 판정: 물성 3개 최악값, 그 밖 평균 (2026-11-30 사용자 승인 — 규격 일원화)"],
+            ["원료 투입 비율 · 실투입 물성", "혼련 사용자재(1c) 로트 산출물(material_usage) 그대로. 1c 가 있는 로트만 값이 있다(B7 M-25FR 2023-08~ · B6·B7 전 재질 2026-09~11). 비율 = 배치 총중량 가중 투입 비율(%). 실투입 물성 = 그 로트가 실제로 쓴 원료 Lot 입고 성적의 투입 중량 가중 평균(CFMG·CFMR·CFMH 별, 2026-11-25 사용자 승인)"],
             ["원료(CFMG)", "혼련 시각 t(없으면 생산시작·G3채취) 의 [t-45일, t-0) 창에서 입도별 평균 → Σ(BOM비율×입도평균). 비율 5-3:0.15·3-1:0.30·1-:0.30·M:0.03, 흑연 0.19는 미정규화(합0.78). 대표값은 '배합 기여분'이지 원료 순도 아님(예: MgO≈76). 창은 원료 Lot No 실연결 13,321건의 실측 시간차(중앙 16.0일·P95 44.7일)에 맞춤 — 구 창 [t-90,t-30) 적중률은 10.3% 였다"],
             ["건조로 온도", "건조로 원본 설비명의 공장(현재 B7 1대)과 로트 공장이 같을 때만 연결 — 다른 공장은 '타공장(미수집)', 공장 공백은 '공장미상' 으로 값 없음(2026-11-17). 로트+shape 의 [생산종료(없으면 G3최초채취), +24h] 창에서 존별 평균 6개(TI-01~06) + 피크(존 평균 최댓값) + 전체평균. 연속(터널)식이라 여러 로트가 시각 공유. 불소성 제품이라 소성 공정 없음 — 건조가 성형 후 유일한 열처리"],
             ["제품 화학성분", "G4 성분 블록의 로트+shape 평균. 실측 있는 6개(MgO·T.C·Al2O3·SiO2·CaO·Fe2O3)만. 규격(MgO≥68.8·T.C≥16.2·Al2O3 3~9·SiO2≤1.2)은 quality_specs.json 참조. 계획 배합 대비 실제 원료 투입 오차 점검용"],
-            ["바인더유형", "배합코드를 1_혼련_배합_바인더.xlsx(정적 매핑)로 분류: 일액형(액상 1종)·이액형(액상+파우더)·혼재(배합 결합이 두 유형 걸침)·미상(배합 공란)·미매핑. 별칭 96→9(입력 오타). 배합 필드는 원본대로 보존"],
+            ["바인더유형", "① 혼련 사용자재(1c)에 그 로트가 있으면 실제 투입 자재로 판정: TKRM-328 만 → 일액형 · TPN_L/TPN_P 만 → 이액형 · 둘 다 → 혼재(바인더유형_근거 = 실투입(1c), 이액형_배치비율 = 채택 배치 중 이액형 바인더가 든 배치 비율). ② 1c 에 없거나 바인더 자재가 없으면 배합코드를 1_혼련_배합_바인더.xlsx(정적 매핑)로 분류(바인더유형_근거 = 배합매핑): 일액형·이액형·혼재(배합 결합이 두 유형 걸침)·미상(배합 공란)·미매핑. 별칭 96→9(입력 오타). 배합 필드는 원본대로 보존 (2026-11-24 사용자 승인)"],
             ["데이터품질점수", "Traceability·Completeness·Consistency·Timeliness 4축 평균(0~100)"],
             ["Traceability", "연결된 그룹 수 / 4"],
             ["Completeness", "핵심 10개 지표 중 값이 있는 비율"],
@@ -885,6 +964,7 @@ def main():
             "건조로_연결": sum(1 for r in kept if r["건조로연결"] == "Y"),
             "제품화학_있음": sum(1 for r in kept if r["제품_MgO_평균"] is not None),
             "바인더유형": dict(Counter(r["바인더유형"] for r in kept)),
+            "바인더유형_근거": dict(Counter(r["바인더유형_근거"] for r in kept)),
         },
     }
     output = Path(args.output_json)

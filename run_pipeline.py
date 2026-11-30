@@ -83,7 +83,9 @@ def main():
     # 바이트가 같으므로 커밋본을 outputs/_source_snapshot/ 에 풀어 그것을 읽는다.
     # 하위 단계는 환경변수를 물려받아 core.config.source_files() 가 스냅숏을 본다.
     source_keys = ("group1", "group2", "group3", "group4", "weather",
-                   "knead_psd", "material_cfmg", "material_usage", "dry_furnace", "binder_type")
+                   "knead_psd", "material_cfmg", "material_inbound", "material_usage", "dry_furnace", "binder_type",
+                   # 분석에는 쓰지 않고 해시 확인 · 회귀 대조에만 두는 기준 원본(2026-11-25 — G3 를 All 로 바꾼 뒤의 커밋본)
+                   "reference")
     work_files = []
     for key in source_keys:
         if key in cfg["sources"]:
@@ -91,12 +93,77 @@ def main():
     rel = sorted({p.relative_to(project).as_posix() for p in work_files})
     snap_root, origin = core_snapshot.build_snapshot(project, rel)
     os.environ["FUTUREM_SOURCE_ROOT"] = str(snap_root)
+    # 후공정 검사: 커밋본(2026-08 이전 기준 원본)에 있는 시료는 All 사본에서 뺀다(2026-11-25 사용자 결정)
+    g4_files = core_config.source_files(cfg, "group4") if "group4" in cfg["sources"] else []
+    g4_all_files = [p for p in g4_files if "_All_" in p.name]
+    g2_files = core_config.source_files(cfg, "group2") if "group2" in cfg["sources"] else []
+    g2_all_files = [p for p in g2_files if "_All_" in p.name]
+    if g2_all_files:
+        from analysis_pipeline.core import g2_all as core_g2_all
+        dedup2 = core_g2_all.drop_committed(g2_all_files, [p for p in g2_files if "_All_" not in p.name])
+        tot2 = [sum(v[i] for v in dedup2.values()) for i in range(3)]
+        fill = Counter()
+        for k, v in core_snapshot.transform_counts.items():
+            if "_All_" in k and k.startswith("2_"):
+                fill.update(v)
+        print(f"  성형 All: 타 {tot2[0]:,} 중 커밋본과 겹침 {tot2[1]:,} 뺌 → {tot2[2]:,} 더함 · "
+              f"MES 충진비율 = 계산 충진비율 일치 {fill['MES충진비율_일치']:,} · 불일치 {fill['MES충진비율_불일치']:,} · "
+              f"비교불가(성형치수 0 이하) {fill['성형치수0이하_비교불가']:,}")
+        man.data["g2_all_dedup"] = {"타": tot2[0], "커밋본과_겹쳐_뺌": tot2[1], "더함": tot2[2],
+                                    "MES충진비율_검증": dict(fill)}
+        if fill["MES충진비율_불일치"]:
+            man.step("g2-fill-ratio-check", "FAIL", f"MES 충진비율 불일치 {fill['MES충진비율_불일치']}")
+            man.save()
+            raise SystemExit(2)
+        man.step("g2-fill-ratio-check", "PASS",
+                 f"MES 「충진깊이/성형치수」 = 충진깊이÷성형치수 {fill['MES충진비율_일치']:,}타 일치 · 비교불가 {fill['성형치수0이하_비교불가']:,}")
+    # 혼련 조건(G1) 2026-09~ : 1c All 의 배치 머리행을 G1 양식으로 옮긴 사본을 스냅숏 안에 만든다(2026-11-25 사용자 결정 (나) — B7 만)
+    if cfg.get("knead_from_usage"):
+        from analysis_pipeline.core import knead_from_usage as core_kfu
+        import openpyxl
+        derived = snap_root / "_derived"
+        derived.mkdir(parents=True, exist_ok=True)
+        kcount = Counter()
+        prefixes = cfg.get("knead_condition_equipment") or ["B7"]
+        for src in sorted({q for pat in cfg["knead_from_usage"] for q in snap_root.glob(pat)}):
+            wb = openpyxl.load_workbook(src, read_only=True, data_only=True)
+            rows = [list(r) for r in wb.active.iter_rows(values_only=True)]
+            wb.close()
+            g1_rows, c = core_kfu.to_g1_rows(rows, prefixes)
+            kcount.update(c)
+            if c["배치"]:
+                out = openpyxl.Workbook(write_only=True)
+                ws = out.create_sheet("Sheet1")
+                for r in g1_rows:
+                    ws.append(r)
+                out.save(derived / ("1_혼련_from1c_" + src.name))
+        print(f"  혼련 조건(1c 머리행 → G1 양식): 배치 {kcount['배치']:,} · 대상외 설비 배치 {kcount['배치_대상외설비']:,} "
+              f"(대상 {', '.join(prefixes)}) · 자재행 {kcount['자재행']:,}")
+        man.data["knead_from_usage"] = {"대상설비": prefixes, **dict(kcount)}
+    if g4_all_files:
+        from analysis_pipeline.core import g4_all as core_g4_all
+        g4_base = [p for p in g4_files if "_All_" not in p.name]
+        dedup = core_g4_all.drop_committed(g4_all_files, g4_base)
+        tot = [sum(v[i] for v in dedup.values()) for i in range(3)]
+        print(f"  후공정 검사 All: 시료 {tot[0]:,} 중 커밋본과 겹침 {tot[1]:,} 뺌 → {tot[2]:,} 더함")
+        man.data["g4_all_dedup"] = {"시료": tot[0], "커밋본과_겹쳐_뺌": tot[1], "더함": tot[2],
+                                    "양식변환": dict(sorted(core_snapshot.transform_counts.items()))}
     counts = Counter(origin.values())
     print("=== 원본 스냅숏 (git 커밋본) ===")
     print("  " + " · ".join(f"{k} {v}" for k, v in sorted(counts.items())))
     for name, src in sorted(origin.items()):
         if src != "커밋본":
             print(f"  {src}: {name}")
+    if core_snapshot.cell_hashes:
+        # 미커밋 DRM 원본은 파일 바이트가 DRM 재적용마다 바뀌므로 셀 값 해시로 기록한다.
+        man.data["drm_extract_cell_hashes"] = dict(sorted(core_snapshot.cell_hashes.items()))
+    bad_origin = [n for n, src in origin.items() if "추출본 없음" in src or "추출본 오래됨" in src]
+    if bad_origin:
+        man.step("source-snapshot", "FAIL", "DRM 원본 추출본 없음/오래됨: " + ", ".join(bad_origin))
+        man.save()
+        print("\n중단: 미커밋 DRM 원본의 추출본이 없거나 원본보다 오래됐습니다. 다시 추출:")
+        print("  powershell -File analysis_pipeline/drm_extract.ps1 -ListFile <목록> -OutDir outputs/_drm_extract")
+        raise SystemExit(2)
     man.step("source-snapshot", "PASS", " · ".join(f"{k} {v}" for k, v in sorted(counts.items())))
 
     # 0. 원본 해시 확인 -----------------------------------------------------
@@ -283,6 +350,15 @@ def main():
     else:
         man.step("dry-furnace-aggregate", "SKIP", "config.sources.dry_furnace 대상 파일 없음")
 
+    # 4-b. 제품검사 시료 단위 + 규격 이력 (2026-11-30 사용자 승인) — 로트 미연결 시료까지 모든 제품검사 결과.
+    # 규격은 시료마다 MES 규격 행(검사 All). 규격 행이 없는 커밋본 시료만 quality_specs(임시).
+    pi_json = run_dir / "product_inspection" / "product_inspection.json"
+    r = run([PY, "-m", "analysis_pipeline.product_inspection_pipeline", "--config", args.config,
+             "--output-json", str(pi_json)], "제품검사 시료 단위 + 규격 이력")
+    man.step("product-inspection", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+    if r.returncode != 0:
+        man.save(); raise SystemExit(1)
+
     # 5. 통합 Dataset --------------------------------------------------------
     dataset_json = run_dir / "dataset" / "analysis_dataset.json"
     (run_dir / "dataset").mkdir(exist_ok=True)
@@ -297,6 +373,11 @@ def main():
             build_cmd += ["--material-cfmg-json", str(mc_json)]
         if dr_json.exists():
             build_cmd += ["--dry-furnace-json", str(dr_json)]
+        if mu_json.exists():
+            build_cmd += ["--material-usage-json", str(mu_json)]
+        if pi_json.exists():
+            # 로트 적용 규격 · 판정(MES 규격 행 일원화, 2026-11-30)
+            build_cmd += ["--product-inspection-json", str(pi_json)]
         r = run(build_cmd, "통합 Dataset 생성 (로트+표준shape)")
         man.step("dataset-build", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
         if r.returncode != 0:
@@ -353,6 +434,7 @@ def main():
     man.step("sample-link", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
     if r.returncode != 0:
         man.save(); raise SystemExit(1)
+
 
     # 5b. 예측 모델 -------------------------------------------------------
     model_json = run_dir / "models" / "model_results.json"

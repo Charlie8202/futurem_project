@@ -147,11 +147,26 @@ def compare(actual_rows, expected_rows, key_len, label):
     return True, f"{label}: {len(a)}개 키의 모든 값 일치"
 
 
+def _in_range(by_hour, when) -> bool:
+    """기상 자료 기간 안의 시각인가 — 기간 밖(자료 수령 전) 미매칭은 오류가 아니다."""
+    if not by_hour:
+        return False
+    if "_range" not in _RANGE_CACHE:
+        ts = sorted(by_hour)
+        _RANGE_CACHE["_range"] = (ts[0], ts[-1])
+    lo, hi = _RANGE_CACHE["_range"]
+    return lo <= when.replace(minute=0, second=0, microsecond=0) <= hi
+
+
+_RANGE_CACHE: dict = {}
+
+
 def recompute_group1(cfg, by_hour):
     schema = core_config.load_schema("group1")
     tables = core_sources.load_source(core_config.source_files(cfg, "group1"), schema, log=lambda m: None)
     groups = defaultdict(list)
     matched = miss_time = miss_hour = rows = 0
+    miss_in_range = [0]
     for table in tables:
         cl, ce, cs = table.index("lot"), table.index("equipment"), table.index("start")
         for _er, row in table.iter_rows():
@@ -166,6 +181,8 @@ def recompute_group1(cfg, by_hour):
             wx = by_hour.get(when.replace(minute=0, second=0, microsecond=0))
             if wx is None:
                 miss_hour += 1
+                if _in_range(by_hour, when):
+                    miss_in_range[0] += 1
                 continue
             matched += 1
             for t in toks:
@@ -174,7 +191,8 @@ def recompute_group1(cfg, by_hour):
     for (lot, eq), recs in sorted(groups.items()):
         a = agg(recs)
         out.append([lot, eq, len(recs)] + [a[k] for k in AGG_KEYS])
-    return out, {"rows": rows, "matched": matched, "miss_time": miss_time, "miss_hour": miss_hour}
+    return out, {"rows": rows, "matched": matched, "miss_time": miss_time, "miss_hour": miss_hour,
+                 "miss_in_range": miss_in_range[0]}
 
 
 def recompute_group2(cfg, by_hour, shape_by_code, product_by_code=None):
@@ -183,6 +201,7 @@ def recompute_group2(cfg, by_hour, shape_by_code, product_by_code=None):
     product_by_code = product_by_code or {}
     groups = defaultdict(list)
     matched = miss_time = miss_hour = rows = 0
+    miss_in_range = [0]
     for table in tables:
         cl, ce, cc, ct = (table.index("lot"), table.index("equipment"),
                           table.index("code"), table.index("time"))
@@ -198,6 +217,8 @@ def recompute_group2(cfg, by_hour, shape_by_code, product_by_code=None):
             wx = by_hour.get(when.replace(minute=0, second=0, microsecond=0))
             if wx is None:
                 miss_hour += 1
+                if _in_range(by_hour, when):
+                    miss_in_range[0] += 1
                 continue
             matched += 1
             code = norm(row[cc])
@@ -207,7 +228,51 @@ def recompute_group2(cfg, by_hour, shape_by_code, product_by_code=None):
     for (lot, eq, prod, shp), recs in sorted(groups.items()):
         a = agg(recs)
         out.append([lot, eq, prod, shp, len(recs)] + [a[k] for k in AGG_KEYS])
-    return out, {"rows": rows, "matched": matched, "miss_time": miss_time, "miss_hour": miss_hour}
+    return out, {"rows": rows, "matched": matched, "miss_time": miss_time, "miss_hour": miss_hour,
+                 "miss_in_range": miss_in_range[0]}
+
+
+def recompute_group3(cfg, by_hour):
+    """G3 채취일시 기준 기상 집계 독립 재계산. 자재코드는 마지막 '_' 로 직접 나눈다(본체 core_products 를 쓰지 않는다)."""
+    import re as _re
+    lot_pat = _re.compile(r"^\d{6}P\d{4}$")
+    known = set((cfg.get("products") or {}).keys())
+    schema = core_config.load_schema("group3")
+    tables = core_sources.load_source(core_config.source_files(cfg, "group3"), schema, log=lambda m: None)
+    groups = defaultdict(list)
+    matched = miss_time = miss_hour = rows = 0
+    miss_in_range = [0]
+    for table in tables:
+        cl, cm, ct = table.index("lot"), table.index("material"), table.index("sample_time")
+        for _er, row in table.iter_rows():
+            lot = norm(row[cl])
+            if not lot_pat.fullmatch(lot):
+                continue
+            code = norm(row[cm])
+            if "_" not in code:
+                continue
+            prod, shp = code.rsplit("_", 1)
+            if prod not in known or not shp:
+                continue
+            rows += 1
+            when = to_dt(row[ct])
+            if when is None:
+                miss_time += 1
+                continue
+            wx = by_hour.get(when.replace(minute=0, second=0, microsecond=0))
+            if wx is None:
+                miss_hour += 1
+                if _in_range(by_hour, when):
+                    miss_in_range[0] += 1
+                continue
+            matched += 1
+            groups[(lot, prod, shp)].append(wx)
+    out = []
+    for (lot, prod, shp), recs in sorted(groups.items()):
+        a = agg(recs)
+        out.append([lot, prod, shp, len(recs)] + [a[k] for k in AGG_KEYS])
+    return out, {"rows": rows, "matched": matched, "miss_time": miss_time, "miss_hour": miss_hour,
+                 "miss_in_range": miss_in_range[0]}
 
 
 def main():
@@ -252,8 +317,9 @@ def main():
     ok, detail = compare(data["g1_weather"], g1_exp, 2, "G1 기상집계")
     checks.append(["Group 1 로트·설비 기상 집계 재현", "PASS" if ok else "FAIL", detail])
     # 시각이 있는 행은 모두 기상 시각에 매칭돼야 한다(miss_hour==0). 시각 공란 행은 원본 데이터 속성.
-    checks.append(["Group 1 매칭율", "PASS" if g1_rep["miss_hour"] == 0 else "FAIL",
-                   f"연결 {g1_rep['rows']}, 매칭 {g1_rep['matched']}, 시각공란 {g1_rep['miss_time']}(원본), 기상없음 {g1_rep['miss_hour']}"])
+    checks.append(["Group 1 매칭율", "PASS" if g1_rep["miss_in_range"] == 0 else "FAIL",
+                   f"연결 {g1_rep['rows']}, 매칭 {g1_rep['matched']}, 시각공란 {g1_rep['miss_time']}(원본), "
+                   f"기상없음 {g1_rep['miss_hour']}(기상 기간 안 {g1_rep['miss_in_range']} · 밖 {g1_rep['miss_hour'] - g1_rep['miss_in_range']})"])
 
     # 4. Group 2 로트·설비·shape 재현
     if shape_by_code:
@@ -264,8 +330,18 @@ def main():
     else:
         g2_rep = recompute_group2(cfg, by_hour, defaultdict(str))[1]
         checks.append(["Group 2 로트·설비·제품·shape 기상 집계 재현", "FAIL", "g2_shape_by_code 없음"])
-    checks.append(["Group 2 매칭율", "PASS" if g2_rep["miss_hour"] == 0 else "FAIL",
-                   f"연결 {g2_rep['rows']}, 매칭 {g2_rep['matched']}, 시각공란 {g2_rep['miss_time']}(원본), 기상없음 {g2_rep['miss_hour']}"])
+    checks.append(["Group 2 매칭율", "PASS" if g2_rep["miss_in_range"] == 0 else "FAIL",
+                   f"연결 {g2_rep['rows']}, 매칭 {g2_rep['matched']}, 시각공란 {g2_rep['miss_time']}(원본), "
+                   f"기상없음 {g2_rep['miss_hour']}(기상 기간 안 {g2_rep['miss_in_range']} · 밖 {g2_rep['miss_hour'] - g2_rep['miss_in_range']})"])
+
+    # 5. Group 3 채취일시 기준 기상 집계(성형 시각이 없는 로트의 대체 시각, 2026-11-25)
+    if "g3_weather" in data:
+        g3_exp, g3_rep = recompute_group3(cfg, by_hour)
+        ok, detail = compare(data["g3_weather"], g3_exp, 3, "G3 기상집계")
+        checks.append(["Group 3 채취일시 기상 집계 재현", "PASS" if ok else "FAIL", detail])
+        checks.append(["Group 3 매칭율", "PASS" if g3_rep["miss_in_range"] == 0 else "FAIL",
+                       f"연결 {g3_rep['rows']}, 매칭 {g3_rep['matched']}, 시각공란 {g3_rep['miss_time']}(원본), "
+                       f"기상없음 {g3_rep['miss_hour']}(기상 기간 안 {g3_rep['miss_in_range']} · 밖 {g3_rep['miss_hour'] - g3_rep['miss_in_range']})"])
 
     overall = all(c[1] in ("PASS", "SKIP") for c in checks)
     checks.append(["종합", "PASS" if overall else "FAIL",

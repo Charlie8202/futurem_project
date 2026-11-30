@@ -2,25 +2,432 @@
   "project_dir": "C:/Users/POSCOFUTUREM/Documents/GitHub/futurem_project",
   "output_root": "outputs",
   "weather_station": "138",
+  "_sources_note": "sources = 분석에 쓰는 원본. 커밋본 원본은 파일 이름으로 고정, 2026-11 새 MES 다운로드(DRM · outputs/_drm_extract 추출본)는 승인 후 여기로 옮긴다(1단계: group4·group2·group3·material_usage·dry_furnace·weather). reference = 분석에 쓰지 않고 해시 확인·회귀 대조에만 두는 커밋본(G3 를 All 로 바꾼 뒤의 기존 G3). sources_new = 아직 승인 전(2단계).",
   "sources": {
-    "group1": "1_혼련_B*.xlsx",
-    "group2": "2_성형_B*.xlsx",
-    "group3": "3_성형_B*.xlsx",
-    "group4": "4_검사_B7_[MY]*-*.xlsx",
-    "weather": "*_weather_data.csv",
-    "knead_psd": "1b_혼련_입도*.xlsx",
-    "material_cfmg": "0_원료_CFMG.xlsx",
-    "material_usage": "1c_혼련_사용자재_*.xlsx",
-    "dry_furnace": "3b_건조_로온도.xlsx",
-    "binder_type": "1_혼련_배합_바인더*.xlsx"
+    "group1": [
+      "1_혼련_B7 1호.xlsx",
+      "1_혼련_B7 2호.xlsx",
+      "1_혼련_B7 3호.xlsx",
+      "1_혼련_B7 4호.xlsx",
+      "1_혼련_B7_2호_MY-H53.xlsx",
+      "1_혼련_B7_3호_MY-H53.xlsx",
+      "_derived/1_혼련_from1c_*.xlsx"
+    ],
+    "group2": [
+      "2_성형_B7_모니터링.xlsx",
+      "2_성형_B7_모니터링_MY-H53.xlsx",
+      "2_성형_B7_모니터링_?호_All_*.xlsx"
+    ],
+    "group3": [
+      "3_성형_B7_검사실적_All_*.xlsx"
+    ],
+    "group4": [
+      "4_검사_B7_M-25FR.xlsx",
+      "4_검사_B7_MY-H53.xlsx",
+      "4_검사_B7_All_*.xlsx"
+    ],
+    "weather": [
+      "202308-202406_weather_data.csv",
+      "202407-12_weather_data.csv",
+      "202501-06_weather_data.csv",
+      "202507-12_weather_data.csv",
+      "202601-08_weather_data.csv",
+      "202609-11_weather_data.csv"
+    ],
+    "knead_psd": [
+      "1b_혼련_입도.xlsx",
+      "1b_혼련_입도_MY-H53.xlsx"
+    ],
+    "material_cfmg": [
+      "0_원료_CFMG.xlsx",
+      "0_원료_CFMG_2609-2611.xlsx"
+    ],
+    "material_usage": [
+      "1c_혼련_사용자재_B7_1호_M-25FR_2308-2608.xlsx",
+      "1c_혼련_사용자재_B7_2호_M-25FR_2308-2608.xlsx",
+      "1c_혼련_사용자재_B7_3호_M-25FR_2308-2608.xlsx",
+      "1c_혼련_사용자재_B7_4호_M-25FR_2308-2608.xlsx",
+      "1c_혼련_사용자재_B?_?호_All_*.xlsx"
+    ],
+    "dry_furnace": [
+      "3b_건조_로온도.xlsx",
+      "3b_건조_로온도_B7_*.xlsx"
+    ],
+    "binder_type": [
+      "1_혼련_배합_바인더.xlsx",
+      "1_혼련_배합_바인더_MY-H53.xlsx"
+    ],
+    "reference": [
+      "3_성형_B7_검사실적.xlsx",
+      "3_성형_B7_검사실적_MY-H53.xlsx"
+    ],
+    "material_inbound": [
+      "0_원료_CFMG.xlsx",
+      "0_원료_CFMG_2609-2611.xlsx",
+      "0_원료_CFMH_2308-2611.xlsx",
+      "0_원료_CFMR_2308-2611.xlsx"
+    ]
   },
+  "sources_new": {
+    "knead_psd": [
+      "1b_혼련_입도_B67_All_*.xlsx"
+    ]
+  },
+  "_products_note": "products = 분석(통계) 대상. 2026-11-25 사용자 결정: 전 재질 + MY-H53R 포함. 코드 규칙은 새 G3·G4 원본에서 확인 — g34=<재질>_<형상>, psd=M<재질>, knead=M<재질>_2(B7)·_6(B6). g2 배합코드 앞자리는 G2·G3/G4 공통 로트로 대응을 확인한 22종만 둔다(그 밖 재질은 B7 성형 G2 없음). 시험·이상 코드(FTEST·CM-1·MS-10·빈칸)는 재질로 두지 않는다(행 보존, shape없음·로트형식 제외로 집계 — 사용자 결정 (가)). model_products = 예측 모델·조기 경보 학습 대상(고정 — 넓히려면 따로 승인).",
   "products": {
-    "M-25FR": { "g34": "M-25FR", "g2": "F25FR", "psd": "MM-25FR", "knead": "MM-25FR_2" },
-    "MY-H53": { "g34": "MY-H53", "g2": "FYH53", "psd": "MMY-H53", "knead": "MMY-H53_2" }
+    "M-25FR": {
+      "g34": "M-25FR",
+      "g2": "F25FR",
+      "psd": "MM-25FR",
+      "knead": "MM-25FR_2"
+    },
+    "MY-H53": {
+      "g34": "MY-H53",
+      "g2": "FYH53",
+      "psd": "MMY-H53",
+      "knead": "MMY-H53_2"
+    },
+    "MY-H53R": {
+      "g34": "MY-H53R",
+      "psd": "MMY-H53R"
+    },
+    "MY-G10R": {
+      "g34": "MY-G10R",
+      "g2": "FG10R",
+      "psd": "MMY-G10R",
+      "knead": "MMY-G10R_2"
+    },
+    "MY-G3": {
+      "g34": "MY-G3",
+      "g2": "FYG3",
+      "psd": "MMY-G3",
+      "knead": "MMY-G3_2"
+    },
+    "M-25F": {
+      "g34": "M-25F",
+      "g2": "FM25F",
+      "psd": "MM-25F",
+      "knead": "MM-25F_2"
+    },
+    "MY-H54": {
+      "g34": "MY-H54",
+      "g2": "FYH54",
+      "psd": "MMY-H54",
+      "knead": "MMY-H54_2"
+    },
+    "MY-H51": {
+      "g34": "MY-H51",
+      "g2": "FYH51",
+      "psd": "MMY-H51",
+      "knead": "MMY-H51_2"
+    },
+    "MY-G8": {
+      "g34": "MY-G8",
+      "g2": "FYG8",
+      "psd": "MMY-G8",
+      "knead": "MMY-G8_2"
+    },
+    "M-25G": {
+      "g34": "M-25G",
+      "g2": "FM25G",
+      "psd": "MM-25G",
+      "knead": "MM-25G_2"
+    },
+    "MY-H44": {
+      "g34": "MY-H44",
+      "g2": "FYH44",
+      "psd": "MMY-H44",
+      "knead": "MMY-H44_2"
+    },
+    "M-24": {
+      "g34": "M-24",
+      "g2": "FM24",
+      "psd": "MM-24",
+      "knead": "MM-24_2"
+    },
+    "MY-G9": {
+      "g34": "MY-G9",
+      "g2": "FYG9",
+      "psd": "MMY-G9",
+      "knead": "MMY-G9_2"
+    },
+    "MY-H3": {
+      "g34": "MY-H3",
+      "g2": "FYH3",
+      "psd": "MMY-H3",
+      "knead": "MMY-H3_2"
+    },
+    "MY-H31": {
+      "g34": "MY-H31",
+      "g2": "FYH31",
+      "psd": "MMY-H31",
+      "knead": "MMY-H31_2"
+    },
+    "M-25R": {
+      "g34": "M-25R",
+      "g2": "FM25R",
+      "psd": "MM-25R",
+      "knead": "MM-25R_2"
+    },
+    "MY-G6": {
+      "g34": "MY-G6",
+      "g2": "FYG6",
+      "psd": "MMY-G6",
+      "knead": "MMY-G6_2"
+    },
+    "M-26F": {
+      "g34": "M-26F",
+      "g2": "FM26F",
+      "psd": "MM-26F",
+      "knead": "MM-26F_2"
+    },
+    "MY-G7": {
+      "g34": "MY-G7",
+      "g2": "FYG7",
+      "psd": "MMY-G7",
+      "knead": "MMY-G7_2"
+    },
+    "M-25J": {
+      "g34": "M-25J",
+      "g2": "FM25J",
+      "psd": "MM-25J",
+      "knead": "MM-25J_2"
+    },
+    "MY-G3C": {
+      "g34": "MY-G3C",
+      "psd": "MMY-G3C",
+      "knead": "MMY-G3C_2"
+    },
+    "MY-G10": {
+      "g34": "MY-G10",
+      "g2": "FYG10",
+      "psd": "MMY-G10",
+      "knead": "MMY-G10_2"
+    },
+    "M-26R": {
+      "g34": "M-26R",
+      "psd": "MM-26R",
+      "knead": "MM-26R_2"
+    },
+    "MY-H40": {
+      "g34": "MY-H40",
+      "psd": "MMY-H40",
+      "knead": "MMY-H40_2"
+    },
+    "MY-H29": {
+      "g34": "MY-H29",
+      "psd": "MMY-H29",
+      "knead": "MMY-H29_2"
+    },
+    "RDB-63FL": {
+      "g34": "RDB-63FL",
+      "psd": "MRDB-63FL",
+      "knead": "MRDB-63FL_2"
+    },
+    "DBH-F2T": {
+      "g34": "DBH-F2T",
+      "psd": "MDBH-F2T",
+      "knead": "MDBH-F2T_2"
+    },
+    "RDB-71C": {
+      "g34": "RDB-71C",
+      "psd": "MRDB-71C",
+      "knead": "MRDB-71C_2"
+    },
+    "M-21": {
+      "g34": "M-21",
+      "psd": "MM-21",
+      "knead": "MM-21_2"
+    },
+    "MY-H52": {
+      "g34": "MY-H52",
+      "psd": "MMY-H52",
+      "knead": "MMY-H52_2"
+    },
+    "M-25K": {
+      "g34": "M-25K",
+      "psd": "MM-25K",
+      "knead": "MM-25K_2"
+    },
+    "M-26G": {
+      "g34": "M-26G",
+      "psd": "MM-26G",
+      "knead": "MM-26G_2"
+    },
+    "SHM-2": {
+      "g34": "SHM-2",
+      "psd": "MSHM-2",
+      "knead": "MSHM-2_2"
+    },
+    "NDB-65A": {
+      "g34": "NDB-65A",
+      "psd": "MNDB-65A",
+      "knead": "MNDB-65A_2"
+    },
+    "DB-10": {
+      "g34": "DB-10",
+      "psd": "MDB-10",
+      "knead": "MDB-10_2"
+    },
+    "MY-G3A": {
+      "g34": "MY-G3A",
+      "psd": "MMY-G3A",
+      "knead": "MMY-G3A_2"
+    },
+    "MY-G3B": {
+      "g34": "MY-G3B",
+      "g2": "FYG3B",
+      "psd": "MMY-G3B",
+      "knead": "MMY-G3B_2"
+    },
+    "RDB-75C": {
+      "g34": "RDB-75C",
+      "psd": "MRDB-75C",
+      "knead": "MRDB-75C_2"
+    },
+    "DB-8": {
+      "g34": "DB-8",
+      "psd": "MDB-8",
+      "knead": "MDB-8_2"
+    },
+    "MY-H33": {
+      "g34": "MY-H33",
+      "psd": "MMY-H33",
+      "knead": "MMY-H33_2"
+    },
+    "SRB-6": {
+      "g34": "SRB-6",
+      "psd": "MSRB-6",
+      "knead": "MSRB-6_2"
+    },
+    "MY-H14": {
+      "g34": "MY-H14",
+      "psd": "MMY-H14",
+      "knead": "MMY-H14_2"
+    },
+    "M-25SB": {
+      "g34": "M-25SB",
+      "g2": "FM25SB",
+      "psd": "MM-25SB",
+      "knead": "MM-25SB_2"
+    },
+    "DBH-4-2": {
+      "g34": "DBH-4-2",
+      "psd": "MDBH-4-2",
+      "knead": "MDBH-4-2_2"
+    },
+    "M-24B": {
+      "g34": "M-24B",
+      "g2": "FM24B",
+      "psd": "MM-24B",
+      "knead": "MM-24B_2"
+    },
+    "M-27SB": {
+      "g34": "M-27SB",
+      "psd": "MM-27SB",
+      "knead": "MM-27SB_2"
+    },
+    "M-25": {
+      "g34": "M-25",
+      "psd": "MM-25",
+      "knead": "MM-25_2"
+    },
+    "MY-G9N": {
+      "g34": "MY-G9N",
+      "psd": "MMY-G9N",
+      "knead": "MMY-G9N_2"
+    },
+    "SRB-6C": {
+      "g34": "SRB-6C",
+      "psd": "MSRB-6C",
+      "knead": "MSRB-6C_2"
+    },
+    "SRB-71C": {
+      "g34": "SRB-71C",
+      "psd": "MSRB-71C",
+      "knead": "MSRB-71C_2"
+    },
+    "M-25BL": {
+      "g34": "M-25BL",
+      "psd": "MM-25BL",
+      "knead": "MM-25BL_2"
+    },
+    "M-26GL": {
+      "g34": "M-26GL",
+      "psd": "MM-26GL",
+      "knead": "MM-26GL_2"
+    },
+    "M-25P": {
+      "g34": "M-25P",
+      "psd": "MM-25P",
+      "knead": "MM-25P_2"
+    },
+    "M-25FS": {
+      "g34": "M-25FS",
+      "psd": "MM-25FS",
+      "knead": "MM-25FS_2"
+    },
+    "MN-S1": {
+      "g34": "MN-S1",
+      "psd": "MMN-S1",
+      "knead": "MMN-S1_2"
+    },
+    "DBH-4-2L": {
+      "g34": "DBH-4-2L",
+      "psd": "MDBH-4-2L",
+      "knead": "MDBH-4-2L_2"
+    },
+    "RDB-55C": {
+      "g34": "RDB-55C",
+      "psd": "MRDB-55C",
+      "knead": "MRDB-55C_2"
+    },
+    "MY-G6LD": {
+      "g34": "MY-G6LD",
+      "psd": "MMY-G6LD",
+      "knead": "MMY-G6LD_2"
+    },
+    "MY-H39": {
+      "g34": "MY-H39",
+      "psd": "MMY-H39",
+      "knead": "MMY-H39_2"
+    },
+    "DB-7": {
+      "g34": "DB-7",
+      "psd": "MDB-7",
+      "knead": "MDB-7_2"
+    },
+    "DBE-1": {
+      "g34": "DBE-1",
+      "psd": "MDBE-1",
+      "knead": "MDBE-1_2"
+    },
+    "NDB-8": {
+      "g34": "NDB-8",
+      "psd": "MNDB-8",
+      "knead": "MNDB-8_2"
+    },
+    "MAC-7": {
+      "g34": "MAC-7",
+      "psd": "MMAC-7",
+      "knead": "MMAC-7_2"
+    },
+    "M-26S": {
+      "g34": "M-26S",
+      "psd": "MM-26S",
+      "knead": "MM-26S_2"
+    },
+    "MY-H56": {
+      "g34": "MY-H56",
+      "psd": "MMY-H56",
+      "knead": "MMY-H56_2"
+    }
   },
-  "excluded_products": {
-    "MY-H53R": { "g34": "MY-H53R", "psd": "MMY-H53R" }
-  },
+  "excluded_products": {},
+  "model_products": [
+    "M-25FR",
+    "MY-H53"
+  ],
   "period": {
     "start": null,
     "end": null
@@ -31,5 +438,13 @@
     "lots": []
   },
   "dataset_grain": "lot_shape",
-  "source_hashes_file": "SOURCE_HASHES.sha256"
+  "source_hashes_file": "SOURCE_HASHES.sha256",
+  "knead_from_usage": [
+    "1c_혼련_사용자재_B7_?호_All_*.xlsx"
+  ],
+  "knead_condition_equipment": [
+    "B7"
+  ],
+  "_knead_note": "knead_from_usage = 2026-09~ 혼련 조건(G1) 원천. 1c All 배치 머리행 → G1 양식(core/knead_from_usage.py, 스냅숏 _derived/). knead_condition_equipment = 혼련 조건 대상 설비명 앞머리. 2026-11-25 사용자 결정 (나): B7 만(B6 는 혼련 조건 미수집 — 혼련시간·혼련물온도·모터전류 0%). B6 수집 시작 시 'B6' 추가.",
+  "_material_note": "material_cfmg = 원료 물성 feature(CFMG 시간창)용 — CFMG 만. material_inbound = 사용자재 실투입 배치의 원료 Lot 실연결용 — CFMG·CFMH·CFMR(2026-11-25 사용자 결정: CFMH·CFMR 은 실연결에만). 새 원료 파일은 core/material_all.py 로 커밋본 49열 양식에 맞춘다."
 }

@@ -58,10 +58,18 @@ def source_root(cfg: dict) -> Path:
 
 
 def source_files(cfg: dict, key: str) -> list[Path]:
+    """config.sources.<key> 에 걸리는 원본. 값은 glob 패턴 하나 또는 패턴 목록(합집합).
+
+    목록을 쓰는 까닭(2026-11-25): 새 MES 다운로드(`*_All_*`)가 기존 이름 규칙에도 걸려
+    승인 전에 섞여 읽히는 것을 막으려고 기존 원본은 파일 이름으로 못 박는다.
+    """
     pattern = cfg["sources"].get(key)
     if not pattern:
         raise KeyError(f"config.sources.{key} 가 정의되지 않았습니다.")
-    return sorted(source_root(cfg).glob(pattern))
+    patterns = [pattern] if isinstance(pattern, str) else list(pattern)
+    root = source_root(cfg)
+    found = {p for pat in patterns for p in root.glob(pat)}
+    return sorted(found)
 
 
 def load_schema(name: str) -> dict:

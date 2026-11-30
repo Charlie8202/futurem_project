@@ -1,0 +1,333 @@
+"""제품검사(후공정 검사) 시료 단위 산출물 + 규격 이력표.
+
+목적 (2026-11-30 사용자 요청)
+- 로트와 연결되지 않은 시료까지 **모든 제품검사 결과**를 조회해 규격 이탈을 찾는다(MES 「제품 검사실적조회」 와 같은 정보).
+- 그래프에 원할 때 규격선을 그린다.
+
+규격 출처 (사용자 결정 2026-11-30 — MES 규격 행으로 일원화)
+- 후공정 검사 All 양식은 시료마다 위 행에 그 시료의 규격(하한 · 상한)을 적는다. 시료는 **그 시료의 규격 행으로 판정**한다 —
+  기간 중 규격이 바뀌어도 그 시점 규격으로 판정된다.
+- 규격 행이 없는 커밋본 G4(M-25FR · MY-H53, ~2026-08)는 2023-08~2026-07 검사 All 을 받기 전까지 quality_specs 로 판정하고
+  「판정근거 = quality_specs(임시)」 로 남긴다(M-25FR 은 규격 행과 같은 값 — 2026-11-25 대조).
+
+시료 범위
+- 검사 All 의 모든 시료(요약 5행 제외) + 커밋본 G4 시료. 겹치는 시료(의뢰번호 + 자재코드 + 차수)는 커밋본 값을 쓴다
+  (2026-11-25 사용자 결정 (가) — G4 집계와 같은 규칙).
+- 로트 연결은 group4_feature_pipeline.recover_lot 그대로(원본 LotNo → 비고 로트번호 → 비고 의뢰번호). 연결 못 하면 「미연결」.
+
+값은 바꾸지 않는다. 판정 = 측정값 < 하한 → 이탈, > 상한 → 이탈, 그 밖 → 적합. 규격 칸이 비면 「규격없음」, 측정값이 비면 「미측정」.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections import Counter, defaultdict
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from analysis_pipeline.core import config as core_config  # noqa: E402
+from analysis_pipeline.core import drm_extract as core_dx  # noqa: E402
+from analysis_pipeline.core import g4_all as core_g4_all  # noqa: E402
+from analysis_pipeline.core import products as core_products  # noqa: E402
+from analysis_pipeline.core import sources as core_sources  # noqa: E402
+from analysis_pipeline.group4_feature_pipeline import LOT_PATTERN, as_dt, number, recover_lot, text  # noqa: E402
+
+# 항목: (표시 이름, All 머리글(블록__항목), 커밋본 G4 머리글, quality_specs 키 — 커밋본 임시 판정용)
+ITEMS = [
+    ("기공률", "물성__기공율", "물성__기공율", "기공률_평균"),
+    ("부피비중", "물성__부피비중", "물성__부피비중", "부피비중_평균"),
+    ("압축강도", "물성__압축강도", "물성__압축강도", "압축강도_평균"),
+    ("열간곡강도", "물성__열간곡강도 (at 1400℃)", "물성__열간곡강도 (at 1400℃)", "열간곡강도_평균"),
+    ("MgO", "성분__MgO", "성분__MgO", "제품_MgO_평균"),
+    ("F.C", "성분__F.C", "성분__F.C", None),
+    ("T.C", "성분__T.C", "성분__T.C", "제품_TC_평균"),
+    ("Al2O3", "성분__Al2O3", "성분__Al2O3", "제품_Al2O3_평균"),
+    ("SiO2", "성분__SiO2", "성분__SiO2", "제품_SiO2_평균"),
+    ("CaO", "성분__CaO", "성분__CaO", None),
+    ("Fe2O3", "성분__Fe2O3", "성분__Fe2O3", None),
+    ("Ig-loss", "성분__Ig-loss", "성분__Ig-loss", None),
+]
+INFO = {"req": "의뢰번호", "material": "자재코드", "customer": "고객사", "lot": "생산 LotNo.", "recipe": "배합명",
+        "round": "검사 차수", "eval": "평가", "inspect_type": "검사유형", "retest": "재검사", "molder": "성형설비명",
+        "req_time": "의뢰일시", "sample": "채취일자", "inspect": "검사일자", "memo": "비고"}
+
+
+def _t(v) -> str:
+    if v is None:
+        return ""
+    if isinstance(v, float) and v.is_integer():
+        v = int(v)
+    return str(v).strip()
+
+
+def _key(req, material, rnd) -> tuple:
+    return (_t(req), _t(material), _t(rnd))
+
+
+def verdict(value, lo, hi) -> str:
+    if lo is None and hi is None:
+        return "규격없음"
+    if value is None:
+        return "미측정"
+    if lo is not None and value < lo:
+        return "이탈"
+    if hi is not None and value > hi:
+        return "이탈"
+    return "적합"
+
+
+def read_all_samples(cfg):
+    """검사 All 추출본 → 시료(위 행 규격 + 아래 행 측정값). 추출본(.json)에서 직접 읽는다 — 실행용 사본은 규격 행을 버린다."""
+    project = Path(cfg["project_dir"])
+    pats = [p for p in core_config.source_files(cfg, "group4") if "_All_" in p.name]
+    out = []
+    for snap_path in pats:
+        ext = project / "outputs" / "_drm_extract" / (snap_path.name + ".json")
+        rows = core_dx.load_extract(ext)["rows"]
+        heads = core_sources.combine_headers([rows[0], rows[1]])
+        a = {h: i for i, h in enumerate(heads)}
+        named = {it[1] for it in ITEMS}
+        pairs, _ = core_g4_all.pairs(rows)
+        for top, bot, excel_row in pairs:
+            rec = {"file": snap_path.name, "excel_row": excel_row, "spec_source": "MES 규격행"}
+            for k, h in INFO.items():
+                rec[k] = top[a[core_sources.norm(h)]] if core_sources.norm(h) in a else None
+            for name, h_all, _h_old, _q in ITEMS:
+                i = a[core_sources.norm(h_all)]
+                hi = None
+                if i + 1 < len(heads) and heads[i + 1].split("__")[0] == h_all.split("__")[0] and heads[i + 1] not in named:
+                    hi = number(top[i + 1])
+                rec[f"{name}"] = number(bot[i])
+                rec[f"{name}_하한"] = number(top[i])
+                rec[f"{name}_상한"] = hi
+            out.append(rec)
+    return out
+
+
+def read_committed_samples(cfg, spec_doc):
+    """커밋본 G4(규격 행 없음) → 시료. 판정 규격은 quality_specs(임시)."""
+    import openpyxl
+    out = []
+    for fp in core_config.source_files(cfg, "group4"):
+        if "_All_" in fp.name:
+            continue
+        wb = openpyxl.load_workbook(fp, read_only=True, data_only=True)
+        it = wb.active.iter_rows(values_only=True)
+        heads = core_sources.combine_headers([next(it), next(it)])
+        a = {h: i for i, h in enumerate(heads)}
+        for excel_row, r in enumerate(it, start=3):
+            if not r or not _t(r[0]).isdigit():
+                continue
+            rec = {"file": fp.name, "excel_row": excel_row, "spec_source": "quality_specs(임시)"}
+            for k, h in INFO.items():
+                hn = core_sources.norm(h)
+                rec[k] = r[a[hn]] if hn in a and a[hn] < len(r) else None
+            product, _shape = core_products.split_material(cfg, _t(rec["material"]))
+            specs = core_products.resolve_specs(spec_doc, product)
+            for name, _h_all, h_old, qkey in ITEMS:
+                i = a.get(core_sources.norm(h_old))
+                rec[name] = number(r[i]) if i is not None and i < len(r) else None
+                sp = specs.get(qkey) if qkey else None
+                rec[f"{name}_하한"] = sp.get("min") if sp else None
+                rec[f"{name}_상한"] = sp.get("max") if sp else None
+            out.append(rec)
+        wb.close()
+    return out
+
+
+def build(cfg, spec_doc):
+    committed = read_committed_samples(cfg, spec_doc)
+    seen = {_key(r["req"], r["material"], r["round"]) for r in committed}
+    all_s = read_all_samples(cfg)
+    added = [r for r in all_s if _key(r["req"], r["material"], r["round"]) not in seen]
+    # 겹치는 시료: 측정값은 커밋본 값(G4 집계와 같은 규칙)이지만, 규격은 All 의 MES 규격 행을 쓴다
+    # (규격 출처 일원화 — 같은 시료에 MES 규격 행이 있으면 quality_specs 를 쓰지 않는다, 2026-11-30)
+    all_by_key = {_key(r["req"], r["material"], r["round"]): r for r in all_s}
+    for r in committed:
+        a = all_by_key.get(_key(r["req"], r["material"], r["round"]))
+        if a is None:
+            continue
+        for name, *_ in ITEMS:
+            r[f"{name}_하한"], r[f"{name}_상한"] = a[f"{name}_하한"], a[f"{name}_상한"]
+        r["spec_source"] = "MES 규격행"
+    samples = committed + added
+
+    # 의뢰번호 → 로트 (G4 집계와 같은 출처: LotNo 적힌 시료 + G3 제품검사 의뢰번호)
+    req_to_lot = defaultdict(set)
+    for r in samples:
+        if LOT_PATTERN.fullmatch(_t(r["lot"])):
+            req_to_lot[_t(r["req"])].add(_t(r["lot"]))
+    g3 = core_sources.load_source(core_config.source_files(cfg, "group3"), core_config.load_schema("group3"),
+                                  log=lambda m: None)
+    lot_plant = {}
+    for table in g3:
+        i_f = table.index("final_req_no") if table.has_role("final_req_no") else None
+        i_l, i_m = table.index("lot"), table.index("molder")
+        for _er, row in table.iter_rows():
+            lot = text(row[i_l])
+            if not LOT_PATTERN.fullmatch(lot):
+                continue
+            if i_f is not None and text(row[i_f]):
+                req_to_lot[text(row[i_f])].add(lot)
+            p = core_products.plant_of(text(row[i_m]))
+            if p:
+                lot_plant.setdefault(lot, p)
+
+    rows = []
+    for r in samples:
+        lot = _t(r["lot"])
+        src = "원본"
+        if not LOT_PATTERN.fullmatch(lot):
+            lot, src = recover_lot(r["memo"], req_to_lot)
+            if not LOT_PATTERN.fullmatch(lot):
+                lot, src = "", "미연결"
+        product, shape = core_products.split_material(cfg, _t(r["material"]))
+        molder = _t(r["molder"])
+        plant = core_products.plant_of(molder) or lot_plant.get(lot, "") or "미상"
+        sample_dt = as_dt(r["sample"])
+        rec = {
+            "의뢰번호": _t(r["req"]), "자재코드": _t(r["material"]), "제품": product, "표준shape": shape,
+            "검사차수": _t(r["round"]), "고객사": _t(r["customer"]), "배합명": _t(r["recipe"]),
+            "원본LotNo": _t(r["lot"]), "로트번호": lot, "로트연결": src,
+            "성형설비": molder, "공장": plant,
+            "의뢰일시": _t(r["req_time"]), "채취일": sample_dt.isoformat(sep=" ") if sample_dt else _t(r["sample"]),
+            "검사일": _t(r["inspect"]), "평가": _t(r["eval"]), "검사유형": _t(r["inspect_type"]),
+            "재검사": _t(r["retest"]), "비고": _t(r["memo"]),
+            "판정근거": r["spec_source"], "원본파일": r["file"], "원본행": r["excel_row"],
+        }
+        dev = []
+        for name, *_ in ITEMS:
+            v, lo, hi = r[name], r[f"{name}_하한"], r[f"{name}_상한"]
+            rec[name] = v
+            rec[f"{name}_하한"] = lo
+            rec[f"{name}_상한"] = hi
+            vd = verdict(v, lo, hi)
+            rec[f"{name}_판정"] = vd
+            if vd == "이탈":
+                dev.append(name)
+        rec["이탈항목"] = " | ".join(dev)
+        rec["이탈항목수"] = len(dev)
+        rows.append(rec)
+    rows.sort(key=lambda x: (x["채취일"], x["의뢰번호"], x["검사차수"]))
+    return rows, {"커밋본": len(committed), "All": len(all_s), "All_중_커밋본과_겹침": len(all_s) - len(added)}
+
+
+def spec_history(rows):
+    """재질 · 항목별 규격 이력: (하한, 상한)이 같은 연속 구간 → [재질, 항목, 하한, 상한, 시작채취일, 끝채취일, 시료수, 근거]."""
+    by = defaultdict(list)
+    for r in rows:
+        if not r["제품"] or r["판정근거"] != "MES 규격행":
+            continue
+        for name, *_ in ITEMS:
+            lo, hi = r[f"{name}_하한"], r[f"{name}_상한"]
+            if lo is None and hi is None:
+                continue
+            by[(r["제품"], name)].append((r["채취일"], lo, hi))
+    out = []
+    for (prod, name), recs in sorted(by.items()):
+        recs.sort()
+        cur = None
+        for d, lo, hi in recs:
+            if cur and (cur[2], cur[3]) == (lo, hi):
+                cur[5] = d
+                cur[6] += 1
+            else:
+                if cur:
+                    out.append(cur)
+                cur = [prod, name, lo, hi, d, d, 1, "MES 규격행"]
+        if cur:
+            out.append(cur)
+    return out
+
+
+def verify(cfg, rows, scope, spec_doc):
+    """독립 재계산: 시료 수 · 판정을 본체 함수 없이 다시 센다."""
+    checks = []
+    n_all = 0
+    project = Path(cfg["project_dir"])
+    for p in core_config.source_files(cfg, "group4"):
+        if "_All_" not in p.name:
+            continue
+        rs = core_dx.load_extract(project / "outputs" / "_drm_extract" / (p.name + ".json"))["rows"]
+        for i in range(2, len(rs)):
+            no = _t(rs[i][0]) if rs[i] else ""
+            if no.isdigit() and (len(rs[i]) <= 8 or _t(rs[i][8]) not in core_g4_all.SUMMARY):
+                n_all += 1
+    ok = n_all == scope["All"]
+    checks.append(["검사 All 시료 수 (요약행 제외)", "PASS" if ok else "FAIL", f"원본 재계산 {n_all} · 결과 {scope['All']}"])
+    n = scope["커밋본"] + scope["All"] - scope["All_중_커밋본과_겹침"]
+    checks.append(["시료 수 = 커밋본 + All − 겹침", "PASS" if n == len(rows) else "FAIL", f"{n} · 결과 {len(rows)}"])
+    bad = 0
+    for r in rows:
+        for name, *_ in ITEMS:
+            v, lo, hi = r[name], r[f"{name}_하한"], r[f"{name}_상한"]
+            exp = ("규격없음" if lo is None and hi is None else "미측정" if v is None else
+                   "이탈" if (lo is not None and v < lo) or (hi is not None and v > hi) else "적합")
+            bad += exp != r[f"{name}_판정"]
+    checks.append(["항목별 판정 재계산", "PASS" if not bad else "FAIL", f"불일치 {bad}"])
+    keys = Counter((r["의뢰번호"], r["자재코드"], r["검사차수"]) for r in rows)
+    dup = sum(1 for v in keys.values() if v > 1)
+    checks.append(["시료 키 중복(의뢰번호+자재코드+차수)", "PASS", f"중복 키 {dup} (재검사 등 원본 그대로 보존)"])
+    return checks
+
+
+HEADERS_FIXED = ["의뢰번호", "자재코드", "제품", "표준shape", "검사차수", "고객사", "배합명", "원본LotNo", "로트번호", "로트연결",
+                 "성형설비", "공장", "의뢰일시", "채취일", "검사일", "평가", "검사유형", "재검사", "비고", "판정근거",
+                 "이탈항목", "이탈항목수"]
+
+
+def main():
+    ap = argparse.ArgumentParser(description="제품검사 시료 단위 + 규격 이력")
+    ap.add_argument("--config", default="analysis_pipeline/config.json")
+    ap.add_argument("--specs-json", default="analysis_pipeline/quality_specs.json")
+    ap.add_argument("--output-json", required=True)
+    args = ap.parse_args()
+    cfg = core_config.load_config(args.config)
+    spec_doc = json.loads(Path(args.specs_json).read_text(encoding="utf-8"))
+
+    rows, scope = build(cfg, spec_doc)
+    hist = spec_history(rows)
+    checks = verify(cfg, rows, scope, spec_doc)
+    item_cols = []
+    for name, *_ in ITEMS:
+        item_cols += [name, f"{name}_하한", f"{name}_상한", f"{name}_판정"]
+    headers = HEADERS_FIXED + item_cols + ["원본파일", "원본행"]
+    vd = {name: Counter(r[f"{name}_판정"] for r in rows) for name, *_ in ITEMS}
+    changed = sorted({(h[0], h[1]) for h in hist if sum(1 for x in hist if (x[0], x[1]) == (h[0], h[1])) > 1})
+    summary = {
+        **scope, "시료": len(rows),
+        "로트연결": dict(Counter(r["로트연결"] for r in rows)),
+        "판정근거": dict(Counter(r["판정근거"] for r in rows)),
+        "이탈시료": sum(1 for r in rows if r["이탈항목수"]),
+        "이탈시료_로트미연결": sum(1 for r in rows if r["이탈항목수"] and r["로트연결"] == "미연결"),
+        "항목별_판정": {k: dict(v) for k, v in vd.items()},
+        "공장": dict(Counter(r["공장"] for r in rows)),
+        "규격이력_구간": len(hist), "규격변경_재질항목": [list(x) for x in changed],
+    }
+    out = {
+        "headers": headers, "samples": [[r[h] for h in headers] for r in rows],
+        "spec_history_headers": ["제품", "항목", "하한", "상한", "시작채취일", "끝채취일", "시료수", "근거"],
+        "spec_history": hist, "scope": summary,
+        "rule_headers": ["구분", "적용기준"],
+        "rules": [
+            ["단위", "제품검사 시료 1건(의뢰번호 + 자재코드 + 검사차수). 로트 연결 여부와 관계없이 모든 시료"],
+            ["규격", "검사 All 시료 = 그 시료의 MES 규격 행(위 행). 커밋본 G4 시료 = quality_specs(임시, 2023-08~2026-07 검사 All 수령 전)"],
+            ["판정", "측정값 < 하한 또는 > 상한 → 이탈. 규격 칸 빈칸 → 규격없음. 측정값 빈칸 → 미측정"],
+            ["겹침", "검사 All 과 커밋본 G4 에 같은 시료가 있으면 측정값은 커밋본 값(G4 집계와 같은 규칙), 규격은 All 의 MES 규격 행"],
+            ["로트 연결", "원본 LotNo → 비고 로트번호 → 비고 의뢰번호(G4 집계 recover_lot 그대로). 못 하면 미연결 — 행은 보존"],
+            ["공장", "시료 성형설비명 앞머리 → 없으면 연결 로트의 G3 성형기 공장 → 없으면 미상"],
+            ["규격 이력", "재질 · 항목별로 (하한, 상한)이 같은 연속 구간. 채취일 순. 값이 바뀌면 구간을 나눈다"],
+        ],
+        "verification_headers": ["항목", "결과", "비고"], "verification": checks,
+    }
+    p = Path(args.output_json)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(out, ensure_ascii=False, allow_nan=False), encoding="utf-8")
+    print(json.dumps({"scope": summary, "verification": checks}, ensure_ascii=False))
+    raise SystemExit(0 if all(c[1] == "PASS" for c in checks) else 1)
+
+
+if __name__ == "__main__":
+    main()

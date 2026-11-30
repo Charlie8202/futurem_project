@@ -261,11 +261,16 @@ def main():
     # 통계제외 제품(확인필요)은 학습에서 뺀다. 어떤 제품으로 학습했는지는 결과에 기록한다.
     if "통계제외" in df.columns:
         df = df[df["통계제외"] != "Y"].reset_index(drop=True)
+    # 모델 범위는 config.model_products 로 고정한다(2026-11-25 — 분석 대상 확대와 분리).
+    from analysis_pipeline.core import config as core_config, products as core_products
+    allowed = core_products.model_products(core_config.load_config(args.config))
+    if "제품" in df.columns and allowed:
+        df = df[df["제품"].isin(allowed)].reset_index(drop=True)
     trained_products = (sorted(df["제품"].dropna().unique().tolist())
                         if "제품" in df.columns else [])
 
     for c in df.columns:
-        if c not in (CATEGORICAL + ["로트번호", "제품", "통계제외", "표준shape", "연결상태", "온습도_출처", "재질",
+        if not (str(c).startswith("판정_") or (str(c).startswith("규격_") and str(c).endswith("_출처"))) and c not in (CATEGORICAL + ["로트번호", "제품", "통계제외", "표준shape", "연결상태", "온습도_출처", "재질",
                                     "G1연결", "G2연결", "G3연결", "G4연결", "4그룹완비", "미수집변수",
                                     "G2설비코드", "G2원본코드", "혼련최초시작", "혼련최종배출",
                                     # 공장·성형기는 문자열이다. 모델 변수로 쓰지 않지만

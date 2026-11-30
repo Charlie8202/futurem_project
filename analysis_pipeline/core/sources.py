@@ -182,6 +182,10 @@ def load_xlsx(path: Path, schema: dict, log=print) -> Table:
     for excel_row, values in enumerate(ws.iter_rows(min_row=start, values_only=True), start=start):
         if not _row_has_value(values):
             continue
+        # 끝쪽 빈 칸이 잘려 머리글보다 짧은 행은 머리글 폭에 맞춰 None 으로 채운다
+        # (openpyxl 로 다시 쓴 사본 등 — 값은 바꾸지 않는다)
+        if len(values) < len(headers):
+            values = tuple(values) + (None,) * (len(headers) - len(values))
         rows.append(tuple(values))
         excel_rows.append(excel_row)
     wb.close()
