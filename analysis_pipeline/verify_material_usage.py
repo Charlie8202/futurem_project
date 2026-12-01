@@ -95,9 +95,13 @@ def read_raw(cfg):
         wb = openpyxl.load_workbook(fp, read_only=True, data_only=True)
         ws = wb.active
         cur = None
+        width = max(C.values()) + 1
         for n, row in enumerate(ws.iter_rows(min_row=3, values_only=True), start=3):
             if not any(v not in (None, "") for v in row):
                 continue
+            # 겹침을 뺀 사본은 끝쪽 빈 칸이 잘려 짧다(2026-12-01) — 본체 로더(core/sources)처럼 None 으로 채운다. 값은 그대로
+            if len(row) < width:
+                row = tuple(row) + (None,) * (width - len(row))
             t, st = num(row[C["total"]]), dt(row[C["start"]])
             if t is not None or st is not None:
                 cur = {"file": Path(fp).name, "row": n, "pallet": txt(row[C["pallet"]]),

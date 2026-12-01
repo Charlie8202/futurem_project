@@ -15,6 +15,7 @@ from collections import Counter
 from pathlib import Path
 
 import altair as alt
+import numpy as np
 import pandas as pd
 import streamlit as st
 
@@ -151,6 +152,7 @@ POINT_GRAINS = ["월 평균", "점 · 로트", "점 · 혼련 배치", "점 · �
 TREND_WINDOWS = [30, 60, 90]
 TREND_DEFAULT_WINDOW = 60
 TREND_MIN_PTS = 5
+TREND_EVAL_MAX = 1500   # 추세선 중앙값을 구하는 점 수 상한(계열마다) — 화면 폭(약 1,200 픽셀)보다 조금 많게
 
 
 def _rolling_median(pt, series_cols, window_days, min_pts=TREND_MIN_PTS):
@@ -165,14 +167,24 @@ def _rolling_median(pt, series_cols, window_days, min_pts=TREND_MIN_PTS):
         g = g.dropna(subset=["_날짜", "값"]).sort_values("_날짜")
         if len(g) < min_pts:
             continue
+        gfull_t, gfull_v = g["_날짜"].values, pd.to_numeric(g["값"], errors="coerce").values
+        # 점이 많으면(성형 1타 수십만 점) 모든 점에서 중앙값을 구하지 않고 화면 폭만큼(TREND_EVAL_MAX) 고르게 뽑은
+        # 점에서만 구한다 — 선은 화면 해상도로 그려지므로 모양이 같다. 28만 점 21초 → 0.1초(2026-12-01 실측).
+        if len(g) > TREND_EVAL_MAX:
+            g = g.iloc[np.unique(np.linspace(0, len(g) - 1, TREND_EVAL_MAX).round().astype(int))]
+            full_t = gfull_t
+        else:
+            full_t = None
         t = g["_날짜"].values
-        v = g["값"].values
-        lo = t.searchsorted(t - half.to_timedelta64(), side="left")
-        hi = t.searchsorted(t + half.to_timedelta64(), side="right")
-        med = [float(pd.Series(v[a:b]).median()) if b - a >= min_pts else float("nan")
+        tt = full_t if full_t is not None else t
+        vv = gfull_v if full_t is not None else g["값"].values
+        lo = tt.searchsorted(t - half.to_timedelta64(), side="left")
+        hi = tt.searchsorted(t + half.to_timedelta64(), side="right")
+        med = [float(np.median(vv[a:b])) if b - a >= min_pts else float("nan")
                for a, b in zip(lo, hi)]
         r = g[series_cols + ["_날짜"]].copy()
         r["추세"] = med
+        r["_평가점"] = len(g)   # 이 계열에서 중앙값을 구한 점 수(뽑았으면 뽑은 수) — 선이 걸친 비율 계산용
         # 끊는 조건 두 가지: ① 창 안 점 부족(NaN) ② 바로 앞 점과의 간격이 창 절반 초과 —
         # ②가 없으면 양쪽 덩어리가 각자 5점 이상일 때 빈 달을 가로질러 선이 이어진다.
         gap = r["_날짜"].diff() > half
@@ -227,7 +239,14 @@ def _step_lines(batch, lots, step_cols, t0, t1, hide_bad, sel_mixers):
 # 품질 Trend 그래프 높이 — 1.2배(11-09) 후 다시 1.35배 (점 300→360→486, 선 280→336→454, 2026-11-09 사용자 지시)
 TREND_POINT_H = 486
 TREND_LINE_H = 454
-POINT_MAX = 300000  # 점이 이보다 많으면 그리지 않고 필터를 좁히라고 안내한다. 5,000 → 20,000 (11-05) → 50,000 → 300,000 (11-09)
+# 점이 많을 때 칸 집계 (2026-12-01 사용자 승인). 브라우저 그리기 실측: 10만 점마다 약 3.5초 · 80만 점 30초 · 메모리 약 740MB.
+# - POINT_BIN_FROM 이하: 모든 점 그대로(툴팁 = 날짜 · 로트번호 · 지표 · 값 · 분리 기준)
+# - 넘으면: 그래프를 가로 BIN_NX × 세로 BIN_NY 칸으로 나눠 같은 칸의 점을 하나로(점 진하기 = 칸의 점 수). 80만 점도 약 3초
+# - 「모든 점 그리기(느림)」 를 켜면 POINT_ALL_MAX 까지 모든 점. 그 위는 브라우저가 멈출 수 있어 칸 집계만 한다
+# 추세선 · 규격선 · 규격 이탈 점(빨강) · 정규화 · 건수 안내는 집계 전 원본 점으로 계산한다 — 규격 이탈 점은 집계하지 않고 하나하나 그린다.
+POINT_BIN_FROM = 100000
+POINT_ALL_MAX = 500000
+BIN_NX, BIN_NY = 1200, 300
 # 마우스 반응이 느린 원인은 툴팁이 아니라 SVG 렌더러였다 — 점이 많으면 canvas 로 그린다(아래).
 # canvas 30,169점: 마우스 이동 10회 0.16s(툴팁 켠 채) · SVG 32,503점: 1.0~1.2s (2026-11-09 실측).
 # 툴팁은 끄지 않는다(사용자 지시 11-09).
@@ -1103,6 +1122,26 @@ def _spec_step_rows(pt, bound):
     return pd.DataFrame(out)
 
 
+def _bin_points(pt, keys):
+    """점 → 칸 집계. 가로 = 날짜를 BIN_NX 칸, 세로 = 지표마다 값 범위를 BIN_NY 칸(지표마다 단위가 달라 따로 나눈다).
+    같은 (계열 · 지표 · 가로칸 · 세로칸) 의 점을 하나로 — 날짜 · 값 = 칸 안 중앙값, 점수 = 칸의 점 수. → (DataFrame, 칸 수)."""
+    keys = list(dict.fromkeys(k for k in keys if k not in ("_날짜", "값")))   # 같은 열이 두 번 오지 않게(색 = 지표일 때)
+    if "지표" not in keys:
+        keys.append("지표")
+    d = pt[["_날짜", "값"] + keys].dropna(subset=["_날짜", "값"]).copy()
+    d["값"] = pd.to_numeric(d["값"], errors="coerce")
+    d = d.dropna(subset=["값"])
+    t = d["_날짜"].astype("int64")
+    lo_t, hi_t = t.min(), t.max()
+    d["_bx"] = ((t - lo_t) / max(hi_t - lo_t, 1) * (BIN_NX - 1)).round().astype(int)
+    rng = d.groupby("지표")["값"].agg(["min", "max"])
+    vmin, vmax = d["지표"].map(rng["min"]), d["지표"].map(rng["max"])
+    d["_by"] = ((d["값"] - vmin) / (vmax - vmin).where(vmax > vmin, 1) * (BIN_NY - 1)).round().astype(int)
+    g = (d.groupby(keys + ["_bx", "_by"], dropna=False)
+         .agg(_날짜=("_날짜", "median"), 값=("값", "median"), 점수=("값", "size")).reset_index())
+    return g.drop(columns=["_bx", "_by"]), len(g)
+
+
 def _spec_layers(chart, pt, enc):
     """규격 하한 · 상한(빨간 점선 계단) + 이탈 점(빨강)을 겹친다. → (차트, 안내문)."""
     lines = pd.concat([_spec_step_rows(pt, "_하한"), _spec_step_rows(pt, "_상한")], ignore_index=True)
@@ -1328,10 +1367,16 @@ def _quality_trend():
         if by and by in pt.columns:
             pt = pt.dropna(subset=[by])
             pt[by] = pt[by].astype(str)
-        if len(pt) + len(steps) > POINT_MAX:
-            st.warning(f"점이 **{len(pt) + len(steps):,}개**로 상한 {POINT_MAX:,}개를 넘어 그리지 않았습니다. "
-                       "사이드바에서 **혼련기**나 **기간**을 좁히거나 지표 수를 줄여 주세요.", icon="⚠️")
-            return
+        n_pts = len(pt) + len(steps)
+        binned = False
+        if n_pts > POINT_BIN_FROM:
+            draw_all = st.checkbox(
+                f"모든 점 그리기(느림 · {POINT_ALL_MAX:,}개까지)", value=False, key=f"{key}_allpts",
+                help=f"점이 {POINT_BIN_FROM:,}개를 넘으면 칸 집계로 빠르게 그린다(모양은 같고 점 하나하나의 툴팁은 없다). "
+                     f"켜면 모든 점을 그린다 — 10만 점마다 약 3.5초 더 걸린다. {POINT_ALL_MAX:,}개가 넘으면 브라우저가 멈출 수 있어 켜도 칸 집계로 그린다.")
+            binned = not (draw_all and n_pts <= POINT_ALL_MAX)
+            if draw_all and n_pts > POINT_ALL_MAX:
+                st.caption(f"⚠ 점이 {n_pts:,}개로 {POINT_ALL_MAX:,}개를 넘어 칸 집계로 그렸습니다. 모든 점을 보려면 사이드바에서 기간 · 혼련기를 좁혀 주세요.")
         if norm:
             # 원본이 정수뿐인 지표(혼련물온도·총혼련시간 등)는 '값' 이 int64 라 0~1 소수를 제자리에 못 쓴다 — 실수로 바꾼다
             pt["값"] = pd.to_numeric(pt["값"], errors="coerce").astype(float)
@@ -1372,7 +1417,21 @@ def _quality_trend():
         # 추세선을 켜면 점을 흐리게(0.25) 해 선이 앞에 보이게 한다.
         # 로트 미연결 시료(제품검사 1시료)는 속 빈 점 — 같은 색 · 같은 모양에 속만 비운다.
         op = 0.25 if trend else 0.7
-        if "_미연결" in pt.columns:
+        bin_note = None
+        if binned:
+            gp, n_cells = _bin_points(pt, [c for c in (color_field, "지표") if c in pt.columns])
+            benc = dict(enc)
+            benc["tooltip"] = [alt.Tooltip("_날짜:T", title="날짜(칸 가운데)", format="%Y-%m-%d"), "지표"] + (
+                [alt.Tooltip(f"{color_field}:N", title=color_field)] if color_field != "지표" else []) + [
+                alt.Tooltip("값:Q", title="값(칸 중앙값)", format=".4g"), alt.Tooltip("점수:Q", title="칸의 점 수")]
+            benc["opacity"] = alt.Opacity("점수:Q", scale=alt.Scale(type="log", range=[0.2 if trend else 0.3, 0.9 if not trend else 0.5]),
+                                          legend=alt.Legend(title="칸의 점 수"))
+            chart = alt.Chart(gp).mark_point(filled=True, size=22).encode(**benc)
+            bin_note = (f"**칸 집계로 그렸습니다** — 점 {n_pts:,}개를 가로 {BIN_NX:,} × 세로 {BIN_NY} 칸으로 나눠 같은 칸의 점을 하나로 모았습니다"
+                        f"(칸 {n_cells:,}개 · 진할수록 그 칸에 점이 많음). 전체 모양은 같고, 점 하나하나의 로트번호는 툴팁에 없습니다. "
+                        "추세선 · 규격선 · 규격 이탈 점은 원본 점으로 그렸습니다. 기간을 좁혀 점이 "
+                        f"{POINT_BIN_FROM:,}개 이하가 되면 모든 점으로 그립니다.")
+        elif "_미연결" in pt.columns:
             pt["_미연결"] = pt["_미연결"].fillna(False).astype(bool)
             un = pt["_미연결"]
             chart = alt.Chart(pt[~un]).mark_point(filled=True, opacity=op, size=22).encode(**enc)
@@ -1421,7 +1480,9 @@ def _quality_trend():
                     lenc["tooltip"].insert(2, "지표")
                 chart = chart + alt.Chart(tl).mark_line(strokeWidth=2.5).encode(**lenc)
                 # 끊긴 비율을 알려 준다 — 선이 이어진 점의 비율
-                cover = len(tl) / max(len(pt.drop_duplicates(series_cols + ["_날짜"])), 1)
+                # 선이 걸친 비율 = 선이 이어진 평가점 / 중앙값을 구한 점(계열마다 최대 TREND_EVAL_MAX 개를 고르게 뽑는다)
+                n_eval = int(tl.groupby(series_cols)["_평가점"].first().sum()) if "_평가점" in tl.columns else len(tl)
+                cover = len(tl) / max(n_eval, 1)
                 trend_note = (f"**추세선** = {window}일 이동 중앙값(각 점 기준 앞뒤 {window // 2}일) · "
                               f"창 안 점 {TREND_MIN_PTS}개 미만이거나 점 사이가 {window // 2}일 넘게 빈 곳은 "
                               f"선을 끊었습니다 · 선이 걸친 점 {cover * 100:.0f}%")
@@ -1431,6 +1492,8 @@ def _quality_trend():
             # 브라우저가 3만 개 요소를 관리해 마우스 반응이 끊긴다(2026-11-09 실측).
             chart = chart.properties(usermeta={"embedOptions": {"renderer": "canvas"}})
         st.altair_chart(chart, use_container_width=True)
+        if bin_note:
+            st.caption(bin_note)
         if trend_note:
             st.caption(trend_note)
         if spec_note:
@@ -2566,6 +2629,7 @@ def render_stats():
 # ================================================================ 모델 성능
 def render_model_perf():
     st.title("모델 성능")
+    st.warning(MODEL_REFERENCE_NOTE, icon="⚠️")
     if not models.get("targets"):
         st.info("모델 결과가 없습니다. `python run_pipeline.py` (scikit-learn 설치 필요) 를 실행하세요.")
         return
@@ -3584,8 +3648,16 @@ def _plbl(c):
     return _PREDICT_LABEL.get(c, _short(c))
 
 
+MODEL_REFERENCE_NOTE = (
+    "**참고용 — 신뢰도 낮음.** 품질 예측 모델은 M-25FR · MY-H53 로트만 학습했고, 시간 순서로 미래 기간을 맞혀 본 "
+    "확장창 R² 가 0.2대이며 4개 지표 중 2개만 일반화됩니다. 정확한 값 예측이 아니라 **방향성(어느 쪽으로 움직이나) 참고**로만 쓰세요. "
+    "학습 과정의 실수(정답 누출 · 행 수 · 시간 분할 · 재현)는 파이프라인이 매번 검증합니다(2026-12-01 사용자 결정 — 관리자 메뉴 전용)."
+)
+
+
 def render_predict():
     st.title("품질 예측 (대화형)")
+    st.warning(MODEL_REFERENCE_NOTE, icon="⚠️")
     st.caption("조절 조건을 바꿔 가며 품질 지표를 예측한다. 저장된 학습 모델(joblib)에 입력 1행을 "
                "넣는 **정방향 what-if** 이며, 최적 조건 역산(Step 5)은 하지 않는다.")
 

@@ -90,9 +90,11 @@ def drop_committed(all_files, committed_files):
         rows = [list(r) for r in wb.active.iter_rows(values_only=True)]
         wb.close()
         idx = key_index(rows[:2])
-        keep = rows[:2] + [r for r in rows[2:] if not (_t(r[0]).isdigit() and key_of(r, idx) in seen)]
-        n_before = sum(1 for r in rows[2:] if _t(r[0]).isdigit())
-        n_after = sum(1 for r in keep[2:] if _t(r[0]).isdigit())
+        # 2026-01~07 All 몇 개에 칸이 하나도 없는 행이 있다(2026-12-01 — 1호 2605 · 2606 · 3호 2601-2602 · 4호 2605). 타가 아니므로 그대로 둔다
+        is_shot = lambda r: bool(r) and _t(r[0]).isdigit()
+        keep = rows[:2] + [r for r in rows[2:] if not (is_shot(r) and key_of(r, idx) in seen)]
+        n_before = sum(1 for r in rows[2:] if is_shot(r))
+        n_after = sum(1 for r in keep[2:] if is_shot(r))
         report[str(fp)] = (n_before, n_before - n_after, n_after)
         if n_before != n_after:
             out = openpyxl.Workbook(write_only=True)

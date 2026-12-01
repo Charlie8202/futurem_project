@@ -575,6 +575,71 @@ def _check_lot_specs(cfg, data, H):
             f"MES 규격행 판정 {checked}개 · 규격혼재 {mixed}개 대조; 불일치 {len(bad)}" + (f" 예 {bad[:3]}" if bad else "")]
 
 
+def _check_psd_specs(cfg, data, H):
+    """입도 판정 MES 규격 독립 재현(2026-12-01). 입도 All 추출본을 열 위치로 직접 읽는다 —
+    위 행: No(0) · 재질코드(1) · 생산 LotNo.(7) · 2.80+ 하한/상한(22/23) · 1.00+(30/31) · 0.300-(36/37). core/psd_all 을 쓰지 않는다."""
+    import json as _json
+    from pathlib import Path as _P
+    project = _P(cfg["project_dir"])
+    pos = {"혼련입도_2.80mm이상": 22, "혼련입도_1.00mm이상": 30, "혼련입도_0.300mm이하": 36}
+
+    def t(v):
+        if v is None:
+            return ""
+        if isinstance(v, float) and v.is_integer():
+            v = int(v)
+        return str(v).strip()
+
+    def n(v):
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            return None
+    spec = defaultdict(set)    # (로트, 제품, 항목) → {(하한, 상한)}
+    files = [p for p in core_config.source_files(cfg, "knead_psd") if "_All_" in p.name]
+    for p in files:
+        rows = _json.loads((project / "outputs" / "_drm_extract" / (p.name + ".json")).read_text(encoding="utf-8"))["rows"]
+        rows = [r["value"] if isinstance(r, dict) and "value" in r else r for r in rows]
+        for r in rows[2:]:
+            if not r or not t(r[0]).isdigit() or not t(r[1]):
+                continue
+            lot, prod = t(r[7]), core_products.product_of_psd(cfg, t(r[1]))
+            if not prod or not LOT.fullmatch(lot):
+                continue
+            for item, j in pos.items():
+                lo, hi = n(r[j]), n(r[j + 1]) if j + 1 < len(r) else None
+                if lo is None and hi is None:
+                    continue
+                spec[(lot, prod, item)].add((lo, hi))
+    if not files:
+        return ["입도 판정 MES 규격 재현", "PASS", "입도 All 없음 — 대조 생략"]
+    bad, checked = [], 0
+    for r in data["dataset"]:
+        for item in pos:
+            k = (r[H["로트번호"]], r[H["제품"]], item)
+            cand = spec.get(k)
+            src = r[H[f"규격_{item}_출처"]]
+            if not cand:
+                if src == "MES 규격행":
+                    bad.append((k, "MES 규격 없어야 함", src))
+                continue
+            if len(cand) > 1:
+                if src != "규격혼재":
+                    bad.append((k, "혼재여야 함", src))
+                continue
+            lo, hi = next(iter(cand))
+            checked += 1
+            if src != "MES 규격행" or r[H[f"규격_{item}_하한"]] != lo or r[H[f"규격_{item}_상한"]] != hi:
+                bad.append((k, (lo, hi), (src, r[H[f"규격_{item}_하한"]], r[H[f"규격_{item}_상한"]])))
+                continue
+            v = r[H[item + "_평균"]]
+            exp = "미상" if v is None else "이탈" if (lo is not None and v < lo) or (hi is not None and v > hi) else "적합"
+            if r[H[f"판정_{item}"]] != exp:
+                bad.append((k, exp, r[H[f"판정_{item}"]]))
+    return ["입도 판정 MES 규격 재현 (입도 All 위 행)", "PASS" if not bad else "FAIL",
+            f"MES 규격 판정 {checked}개 대조; 불일치 {len(bad)}" + (f" 예 {bad[:3]}" if bad else "")]
+
+
 def _check_customer(pi, data, H):
     """고객사 판정 독립 재현: 고객제출 시료만 · 1차 부적합 뒤 재검사가 있으면 마지막 1차 부적합 뒤 의뢰만 · 그 밖은 의뢰 전부의 최악값."""
     ph = {n: i for i, n in enumerate(pi["headers"])}
@@ -863,6 +928,9 @@ def main():
     #      제품검사 원본(추출본 위 행 규격)과 Dataset 의 최소·최대·평균 값으로 다시 판정해 대조한다.
     if "판정_부피비중" in H:
         checks.append(_check_lot_specs(cfg, data, H))
+    # 7-b2. 입도 판정 MES 규격 재현 (2026-12-01)
+    if "판정_혼련입도_2.80mm이상" in H and "knead_psd" in cfg.get("sources", {}):
+        checks.append(_check_psd_specs(cfg, data, H))
     # 7-c. 고객사 판정 재현 (2026-11-30) — core/lot_specs 를 쓰지 않고 제품검사 시료 행에서 다시 판정한다
     if "고객판정_종합" in H and args.product_inspection_json:
         checks.append(_check_customer(json.loads(Path(args.product_inspection_json).read_text(encoding="utf-8")), data, H))

@@ -62,6 +62,9 @@ def _transform_for(name: str):
     if fnmatch.fnmatch(name, "2_성형_B7_모니터링_?호_All_*.xlsx"):
         from analysis_pipeline.core import g2_all
         return g2_all.to_legacy_rows
+    if fnmatch.fnmatch(name, "1b_혼련_입도_B67_All_*.xlsx"):   # 2026-12-01 — 입도 All(2행=1검사) → 기존 1b 양식
+        from analysis_pipeline.core import psd_all
+        return psd_all.to_legacy_rows
     return None
 
 

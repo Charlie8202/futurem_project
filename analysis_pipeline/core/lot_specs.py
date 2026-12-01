@@ -136,11 +136,27 @@ def _verdict(v, lo, hi) -> str:
     return "적합"
 
 
-def apply(record: dict, spec_doc: dict, insp: dict) -> None:
+# 혼련물 입도 관리점 — MES 규격 행(입도 All 위 행) 일원화(2026-12-01 사용자 결정). 소지비중은 MES 규격 행이 없어 quality_specs 그대로
+PSD_FIELDS = {"혼련입도_2.80mm이상_평균", "혼련입도_1.00mm이상_평균", "혼련입도_0.300mm이하_평균"}
+
+
+def psd_specs_by_lot(kp):
+    """입도 집계 산출물의 mes_specs → {(로트, 제품): {Dataset 항목: {(하한, 상한)}}}."""
+    if not kp or not kp.get("mes_specs"):
+        return {}
+    h = {n: i for i, n in enumerate(kp["mes_spec_headers"])}
+    out = defaultdict(lambda: defaultdict(set))
+    for r in kp["mes_specs"]:
+        out[(r[h["로트번호"]], r[h["제품"]])][r[h["관리점"]] + "_평균"].add((r[h["하한"]], r[h["상한"]]))
+    return out
+
+
+def apply(record: dict, spec_doc: dict, insp: dict, psd: dict | None = None) -> None:
     """record(Dataset 한 행)에 적용 규격 · 판정 열을 채운다(제자리)."""
     key = (record["로트번호"], record["제품"], record["표준shape"])
     qs = core_products.resolve_specs(spec_doc, record["제품"] or "")
     mes = insp.get(key, {})
+    pmes = (psd or {}).get((record["로트번호"], record["제품"]), {})
     for field, item in SPEC_FIELDS.items():
         s = short(field)
         lo = hi = None
@@ -152,6 +168,16 @@ def apply(record: dict, spec_doc: dict, insp: dict) -> None:
                 src = "MES 규격행"
             else:
                 src = "규격혼재"
+        elif field in PSD_FIELDS and pmes.get(field):
+            cands = pmes[field]
+            if len(cands) == 1:
+                lo, hi = next(iter(cands))
+                src = "MES 규격행"
+            else:
+                src = "규격혼재"
+        elif field in PSD_FIELDS and psd:
+            # 입도 MES 규격 행이 있는 실행인데 이 로트에는 없다(입도 미연결) — quality_specs 로 메우지 않는다(일원화)
+            src = "규격없음"
         elif item and record.get("G4연결") == "Y" and field in qs:
             lo, hi = qs[field].get("min"), qs[field].get("max")
             src = "quality_specs(임시)"

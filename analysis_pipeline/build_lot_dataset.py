@@ -651,6 +651,7 @@ def build(cfg, g1, g2, g3, g4, wx, kp=None, mc=None, dr=None, mu=None, pi=None, 
     rows = []
     INSP = core_lot_specs.inspection_specs_by_lot(pi)
     CUST = core_lot_specs.customer_verdicts(pi)
+    PSD_SPEC = core_lot_specs.psd_specs_by_lot(kp)   # 입도 판정 MES 규격 행(2026-12-01)
     for (lot, product, shape) in keys:
         g1e = G1.get(lot)
         g2e = G2.get((lot, product, shape))
@@ -841,7 +842,7 @@ def build(cfg, g1, g2, g3, g4, wx, kp=None, mc=None, dr=None, mu=None, pi=None, 
         record.update(quality_scores(record.get, links, None))
         # 적용 규격 · 판정 (2026-11-30 — MES 규격 행 일원화, core/lot_specs.py)
         if spec_doc is not None:
-            core_lot_specs.apply(record, spec_doc, INSP)
+            core_lot_specs.apply(record, spec_doc, INSP, PSD_SPEC)
         core_lot_specs.apply_customer(record, CUST)
         rows.append(record)
     return rows

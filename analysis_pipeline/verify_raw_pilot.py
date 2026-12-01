@@ -167,11 +167,11 @@ def build_expected(cfg, data):
         row[0]: {"shape": row[4], "status": row[11], "product": row[1]}
         for row in data["mapping"]
     }
+    # 로트 안 shape 수 — 본체(lot_feature_pipeline: _shape.nunique())와 같이 「미상(빈 shape)」도 1개로 센다.
+    # 2026-12-01: 형상 대응표에 없는 재질(M-27SB · MY-G6LD · M-25FS 등 규격 미확정)만 있는 로트에서 본체 1 · 검증 0 으로 어긋났다.
     lot_shapes = defaultdict(set)
     for lot, _equipment, code in groups:
-        shape = mapping_by_code.get(code, {}).get("shape", "")
-        if shape:
-            lot_shapes[lot].add(shape)
+        lot_shapes[lot].add(mapping_by_code.get(code, {}).get("shape", ""))
 
     # 집계 단위는 (로트, 설비, 제품, 표준shape) — 한 shape 이 여러 배합코드를 쓸 수 있다
     # (예: MY-H53 2376 은 FYH53-2376-PH12 와 -KY12 를 함께 쓴다).

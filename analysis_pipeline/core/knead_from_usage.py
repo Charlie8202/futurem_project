@@ -49,14 +49,57 @@ def to_g1_rows(rows, equipment_prefixes):
     for r in rows[2:]:
         if not r or not any(v not in (None, "") for v in r):
             continue
-        is_head = _t(r[i_start]) != "" or _t(r[i_total]) != ""
+        cell = lambda i: r[i] if i < len(r) else None   # 사본을 다시 쓰면 끝의 빈 칸이 잘려 행이 짧아진다
+        is_head = _t(cell(i_start)) != "" or _t(cell(i_total)) != ""
         if not is_head:
             count["자재행"] += 1
             continue
-        equip = _t(r[i_equip]).replace(" ", "")
+        equip = _t(cell(i_equip)).replace(" ", "")
         if not equip.startswith(prefixes):
             count["배치_대상외설비"] += 1
             continue
         count["배치"] += 1
         out.append([r[i] if i < len(r) else None for i in pick])
     return out, count
+
+
+# ── 커밋본과 겹치는 배치 빼기 (2026-12-01 — 1c All 2026-01~08 반영) ─────────────────────────────
+# 1c All(B7 전 재질)은 2026-01~08 커밋본(G1 `1_혼련_B7 N호` · 1c `…_M-25FR_2308-2608`, M-25FR · MY-H53)과 기간이 겹친다.
+# 겹치는 배치는 커밋본 값(값 차이 0 — 2026-12-01 대조: G1 2,978 · 1c 2,892배치)을 쓰고 All 에서 뺀다. 두 번 들어가면
+# 혼련 조건 평균 · 사용자재 비율이 틀어진다. 배치 키 = (설비명 공백 제거, 혼련시작시각 분 단위).
+
+def _batch_key(equip, start) -> tuple:
+    return (_t(equip).replace(" ", ""), _t(start)[:16])
+
+
+def committed_batch_keys(files) -> set:
+    """커밋본 G1 · 1c 파일 → 배치 키 집합. 머리글 1행에서 「설비명」 · 「혼련시작시각」 위치를 찾는다."""
+    import openpyxl
+    keys = set()
+    for fp in files:
+        wb = openpyxl.load_workbook(fp, read_only=True, data_only=True)
+        it = wb.active.iter_rows(values_only=True)
+        head = [_t(x) for x in next(it)]
+        next(it, None)
+        i_s, i_e = head.index("혼련시작시각"), head.index("설비명")
+        for r in it:
+            if r and i_s < len(r) and _t(r[i_s]):
+                keys.add(_batch_key(r[i_e], r[i_s]))
+        wb.close()
+    return keys
+
+
+def drop_committed_batches(rows, keys):
+    """1c All 행(머리글 2행 포함)에서 커밋본에 있는 배치를 통째로 뺀다(머리행 + 그 뒤 자재행). 반환 (행, 뺀 배치 수, 남긴 배치 수)."""
+    head = [_t(x) for x in rows[0]]
+    i_s, i_e, i_w = head.index("혼련시작시각"), head.index("설비명"), head.index("총중량")
+    out, drop, keep, skipping = list(rows[:2]), 0, 0, False
+    cell = lambda r, i: r[i] if i < len(r) else None
+    for r in rows[2:]:
+        if r and (_t(cell(r, i_s)) or _t(cell(r, i_w))):        # 배치 머리행 — 새 배치 시작
+            skipping = _batch_key(cell(r, i_e), cell(r, i_s)) in keys
+            drop += skipping
+            keep += not skipping
+        if not skipping:
+            out.append(r)
+    return out, drop, keep

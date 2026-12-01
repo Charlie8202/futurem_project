@@ -276,7 +276,17 @@
 
 전부 원본을 고치지 않는다. 산출물은 stdout 요약 또는 별도 파일.
 
-## 현재 상태 (2026-11-30) — 이 절이 최신
+## 현재 상태 (2026-12-01) — 이 절이 최신
+
+- 현재 run `outputs/run_20261201_172656` — **40단계: 38 PASS + 2 SKIP**. Dataset **7,083 × 256**. 2026-01~11 전 공정 반영(LOG 58)
+- **신규**: `core/psd_all.py`(입도 All → 1b 양식 · 규격 행 · 겹침 제거) · `core/lot_infer.py`(연속추정, LOG 57) · `core/knead_from_usage.drop_committed_batches`(1c All 겹침 배치) ·
+  `knead_psd_feature_pipeline.mes_specs_by_lot` · `core/lot_specs.psd_specs_by_lot` · `customer_verdicts` · 독립 검증 `_check_psd_specs` · `_check_customer`
+- **판정**: 사내 `판정_*`(연결 시료 전체) · 고객사 `고객판정_*` · 입도 = MES 규격 행 · 대시보드는 Dataset 판정 열만 읽는다
+- **검증 범위**: `verify_models` 가 학습과 같은 `model_products` 로 검증(12-01)
+- **대시보드**: 제품검사 조회 · 품질 Trend 1시료 · 규격선 · 칸 집계 · 접속 승인 없음 · 주간/월별 접속 통계 · 모델 화면 「참고용」 안내
+- 남음: ③ C단계(제품검사 화면 보완) · D단계(문서 · 화면 시험)
+
+## 현재 상태 (2026-11-30)
 
 - 현재 run `outputs/run_20261130_130954` — **40단계: 38 PASS + 2 SKIP, 전체 검증 PASS**. Dataset **7,070 × 245**
 - **원본 읽기**: 커밋본 27개(`core/snapshot.py`, git 커밋본) + 새 MES 다운로드(DRM) → `analysis_pipeline/drm_extract.ps1`(Excel 읽기 전용) → `outputs/_drm_extract/*.json` →

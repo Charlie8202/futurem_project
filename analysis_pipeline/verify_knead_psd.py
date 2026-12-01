@@ -47,9 +47,12 @@ def read_raw(cfg):
     for fp in files:
         wb = openpyxl.load_workbook(fp, read_only=True, data_only=True)
         ws = wb.active
+        width = max(C.values()) + 1
         for i, row in enumerate(ws.iter_rows(values_only=True)):
             if i < 2:
                 continue
+            if len(row) < width:   # 다시 쓴 사본은 끝쪽 빈 칸이 잘린다(2026-12-01) — None 으로 채운다
+                row = tuple(row) + (None,) * (width - len(row))
             product = core_products.product_of_psd(cfg, txt(row[C["material"]]))
             if not product:
                 invalid += 1

@@ -36,11 +36,20 @@ def main():
     parser.add_argument("--dataset-json", required=True)
     parser.add_argument("--input-json", required=True)
     parser.add_argument("--reproduce-target", default="소지비중_평균")
+    parser.add_argument("--config", default="analysis_pipeline/config.json")
     args = parser.parse_args()
 
     raw = json.loads(Path(args.dataset_json).read_text(encoding="utf-8"))
     df = pd.DataFrame(raw["dataset"], columns=raw["dataset_headers"])
     dataset_cols = set(df.columns)
+    # 학습과 같은 범위로 검증한다(2026-12-01) — train_models 가 통계제외 행을 빼고 config.model_products(M-25FR · MY-H53)만
+    # 학습한다. 범위 없이 전 재질로 세면, 다른 재질에 입력이 생긴 순간(2026-01~08 혼련 조건 반영) 행 수 · 분할 · 재현이 어긋난다.
+    if "통계제외" in df.columns:
+        df = df[df["통계제외"] != "Y"].reset_index(drop=True)
+    from analysis_pipeline.core import config as core_config, products as core_products
+    allowed = core_products.model_products(core_config.load_config(args.config))
+    if "제품" in df.columns and allowed:
+        df = df[df["제품"].isin(allowed)].reset_index(drop=True)
     for c in df.columns:
         if not (str(c).startswith(("판정_", "고객판정_")) or (str(c).startswith("규격_") and str(c).endswith("_출처"))) and c not in (CATEGORICAL + ["로트번호", "표준shape", "연결상태", "온습도_출처", "재질",
                                     "G1연결", "G2연결", "G3연결", "G4연결", "4그룹완비", "미수집변수",

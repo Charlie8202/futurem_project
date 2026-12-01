@@ -247,7 +247,9 @@ def spec_history(rows):
             by[(r["제품"], name)].append((r["채취일"], lo, hi))
     out = []
     for (prod, name), recs in sorted(by.items()):
-        recs.sort()
+        # 채취일로만 정렬한다(같은 날은 원래 순서 — 안정 정렬). 튜플 전체로 정렬하면 같은 날 하한·상한 중 한쪽이
+        # 비어(None) 있을 때 숫자와 None 을 비교해 멈춘다(2026-12-01 — 2026-01~07 검사 All 반영 뒤 처음 나옴)
+        recs.sort(key=lambda x: x[0] or "")
         cur = None
         for d, lo, hi in recs:
             if cur and (cur[2], cur[3]) == (lo, hi):

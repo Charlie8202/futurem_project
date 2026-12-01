@@ -117,6 +117,32 @@ def main():
             raise SystemExit(2)
         man.step("g2-fill-ratio-check", "PASS",
                  f"MES 「충진깊이/성형치수」 = 충진깊이÷성형치수 {fill['MES충진비율_일치']:,}타 일치 · 비교불가 {fill['성형치수0이하_비교불가']:,}")
+    # 혼련 사용자재 1c All: 커밋본(G1 · 1c M-25FR 2308-2608)과 겹치는 배치를 뺀다(2026-12-01 — 2026-01~08 All 반영, 값 차이 0).
+    # 이 사본이 사용자재 집계와 아래 혼련 조건(G1) 사본 둘 다의 원천이라 여기서 한 번만 뺀다.
+    mu_files = core_config.source_files(cfg, "material_usage") if "material_usage" in cfg["sources"] else []
+    mu_all = [p for p in mu_files if "_All_" in p.name]
+    if mu_all:
+        from analysis_pipeline.core import knead_from_usage as core_kfu0
+        import openpyxl
+        base = [p for p in mu_files if "_All_" not in p.name]
+        g1_base = [p for p in (core_config.source_files(cfg, "group1") if "group1" in cfg["sources"] else [])
+                   if "_derived" not in str(p)]
+        keys = core_kfu0.committed_batch_keys(base + g1_base)
+        dropped = kept = 0
+        for src in mu_all:
+            wb = openpyxl.load_workbook(src, read_only=True, data_only=True)
+            rows = [list(r) for r in wb.active.iter_rows(values_only=True)]
+            wb.close()
+            rows2, d, k = core_kfu0.drop_committed_batches(rows, keys)
+            dropped += d; kept += k
+            if d:
+                out = openpyxl.Workbook(write_only=True)
+                ws = out.create_sheet("Sheet1")
+                for r in rows2:
+                    ws.append(r)
+                out.save(src)
+        print(f"  혼련 사용자재 1c All: 배치 {dropped + kept:,} 중 커밋본(G1 · 1c)과 겹쳐 뺌 {dropped:,} → 더함 {kept:,}")
+        man.data["mu_all_dedup"] = {"배치": dropped + kept, "커밋본과_겹쳐_뺌": dropped, "더함": kept, "커밋본_배치키": len(keys)}
     # 혼련 조건(G1) 2026-09~ : 1c All 의 배치 머리행을 G1 양식으로 옮긴 사본을 스냅숏 안에 만든다(2026-11-25 사용자 결정 (나) — B7 만)
     if cfg.get("knead_from_usage"):
         from analysis_pipeline.core import knead_from_usage as core_kfu
@@ -192,6 +218,22 @@ def main():
         print("  이후 --allow-source-change 로 재실행")
         raise SystemExit(2)
     man.step("source-hash", "PASS", f"{len(report['matched'])}개 일치")
+
+    # 혼련물 입도: All(전 재질 · 2023~) 과 겹치는 검사는 **새 파일 값**(2026-12-01 사용자 결정 — 입도만). 커밋본 사본에서 뺀다.
+    # 커밋본 사본을 고치므로 **원본 해시 확인 뒤**에 한다(2026-12-01 — 먼저 하면 기준선 해시가 달라져 실행이 멈춘다)
+    psd_files = core_config.source_files(cfg, "knead_psd") if "knead_psd" in cfg["sources"] else []
+    psd_all_files = [p for p in psd_files if "_All_" in p.name]
+    if psd_all_files:
+        from analysis_pipeline.core import psd_all as core_psd_all
+        dpsd = core_psd_all.drop_committed_psd([p for p in psd_files if "_All_" not in p.name], psd_all_files)
+        totp = [sum(v[i] for v in dpsd.values()) for i in range(3)]
+        tcp = Counter()
+        for k, v in core_snapshot.transform_counts.items():
+            if k.startswith("1b_") and "_All_" in k:
+                tcp.update(v)
+        print(f"  혼련물 입도 All: 검사 {tcp['검사']:,}(요약행 {tcp['요약행']:,} 제외) · 커밋본 {totp[0]:,} 중 All 과 겹쳐 뺌 {totp[1]:,} → 남김 {totp[2]:,}")
+        man.data["psd_all_dedup"] = {"All_검사": tcp["검사"], "All_요약행": tcp["요약행"], "커밋본": totp[0],
+                                     "커밋본_겹쳐_뺌": totp[1], "커밋본_남김": totp[2], "규칙": "겹치면 새 파일(All) 값"}
 
     g2_json = run_dir / "group2" / "group2_lot_features.json"
     g1_json = run_dir / "group1" / "group1_lot_features.json"
@@ -453,7 +495,7 @@ def main():
                 "기초 예측 모델 학습 (소지비중·부피비중·기공률·압축강도)")
         man.step("model-train", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
         if r.returncode == 0:
-            r = run([PY, "-m", "analysis_pipeline.models.verify_models",
+            r = run([PY, "-m", "analysis_pipeline.models.verify_models", "--config", args.config,
                      "--dataset-json", str(dataset_json), "--input-json", str(model_json)],
                     "예측 모델 검증")
             man.step("model-verify", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])

@@ -36,7 +36,8 @@
     ],
     "knead_psd": [
       "1b_혼련_입도.xlsx",
-      "1b_혼련_입도_MY-H53.xlsx"
+      "1b_혼련_입도_MY-H53.xlsx",
+      "1b_혼련_입도_B67_All_*.xlsx"
     ],
     "material_cfmg": [
       "0_원료_CFMG.xlsx",
@@ -66,11 +67,6 @@
       "0_원료_CFMG_2609-2611.xlsx",
       "0_원료_CFMH_2308-2611.xlsx",
       "0_원료_CFMR_2308-2611.xlsx"
-    ]
-  },
-  "sources_new": {
-    "knead_psd": [
-      "1b_혼련_입도_B67_All_*.xlsx"
     ]
   },
   "_products_note": "products = 분석(통계) 대상. 2026-11-25 사용자 결정: 전 재질 + MY-H53R 포함. 코드 규칙은 새 G3·G4 원본에서 확인 — g34=<재질>_<형상>, psd=M<재질>, knead=M<재질>_2(B7)·_6(B6). g2 배합코드 앞자리는 G2·G3/G4 공통 로트로 대응을 확인한 22종만 둔다(그 밖 재질은 B7 성형 G2 없음). 시험·이상 코드(FTEST·CM-1·MS-10·빈칸)는 재질로 두지 않는다(행 보존, shape없음·로트형식 제외로 집계 — 사용자 결정 (가)). model_products = 예측 모델·조기 경보 학습 대상(고정 — 넓히려면 따로 승인).",
@@ -446,5 +442,6 @@
     "B7"
   ],
   "_knead_note": "knead_from_usage = 2026-09~ 혼련 조건(G1) 원천. 1c All 배치 머리행 → G1 양식(core/knead_from_usage.py, 스냅숏 _derived/). knead_condition_equipment = 혼련 조건 대상 설비명 앞머리. 2026-11-25 사용자 결정 (나): B7 만(B6 는 혼련 조건 미수집 — 혼련시간·혼련물온도·모터전류 0%). B6 수집 시작 시 'B6' 추가.",
-  "_material_note": "material_cfmg = 원료 물성 feature(CFMG 시간창)용 — CFMG 만. material_inbound = 사용자재 실투입 배치의 원료 Lot 실연결용 — CFMG·CFMH·CFMR(2026-11-25 사용자 결정: CFMH·CFMR 은 실연결에만). 새 원료 파일은 core/material_all.py 로 커밋본 49열 양식에 맞춘다."
+  "_material_note": "material_cfmg = 원료 물성 feature(CFMG 시간창)용 — CFMG 만. material_inbound = 사용자재 실투입 배치의 원료 Lot 실연결용 — CFMG·CFMH·CFMR(2026-11-25 사용자 결정: CFMH·CFMR 은 실연결에만). 새 원료 파일은 core/material_all.py 로 커밋본 49열 양식에 맞춘다.",
+  "_psd_note": "knead_psd = 커밋본 1b(M-25FR · MY-H53) + 입도 All(B6 · B7 전 재질, 2023~, core/psd_all.py 로 1b 양식 변환). 겹치는 검사(재질코드 + 의뢰일시 + 설비명 + 차수)는 새 파일(All) 값 — 커밋본 사본에서 뺀다(2026-12-01 사용자 결정, 입도만). 입도 판정 규격 = 검사마다 All 위 행의 MES 규격(2026-12-01 사용자 결정 — MES 규격 행 일원화)."
 }

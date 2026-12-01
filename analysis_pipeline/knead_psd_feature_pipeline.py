@@ -176,6 +176,39 @@ def _summary_headers():
     return h
 
 
+def mes_specs_by_lot(cfg):
+    """입도 All 추출본의 위 행(검사마다 MES 규격) → 로트 · 제품 · 관리점별 (하한, 상한) 집합 (2026-12-01 사용자 결정 — 입도 판정 MES 규격 행 일원화).
+
+    변환된 1b 사본에는 규격 행이 없으므로 DRM 추출본(outputs/_drm_extract)에서 직접 읽는다. 생산 LotNo 가 로트 꼴인 검사만.
+    반환: (rows [[로트, 제품, 관리점(Dataset 접두어), 하한, 상한, 검사수]], 건수표)
+    """
+    from analysis_pipeline.core import drm_extract as core_dx, psd_all as core_psd_all
+    project = Path(cfg["project_dir"])
+    acc = defaultdict(Counter)
+    count = Counter()
+    for fp in core_config.source_files(cfg, "knead_psd"):
+        if "_All_" not in fp.name:
+            continue
+        ext = project / "outputs" / "_drm_extract" / (fp.name + ".json")
+        if not ext.exists():
+            count["추출본없음"] += 1
+            continue
+        for mat, _req, _eq, _rnd, lot, _day, point, lo, hi, _v, _f in core_psd_all.spec_rows(core_dx.load_extract(ext)["rows"], fp.name):
+            product = core_products.product_of_psd(cfg, mat)
+            if not product or not LOT_PATTERN.fullmatch(lot):
+                count["로트없음_또는_재질미상"] += 1
+                continue
+            acc[(lot, product, core_psd_all.SPEC_POINTS[point])][(lo, hi)] += 1
+            count["규격"] += 1
+    rows = []
+    for (lot, product, prefix), c in sorted(acc.items()):
+        for (lo, hi), n in sorted(c.items(), key=lambda x: (-x[1], str(x[0]))):
+            rows.append([lot, product, prefix, lo, hi, n])
+    count["로트관리점"] = len(acc)
+    count["규격혼재_로트관리점"] = sum(1 for c in acc.values() if len(c) > 1)
+    return rows, count
+
+
 def main():
     parser = argparse.ArgumentParser(description="혼련물 입도(PSD) 로트 특성")
     parser.add_argument("--config", default="analysis_pipeline/config.json")
@@ -193,6 +226,7 @@ def main():
 
     linked, unlinked, invalid = load_records(cfg)
     summary, measures = aggregate(linked)
+    spec_rows, spec_count = mes_specs_by_lot(cfg)
 
     unlinked_rows = [
         [r["recipe_code"], r["equipment"], r["inspect_type"], r["evaluation"],
@@ -209,6 +243,8 @@ def main():
         "unlinked_headers": ["배합코드", "설비명", "검사유형", "평가", "채취일자",
                              "3.35mm+", "2.80mm+", "1.00mm+", "0.300mm-", "0.075mm-"],
         "unlinked": unlinked_rows,
+        "mes_spec_headers": ["로트번호", "제품", "관리점", "하한", "상한", "검사수"],
+        "mes_specs": spec_rows,
         "rule_headers": ["구분", "적용기준"],
         "rules": [
             ["집계 키", "생산 LotNo. + 제품 (혼련물 검사, shape 없음 → 통합 시 같은 제품 로트의 각 표준shape 행에 복제)"],
@@ -217,7 +253,9 @@ def main():
             ["평가", "불량률 아님. 검사 기록 건수·비율(합격/불합격)"],
             ["배합·설비", "로트당 다중이면 대표(최빈)+혼재 플래그, 전체 목록도 보존"],
             ["생산 LotNo. 없는 행", "미연결_입도기록 으로 보존, 집계·조인 제외 (입력 누락. MES 복구 시 재실행으로 편입)"],
-            ["재질코드 != MM-25FR", "시트 하단 SPC 요약행 등 → 무효, 버림"],
+            ["재질코드", "config.products 의 입도 재질코드(MM-25FR · MMY-H53 …)에 없는 행(시트 하단 SPC 요약행 · MTEST 등) → 무효, 버림"],
+            ["원본", "커밋본 1b(M-25FR · MY-H53) + 입도 All(B6 · B7 전 재질, 2023~ — core/psd_all.py 로 1b 양식). 겹치는 검사는 새 파일(All) 값(2026-12-01 사용자 결정)"],
+            ["MES 규격", "입도 All 위 행 = 검사마다 MES 규격(하한 · 상한) → mes_specs(로트 · 제품 · 관리점). 로트 판정은 이 규격(core/lot_specs, 2026-12-01 일원화)"],
         ],
         "scope": {
             "linked_rows": len(linked),
@@ -225,6 +263,7 @@ def main():
             "invalid": dict(invalid),
             "lot_keys": len(summary),
             "unique_lots": len({r["lot"] for r in linked}),
+            "mes_specs": dict(spec_count),
         },
     }
     output = Path(args.output_json)
