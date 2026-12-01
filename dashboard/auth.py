@@ -8,7 +8,9 @@
 
 권한 (사용자 결정)
   - 관리자: config 의 admins (시작 220446). 관리자 메뉴에서 더할 수 있다
-  - 열람: 관리자가 승인한 사번만. 처음 로그인한 사람은 「승인 대기」로 등록되고 화면을 못 본다
+  - 열람: **EP 로그인하면 바로 열람**(2026-12-01 사용자 결정 — 관리자 승인 없음). 처음 로그인한 사람은 「승인」 으로
+    등록되고 승인자 칸에 AUTO_APPROVER 를 남긴다. 예전에 「대기」 로 남은 사람도 다음 로그인 때 승인으로 바꾼다.
+    「차단」 은 남긴다 — 관리자가 차단한 사번은 EP 로그인해도 못 본다(퇴사자 · 오접속 대비)
   - 이 PC(localhost) 접속: 로그인 없이 열람 권한(자동 승인). 관리자 메뉴는 이 PC 에서도 EP 로그인해야 열린다
   - 로그인 유지: 8시간
 
@@ -52,6 +54,7 @@ DASH_PORT = int(os.environ.get("DASH_PORT", "8502"))
 RELAY_PORT = int(os.environ.get("DASH_RELAY_PORT", "8503"))
 
 STATUS_OK, STATUS_WAIT, STATUS_BLOCK = "승인", "대기", "차단"
+AUTO_APPROVER = "자동(EP 로그인)"   # 승인자 칸 — 관리자 승인 없이 EP 로그인으로 열람(2026-12-01)
 LOCAL_IPS = {"localhost", "127.0.0.1", "::1"}
 
 _LOCK = threading.Lock()
@@ -135,9 +138,11 @@ def register_login(info: dict, ip: str) -> str:
         users = _read(USERS_PATH)
         u = users.get(emp)
         if u is None:
-            u = {"상태": STATUS_OK if emp in INITIAL_ADMINS else STATUS_WAIT,
-                 "관리자": emp in INITIAL_ADMINS, "처음": _now()}
+            u = {"상태": STATUS_OK, "관리자": emp in INITIAL_ADMINS, "처음": _now(),
+                 "승인자": AUTO_APPROVER, "승인시각": _now()}
             users[emp] = u
+        elif u.get("상태") in (STATUS_WAIT, "", None):   # 예전 「대기」 → 승인. 「차단」 은 그대로 둔다
+            u["상태"], u["승인자"], u["승인시각"] = STATUS_OK, AUTO_APPROVER, _now()
         for k in ("이름", "부서", "부서코드", "회사", "메일", "로그인ID"):
             if info.get(k):
                 u[k] = info[k]

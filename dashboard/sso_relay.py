@@ -19,6 +19,7 @@ import urllib.parse
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import access_log  # noqa: E402
 import auth  # noqa: E402
 
 TOKEN_KEYS = ("ssoToken", "ssotoken", "SSOTOKEN")
@@ -85,6 +86,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                   f"<a href='{html.escape(target)}'>대시보드로</a></p>"))
             return
         sid = auth.register_login(info, self._client_ip())
+        access_log.log_login(info, self._client_ip())   # 접속 기록 「로그인」(2026-12-01) — 실패해도 로그인은 막지 않는다
         cookie = (f"{auth.COOKIE_NAME}={sid}; Path=/; HttpOnly; SameSite=Lax; "
                   f"Max-Age={auth.SESSION_HOURS * 3600}")
         self._send(302, _page("대시보드로 이동합니다", f"<p><a href='{html.escape(target)}'>대시보드</a></p>", target),

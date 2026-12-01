@@ -60,16 +60,16 @@ def _gate():
         return {"사번": "", "이름": "이 PC", "부서": "", "상태": auth.STATUS_OK, "관리자": False, "로컬": True}
 
     st.markdown("## 내화물 제조 AI 품질분석")
+    # 승인 대기 단계는 없다(2026-12-01) — EP 로그인하면 바로 열람. 예전에 「대기」 로 남은 사람은 다음 로그인 때 승인된다.
     if user and user.get("상태") == auth.STATUS_WAIT:
-        st.info(f"**{user.get('이름') or user['사번']}** ({user.get('부서', '')}) 님, 열람 승인을 기다리고 있습니다. "
-                "관리자가 승인하면 이 화면을 새로 고쳐 들어오실 수 있습니다.")
+        st.info("다시 로그인하면 바로 들어오실 수 있습니다(승인 절차가 없어졌습니다).")
         access_log.log_visit("승인대기", user)
-        st.link_button("다른 계정으로 · 로그아웃", f"http://{auth.allowed_host(host)}:{auth.RELAY_PORT}/auth/logout?next={auth.allowed_host(host)}")
+        st.link_button("EP 로그인", auth.login_url(auth.allowed_host(host)), type="primary")
     elif user and user.get("상태") == auth.STATUS_BLOCK:
         st.error("열람 권한이 없습니다. 관리자에게 문의해 주세요.")
         access_log.log_visit("차단", user)
     else:
-        st.write("사내 EP 로그인으로 들어옵니다. 관리자가 승인한 분만 볼 수 있습니다.")
+        st.write("사내 EP 로그인으로 들어옵니다.")
         st.link_button("EP 로그인", auth.login_url(auth.allowed_host(host)), type="primary")
         st.caption(f"EP 에 로그인되어 있지 않으면 EP 홈에서 멈춥니다. 그때는 [EP]({auth.EP_HOME}) 에 먼저 로그인한 뒤 "
                    "이 화면에서 버튼을 다시 눌러 주세요.")
@@ -1355,7 +1355,9 @@ def _quality_trend():
                alt.Tooltip("값:Q", format=".4g")]
         if by and by in pt.columns:
             tip.append(alt.Tooltip(f"{by}:N", title=by))
-        tip += [k for k in ("의뢰번호", "원본파일", "엑셀행") if k in pt.columns]
+        # 의뢰번호 · 원본파일 · 엑셀행은 툴팁에서 뺀다(사용자 결정 2026-12-01) — 점마다 긴 글자를 보내면
+        # 브라우저 그리기가 느려진다(30만 점 12.4 → 9.4초 실측). 숨긴 점 세기 · 배치 중복 제거는 위에서 이미 끝났다.
+        pt = pt.drop(columns=[k for k in ("의뢰번호", "원본파일", "엑셀행") if k in pt.columns])
         color_field = by if by and by in pt.columns else "지표"
         enc = {
             "x": alt.X("_날짜:T", title=None, axis=alt.Axis(format="%Y-%m")),
@@ -4095,17 +4097,22 @@ def render_admin():
              "승인자": v.get("승인자", ""), "승인시각": v.get("승인시각", "")} for k, v in users.items()]
     udf = pd.DataFrame(rows)
 
-    st.markdown("#### 승인 대기")
-    wait = udf[udf["상태"] == auth.STATUS_WAIT] if not udf.empty else udf
-    if wait.empty:
-        st.caption("대기 중인 사람이 없습니다.")
-    for _, r in wait.iterrows():
-        c1, c2, c3 = st.columns([4, 1, 1])
-        c1.write(f"**{r['이름'] or r['사번']}** · {r['부서']} · 사번 {r['사번']} · 처음 {r['처음']}")
-        if c2.button("승인", key=f"ok_{r['사번']}"):
-            auth.set_status(r["사번"], auth.STATUS_OK, me); st.rerun()
-        if c3.button("거절", key=f"no_{r['사번']}"):
+    st.markdown("#### 최근 처음 접속한 사람 &nbsp; <small>(최근 14일 · EP 로그인하면 바로 열람 — 승인 절차 없음)</small>",
+                unsafe_allow_html=True)
+    recent_cut = (pd.Timestamp.now() - pd.Timedelta(days=14)).strftime("%Y-%m-%d")
+    fresh = (udf[(udf["처음"].astype(str) >= recent_cut) & (udf["상태"] != auth.STATUS_BLOCK)]
+             .sort_values("처음", ascending=False) if not udf.empty else udf)
+    if fresh.empty:
+        st.caption("최근 14일 안에 처음 접속한 사람이 없습니다.")
+    for _, r in fresh.iterrows():
+        c1, c2 = st.columns([5, 1])
+        c1.write(f"**{r['이름'] or r['사번']}** · {r['부서']} · 사번 {r['사번']} · 처음 {r['처음']} · 마지막 {r['마지막']}")
+        if r["사번"] not in auth.INITIAL_ADMINS and c2.button("차단", key=f"no_{r['사번']}"):
             auth.set_status(r["사번"], auth.STATUS_BLOCK, me); st.rerun()
+    blocked = udf[udf["상태"] == auth.STATUS_BLOCK] if not udf.empty else udf
+    if not blocked.empty:
+        st.caption("차단된 사람: " + ", ".join(f"{r['이름'] or r['사번']}({r['사번']})" for _, r in blocked.iterrows())
+                   + " — 아래 「작업」 에서 「열람 승인」 으로 풀 수 있습니다.")
 
     st.markdown("#### 사용자")
     if not udf.empty:
@@ -4113,44 +4120,66 @@ def render_admin():
                      use_container_width=True)
     a1, a2, a3 = st.columns([2, 2, 2])
     emp = a1.text_input("사번", key="adm_emp", placeholder="예: 123456")
-    act = a2.selectbox("작업", ["열람 승인", "열람 해제(차단)", "관리자 지정", "관리자 해제"], key="adm_act")
+    act = a2.selectbox("작업", ["열람 해제(차단)", "열람 승인(차단 풀기)", "관리자 지정", "관리자 해제"], key="adm_act")
     if a3.button("적용", key="adm_apply") and emp.strip():
         e = emp.strip()
         if e in auth.INITIAL_ADMINS:
             st.warning("시작 관리자는 바꿀 수 없습니다.")
-        elif act == "열람 승인":
+        elif act == "열람 승인(차단 풀기)":
             (auth.set_status(e, auth.STATUS_OK, me) if e in users else auth.add_user(e, me)); st.rerun()
         elif act == "열람 해제(차단)":
-            auth.set_status(e, auth.STATUS_BLOCK, me); st.rerun()
+            (None if e in users else auth.add_user(e, me)); auth.set_status(e, auth.STATUS_BLOCK, me); st.rerun()
         elif act == "관리자 지정":
             (None if e in users else auth.add_user(e, me)); auth.set_admin(e, True, me); st.rerun()
         else:
             auth.set_admin(e, False, me); st.rerun()
-    st.caption("아직 로그인한 적 없는 사번도 미리 승인할 수 있습니다(이름·부서는 첫 로그인 때 채워집니다). "
+    st.caption("EP 로그인하면 누구나 바로 열람합니다. 「차단」 한 사번만 못 봅니다(로그인한 적 없는 사번도 미리 차단할 수 있습니다 — 이름·부서는 첫 로그인 때 채워집니다). "
                f"시작 관리자 {', '.join(auth.INITIAL_ADMINS)} 는 바꿀 수 없습니다.")
 
-    st.markdown("#### 접속 기록")
+    st.markdown("#### 접속 통계 &nbsp; <small>(주간 = 월요일 시작 · 월별)</small>", unsafe_allow_html=True)
     alog = access_log.load_log()
+    n_test = access_log.test_log_rows()
     if alog.empty:
         st.caption("기록이 없습니다.")
         return
-    named = alog[alog["사번"] != ""] if "사번" in alog else alog.iloc[0:0]
-    m1, m2, m3 = st.columns(3)
-    m1.metric("로그인한 사람", f"{named['사번'].nunique():,}" if not named.empty else "0")
-    m2.metric("방문(세션)", f"{alog['세션'].nunique():,}")
-    m3.metric("메뉴 조회", f"{len(alog):,}")
-    if not named.empty:
-        by_person = (named.groupby(["사번", "이름", "부서"])
-                     .agg(**{"방문(세션)": ("세션", "nunique"), "메뉴 조회": ("메뉴", "size"),
-                             "IP": ("IP", lambda x: ", ".join(sorted(set(x)))),
-                             "마지막": ("시각", "max")})
-                     .reset_index().sort_values("방문(세션)", ascending=False))
-        st.markdown("**사람별**")
-        st.dataframe(by_person, hide_index=True, use_container_width=True)
-        by_dept = (named.groupby("부서").agg(**{"사람": ("사번", "nunique"), "방문(세션)": ("세션", "nunique")})
-                   .reset_index().sort_values("방문(세션)", ascending=False))
-        st.markdown("**부서별**")
-        st.dataframe(by_dept, hide_index=True, use_container_width=True)
+    s1, s2, s3 = st.columns([1.2, 1.6, 3])
+    unit = s1.radio("단위", ["주", "월"], horizontal=True, key="adm_stat_unit")
+    inc_local = s2.checkbox("이 PC(로그인 없음) 방문 포함", value=True, key="adm_stat_local",
+                            help="이 PC 에서 localhost 로 연 방문은 사번이 없다. 끄면 방문 · 메뉴 조회 수에서 뺀다(접속자 수는 원래 사번만 센다).")
+    ps = access_log.period_stats(alog, unit, inc_local)
+    sm = ps.get("요약", pd.DataFrame())
+    named = alog[alog["사번"] != ""]
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("접속자(전체 기간)", f"{named['사번'].nunique():,}")
+    m2.metric("로그인", f"{int((alog['이벤트'] == '로그인').sum()):,}",
+              help="EP 로그인 성공 횟수 — 2026-12-01 부터 기록(그 전 로그인은 세지 않는다)")
+    m3.metric("방문(세션)", f"{alog.loc[alog['세션'] != '', '세션'].nunique():,}")
+    m4.metric("메뉴 조회", f"{int(alog['이벤트'].isin(['접속', '메뉴']).sum()):,}")
+    if not sm.empty:
+        long = sm.melt(id_vars="기간", value_vars=["접속자(사번)", "방문(세션)"], var_name="지표", value_name="수")
+        st.altair_chart(
+            alt.Chart(long).mark_bar().encode(
+                x=alt.X("기간:N", title=None, sort=sm["기간"].tolist(), axis=alt.Axis(labelAngle=-45)),
+                xOffset="지표:N",
+                y=alt.Y("수:Q", title=None),
+                color=alt.Color("지표:N", title=None, scale=alt.Scale(range=[SERIES_COLORS[0], SERIES_COLORS[1]])),
+                tooltip=["기간", "지표", "수"]).properties(height=240),
+            use_container_width=True)
+        st.dataframe(sm.sort_values("기간", ascending=False), hide_index=True, use_container_width=True)
+        st.download_button(f"{unit}별 요약 CSV", sm.to_csv(index=False).encode("utf-8-sig"),
+                           file_name=f"접속통계_{unit}별.csv", mime="text/csv", key="adm_stat_csv")
+    st.caption("**접속자** = 고유 사번(EP 로그인한 사람) · **처음 접속자** = 그 기간에 처음 나타난 사번 · "
+               "**로그인** = EP 로그인 성공 횟수(2026-12-01 부터) · **방문** = 브라우저 세션(새로고침하면 새 세션) · "
+               "**메뉴 조회** = 화면을 연 횟수(로그인 · 대기 화면 제외). "
+               + (f"화면 시험 기록 {n_test:,}행은 별도 파일(`{access_log.TEST_LOG_PATH.name}`)로 옮겨 통계에서 뺐습니다." if n_test else ""))
+    t1, t2, t3 = st.tabs(["사람별", "부서별", "메뉴별"])
+    with t1:
+        st.dataframe(ps.get("사람", pd.DataFrame()), hide_index=True, use_container_width=True)
+    with t2:
+        st.dataframe(ps.get("부서", pd.DataFrame()), hide_index=True, use_container_width=True)
+    with t3:
+        st.dataframe(ps.get("메뉴", pd.DataFrame()), hide_index=True, use_container_width=True)
+        st.caption("메뉴 × 기간 조회 수(최근 기간이 왼쪽).")
     with st.expander("최근 기록 300건"):
         st.dataframe(alog.iloc[::-1].head(300), hide_index=True, use_container_width=True)
 
