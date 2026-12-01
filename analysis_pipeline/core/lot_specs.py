@@ -38,6 +38,64 @@ def short(field: str) -> str:
     return field.replace("_평균", "")
 
 
+# ---------------------------------------------------------------- 고객사 판정 (2026-11-30 사용자 결정)
+# 사내 판정(판정_<항목>) = 로트에 연결된 시료 전체(고객제출 · TEST · 비고 로트 · 비고 의뢰번호 · 연속추정)의 최악값 — 주 분석.
+# 고객사 판정(고객판정_<항목>) = 생산 LotNo 칸에 로트가 적힌 시료 중 TEST · 실로 TEST 가 아닌 시료(제품검사 산출물 「고객제출」=Y)만.
+#   1차 부적합 뒤 재검사가 있으면 **마지막 1차 부적합 뒤의 의뢰들만** 본다(재검사가 규격을 만족하면 합격 출고).
+#   재검사가 아닌데 의뢰가 여러 건이면(집중 품질 분석) 그 의뢰들 모두의 최악값.
+CUSTOMER_ITEMS = ["부피비중", "기공률", "압축강도", "열간곡강도", "MgO", "T.C", "Al2O3", "SiO2"]
+FIRST_FAIL = "1차 부적합"
+
+
+def customer_columns() -> list[str]:
+    return [f"고객판정_{it}" for it in CUSTOMER_ITEMS] + ["고객판정_종합", "고객판정_근거의뢰", "고객판정_재검사"]
+
+
+def customer_verdicts(pi) -> dict:
+    """제품검사 산출물 → {(로트, 제품, shape): {열: 값}}. 고객제출 시료가 없는 로트는 없음(빈 칸)."""
+    if not pi:
+        return {}
+    h = {n: i for i, n in enumerate(pi["headers"])}
+    if "고객제출" not in h:
+        return {}
+    reqs = defaultdict(lambda: defaultdict(list))   # key → 의뢰(의뢰번호) → 시료 행
+    for r in pi["samples"]:
+        if r[h["고객제출"]] != "Y" or not r[h["로트번호"]]:
+            continue
+        key = (r[h["로트번호"]], r[h["제품"]], r[h["표준shape"]])
+        reqs[key][r[h["의뢰번호"]]].append(r)
+    out = {}
+    for key, by_req in reqs.items():
+        # 의뢰 순서 = 의뢰일시 → 의뢰번호(같은 시각이면). 글자 비교 — 'YYYY-MM-DD HH:MM:SS' 꼴
+        order = sorted(by_req, key=lambda q: (str(by_req[q][0][h["의뢰일시"]] or ""), q))
+        fails = [i for i, q in enumerate(order) if by_req[q][0][h["검사유형"]] == FIRST_FAIL]
+        retest = bool(fails) and fails[-1] < len(order) - 1
+        use = order[fails[-1] + 1:] if retest else order
+        rows = [r for q in use for r in by_req[q]]
+        rec = {}
+        worst = "적합"
+        any_judged = False
+        for it in CUSTOMER_ITEMS:
+            vs = [r[h[f"{it}_판정"]] for r in rows]
+            v = "이탈" if "이탈" in vs else "적합" if "적합" in vs else "미상"
+            rec[f"고객판정_{it}"] = v
+            if v != "미상":
+                any_judged = True
+            if v == "이탈":
+                worst = "이탈"
+        rec["고객판정_종합"] = worst if any_judged else "미상"
+        rec["고객판정_근거의뢰"] = " | ".join(use)
+        rec["고객판정_재검사"] = "Y" if retest else ""
+        out[key] = rec
+    return out
+
+
+def apply_customer(record: dict, cust: dict) -> None:
+    rec = cust.get((record["로트번호"], record["제품"], record["표준shape"]))
+    for c in customer_columns():
+        record[c] = rec.get(c) if rec else None
+
+
 def spec_columns() -> list[str]:
     """Dataset 에 더하는 열 — 항목마다 규격하한 · 규격상한 · 규격출처 · 판정."""
     cols = []
@@ -55,6 +113,9 @@ def inspection_specs_by_lot(pi):
     out = defaultdict(lambda: defaultdict(set))
     for r in pi["samples"]:
         if r[h["판정근거"]] != "MES 규격행" or not r[h["로트번호"]]:
+            continue
+        # 로트 적용 규격은 확실히 연결된 시료로만 정한다 — 연속추정 시료는 판정(값)에는 들어가도 규격 출처는 되지 않는다
+        if "로트연결" in h and r[h["로트연결"]] == "연속추정":
             continue
         key = (r[h["로트번호"]], r[h["제품"]], r[h["표준shape"]])
         for item in set(v for v in SPEC_FIELDS.values() if v):

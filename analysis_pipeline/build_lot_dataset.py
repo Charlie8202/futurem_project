@@ -615,6 +615,8 @@ DATASET_HEADERS = [
     *USAGE_COLS,
     # 적용 규격 · 판정 (2026-11-30 사용자 승인 — 제품검사 항목은 MES 규격 행, 소지비중·입도는 quality_specs)
     *core_lot_specs.spec_columns(),
+    # 고객사 판정 (2026-11-30 사용자 결정 — 생산 LotNo 칸 시료 · TEST 제외 · 재검사 = 마지막 1차 부적합 뒤 의뢰). 판정_<항목> 은 사내(전체) 판정
+    *core_lot_specs.customer_columns(),
     # 건조로 온도 — 성형종료 기준 [t, t+24h] 창, 6개 존 + 피크 + 전체
     "건조로연결", "건조로_투입기준", "건조로_창시간수",
     "건조로_TI01_평균", "건조로_TI02_평균", "건조로_TI03_평균",
@@ -648,6 +650,7 @@ def build(cfg, g1, g2, g3, g4, wx, kp=None, mc=None, dr=None, mu=None, pi=None, 
     keys = sorted(set(G2) | set(G3) | set(G4))
     rows = []
     INSP = core_lot_specs.inspection_specs_by_lot(pi)
+    CUST = core_lot_specs.customer_verdicts(pi)
     for (lot, product, shape) in keys:
         g1e = G1.get(lot)
         g2e = G2.get((lot, product, shape))
@@ -839,6 +842,7 @@ def build(cfg, g1, g2, g3, g4, wx, kp=None, mc=None, dr=None, mu=None, pi=None, 
         # 적용 규격 · 판정 (2026-11-30 — MES 규격 행 일원화, core/lot_specs.py)
         if spec_doc is not None:
             core_lot_specs.apply(record, spec_doc, INSP)
+        core_lot_specs.apply_customer(record, CUST)
         rows.append(record)
     return rows
 

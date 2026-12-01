@@ -384,7 +384,8 @@ def main():
             man.save(); raise SystemExit(1)
 
         r = run([PY, "-m", "analysis_pipeline.verify_lot_dataset", "--config", args.config,
-                 "--input-json", str(dataset_json), "--group2-json", str(g2_json)],
+                 "--input-json", str(dataset_json), "--group2-json", str(g2_json)]
+                + (["--product-inspection-json", str(pi_json)] if pi_json.exists() else []),
                 "통합 Dataset 독립 검증")
         man.step("dataset-verify", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
         if r.returncode != 0:

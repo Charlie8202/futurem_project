@@ -128,29 +128,67 @@ def read_group_lotshape(cfg, name, value_roles):
 
     out = defaultdict(lambda: defaultdict(list))
     counts = defaultdict(int)
+    pend = []   # G4: 로트를 못 찾은 행 — 연속추정 후보 (파일, 엑셀행, 자재코드, 채취일, 값)
+    seen = []   # G4: 모든 행 (파일, 엑셀행, 자재코드, 로트 또는 '', LotNo 칸 글자, 채취일)
     for t in tables:
         ci = {r: t.index(r) for r in ({"lot", "material"} | set(value_roles))}
         c_memo = t.index("memo") if t.has_role("memo") else None
-        for _er, row in t.iter_rows():
-            lot = txt(row[ci["lot"]])
+        c_day = t.index("sample_date") if t.has_role("sample_date") else None
+        for er, row in t.iter_rows():
+            raw = txt(row[ci["lot"]])
+            lot = raw
             if not LOT.fullmatch(lot):
                 if name != "group4" or c_memo is None:
                     continue
-                memo = txt(row[c_memo])
-                m = LOT_IN_MEMO.search(memo)
-                if m:
-                    lot = m.group(0)
-                else:
-                    d = REQ_IN_MEMO.search(memo)
-                    cand = req_to_lot.get(d.group(1) + d.group(2)) if d else None
-                    if not cand or len(cand) != 1:
-                        continue
-                    lot = next(iter(cand))
-            prod, shp = core_products.split_material(cfg, txt(row[ci["material"]]))
+                lot = ""
+                if not raw:   # LotNo 칸에 값이 있는데 로트 꼴이 아니면(S형 등) 로트에서 제외(2026-11-30)
+                    memo = txt(row[c_memo])
+                    m = LOT_IN_MEMO.search(memo)
+                    if m:
+                        lot = m.group(0)
+                    else:
+                        d = REQ_IN_MEMO.search(memo)
+                        cand = req_to_lot.get(d.group(1) + d.group(2)) if d else None
+                        if cand and len(cand) == 1:
+                            lot = next(iter(cand))
+            mat = txt(row[ci["material"]])
+            day = dt(row[c_day]) if c_day is not None else None
+            if name == "group4":
+                seen.append((t.file, er, mat, lot, raw, day))
+                if not lot:
+                    pend.append((t.file, er, mat, day, {role: num(row[ci[role]]) for role in value_roles}))
+                    continue
+            prod, shp = core_products.split_material(cfg, mat)
             key = (lot, prod, shp)
             counts[key] += 1
             for role in value_roles:
                 out[key][role].append(num(row[ci[role]]))
+    if name == "group4" and pend:
+        # 연속추정(2026-11-30): 같은 파일 · 같은 자재코드가 끊기지 않는 행 묶음 안에 알려진 로트가 1개이고,
+        # 그 로트 행과 채취일이 같은 날인 행만 그 로트로. 본체 core/lot_infer 를 쓰지 않고 다시 적는다.
+        seen.sort(key=lambda x: (x[0], x[1]))
+        block_of, blk, prev = {}, 0, None
+        for f, er, mat, _lot, _raw, _day in seen:
+            if (f, mat) != prev:
+                blk += 1
+                prev = (f, mat)
+            block_of[(f, er)] = blk
+        lots_in, days_in = defaultdict(set), defaultdict(set)
+        for f, er, mat, lot, _raw, day in seen:
+            if lot:
+                lots_in[block_of[(f, er)]].add(lot)
+                if day:
+                    days_in[block_of[(f, er)]].add(day.date())
+        raw_of = {(f, er): raw for f, er, _m, _l, raw, _d in seen}
+        for f, er, mat, day, vals in pend:
+            b = block_of[(f, er)]
+            if raw_of[(f, er)] or day is None or len(lots_in[b]) != 1 or day.date() not in days_in[b]:
+                continue
+            prod, shp = core_products.split_material(cfg, mat)
+            key = (next(iter(lots_in[b])), prod, shp)
+            counts[key] += 1
+            for role in value_roles:
+                out[key][role].append(vals[role])
     return out, counts
 
 
@@ -483,6 +521,8 @@ def _check_lot_specs(cfg, data, H):
         wb.close()
     for top in samples:
         lot = t(top[4])
+        if lot and not lot_re.fullmatch(lot):
+            continue   # LotNo 칸 비정형(S형 등) — 로트에서 제외(2026-11-30)
         if not lot_re.fullmatch(lot):
             memo = t(top[52]) if len(top) > 52 else ""
             m = lot_re.search(memo)
@@ -535,11 +575,53 @@ def _check_lot_specs(cfg, data, H):
             f"MES 규격행 판정 {checked}개 · 규격혼재 {mixed}개 대조; 불일치 {len(bad)}" + (f" 예 {bad[:3]}" if bad else "")]
 
 
+def _check_customer(pi, data, H):
+    """고객사 판정 독립 재현: 고객제출 시료만 · 1차 부적합 뒤 재검사가 있으면 마지막 1차 부적합 뒤 의뢰만 · 그 밖은 의뢰 전부의 최악값."""
+    ph = {n: i for i, n in enumerate(pi["headers"])}
+    items = ["부피비중", "기공률", "압축강도", "열간곡강도", "MgO", "T.C", "Al2O3", "SiO2"]
+    grp = defaultdict(dict)   # key → 의뢰번호 → (의뢰일시, 검사유형, [시료])
+    for r in pi["samples"]:
+        if r[ph["고객제출"]] != "Y":
+            continue
+        k = (r[ph["로트번호"]], r[ph["제품"]], r[ph["표준shape"]])
+        q = r[ph["의뢰번호"]]
+        if q not in grp[k]:
+            grp[k][q] = (str(r[ph["의뢰일시"]] or ""), r[ph["검사유형"]], [])
+        grp[k][q][2].append(r)
+    bad, n = [], 0
+    for r in data["dataset"]:
+        k = (r[H["로트번호"]], r[H["제품"]], r[H["표준shape"]])
+        g = grp.get(k)
+        if not g:
+            if r[H["고객판정_종합"]] not in (None, ""):
+                bad.append((k, "고객제출 시료 없음", r[H["고객판정_종합"]]))
+            continue
+        qs = sorted(g, key=lambda q: (g[q][0], q))
+        last_fail = max((i for i, q in enumerate(qs) if g[q][1] == "1차 부적합"), default=None)
+        use = qs[last_fail + 1:] if last_fail is not None and last_fail < len(qs) - 1 else qs
+        samples = [x for q in use for x in g[q][2]]
+        overall, judged = "적합", False
+        for it in items:
+            vs = {x[ph[f"{it}_판정"]] for x in samples}
+            exp = "이탈" if "이탈" in vs else ("적합" if "적합" in vs else "미상")
+            judged |= exp != "미상"
+            overall = "이탈" if exp == "이탈" else overall
+            n += 1
+            if r[H[f"고객판정_{it}"]] != exp:
+                bad.append((k, it, exp, r[H[f"고객판정_{it}"]]))
+        exp_o = overall if judged else "미상"
+        if r[H["고객판정_종합"]] != exp_o:
+            bad.append((k, "종합", exp_o, r[H["고객판정_종합"]]))
+    return ["고객사 판정 재현 (고객제출 시료 · 재검사 = 마지막 1차 부적합 뒤)", "PASS" if not bad else "FAIL",
+            f"항목 판정 {n}개 대조; 불일치 {len(bad)}" + (f" 예 {bad[:3]}" if bad else "")]
+
+
 def main():
     parser = argparse.ArgumentParser(description="통합 Dataset 독립 검증")
     parser.add_argument("--config", default="analysis_pipeline/config.json")
     parser.add_argument("--input-json", required=True)
     parser.add_argument("--group2-json", required=True, help="shape mapping 용")
+    parser.add_argument("--product-inspection-json", help="고객사 판정 재현용(제품검사 시료 산출물)")
     args = parser.parse_args()
 
     cfg = core_config.load_config(args.config)
@@ -781,6 +863,9 @@ def main():
     #      제품검사 원본(추출본 위 행 규격)과 Dataset 의 최소·최대·평균 값으로 다시 판정해 대조한다.
     if "판정_부피비중" in H:
         checks.append(_check_lot_specs(cfg, data, H))
+    # 7-c. 고객사 판정 재현 (2026-11-30) — core/lot_specs 를 쓰지 않고 제품검사 시료 행에서 다시 판정한다
+    if "고객판정_종합" in H and args.product_inspection_json:
+        checks.append(_check_customer(json.loads(Path(args.product_inspection_json).read_text(encoding="utf-8")), data, H))
 
     # 8. 검사행 곱 방지: Dataset 의 G3/G4 검사행수 합 == 원본 유효행수
     g3_sum = sum(r[H["G3검사행수"]] or 0 for r in data["dataset"])

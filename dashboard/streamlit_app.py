@@ -3,7 +3,7 @@
 통합 Dataset(analysis_dataset.json) + 예측 모델 결과(model_results.json) +
 실행 매니페스트(manifest.json) 만 읽어 화면을 렌더한다. 원본 재접근·외부 전송 없음.
 
-구현된 메뉴: 대시보드 · Lot 조회 · 데이터 관리 · 통계 분석 · 품질 예측 · 불량 원인 분석 · 모델 성능 · 시스템 관리
+구현된 메뉴: 대시보드 · Lot 조회 · 제품검사 조회 · 데이터 관리 · 통계 분석 · 품질 예측 · 불량 원인 분석 · 모델 성능 · 시스템 관리
 준비 중  : 최적 조건 추천
 
 실행:  streamlit run dashboard/streamlit_app.py   (또는 run_dashboard.ps1, 포트 8502)
@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from pathlib import Path
 
 import altair as alt
@@ -31,6 +32,8 @@ from data_access import (
     load_sample_points,
     load_shot_points,
     load_quality_specs,
+    load_product_inspection,
+    INSPECTION_ITEMS,
     read_source_hashes,
     run_paths,
 )
@@ -142,7 +145,7 @@ DEFAULT_PRODUCT = "M-25FR"
 
 # 품질 Trend 분리 기준 후보 (존재하는 컬럼만 쓴다)
 # 품질 Trend 표시 방식. 월 평균 외에는 평균 없이 점만 찍는다(2026-11-04 사용자 지시).
-POINT_GRAINS = ["월 평균", "점 · 로트", "점 · 혼련 배치", "점 · 벽돌 1매", "점 · 성형 1타"]
+POINT_GRAINS = ["월 평균", "점 · 로트", "점 · 혼련 배치", "점 · 벽돌 1매", "점 · 제품검사 1시료", "점 · 성형 1타"]
 # 추세선 — 기간 창 이동 중앙값. 창 안 점이 TREND_MIN_PTS 미만이면 선을 끊는다(빈 구간을 잇지 않는다).
 # 중앙값이라 이상치 하나에 끌려가지 않는다. 2026-11-09 사용자 지시(기본 60일 · 최소 5점 · 창 선택).
 TREND_WINDOWS = [30, 60, 90]
@@ -257,6 +260,15 @@ GRAIN_MAP = {
         "제품_MgO_평균": ["제품 MgO"], "제품_TC_평균": ["제품 T.C"],
         "공장온도_종합": ["성형 온도"], "공장습도_종합": ["성형 습도"],
     },
+}
+# 제품검사 1시료(product_inspection) — 로트 연결 여부와 관계없이 모든 시료(2026-11-30 ③).
+# F.C · Ig-loss 는 Dataset 열이 없어 이 단위 전용 지표(PI_ONLY)로 풀에 넣는다.
+PI_ONLY = {"제품검사_F.C": "F.C", "제품검사_Ig-loss": "Ig-loss"}
+GRAIN_MAP["점 · 제품검사 1시료"] = {
+    "부피비중_평균": ["부피비중"], "기공률_평균": ["기공률"], "압축강도_평균": ["압축강도"],
+    "열간곡강도_평균": ["열간곡강도"], "제품_MgO_평균": ["MgO"], "제품_TC_평균": ["T.C"],
+    "제품_Al2O3_평균": ["Al2O3"], "제품_SiO2_평균": ["SiO2"], "제품_CaO_평균": ["CaO"],
+    "제품_Fe2O3_평균": ["Fe2O3"], **{k: [v] for k, v in PI_ONLY.items()},
 }
 GRAIN_MAP["점 · 성형 1타"] = {
     "충진비율": ["충진비율(타)"], "상대충진": ["상대충진(타)"], "충진깊이_평균": ["충진깊이(타)"], "성형치수_평균": ["성형치수(타)"],
@@ -398,6 +410,17 @@ def _shot_points():
 @st.cache_data(show_spinner="혼련 대기시간 불러오는 중…")
 def _knead_wait():
     return load_knead_wait()
+
+
+@st.cache_data(show_spinner="제품검사 시료 불러오는 중…")
+def _product_inspection(ver: float = 0.0):
+    return load_product_inspection()
+
+
+def _pi():
+    """제품검사 시료 산출물. run 이 바뀌면(current.txt) 새로 읽는다."""
+    fp = Path(__file__).resolve().parent.parent / "outputs" / "current.txt"
+    return _product_inspection(fp.stat().st_mtime if fp.exists() else 0.0)
 
 
 @st.cache_data
@@ -564,9 +587,9 @@ def _fmt_cell(col, v):
 with st.sidebar:
     st.markdown("### 내화물 제조\n#### AI 품질분석 시스템")
     st.caption("POC v1.0")
-    # 일반 사용자는 4개 화면만 본다. 관리자는 전체 + 「관리자」(사용자 결정 2026-11-25).
+    # 일반 사용자는 5개 화면만 본다(11-30 「제품검사 조회」 추가). 관리자는 전체 + 「관리자」(사용자 결정 2026-11-25).
     # 숨긴 화면의 코드는 그대로 둔다 — 메뉴에서만 뺀다.
-    _menus = ["대시보드", "Lot 조회", "통계 분석", "불량 원인 분석"]
+    _menus = ["대시보드", "Lot 조회", "제품검사 조회", "통계 분석", "불량 원인 분석"]
     if CURRENT_USER.get("관리자"):
         _menus += ["규격 적합 분석", "조건 관리범위", "품질 예측", "데이터 관리", "모델 성능",
                    "시스템 관리", "관리자"]
@@ -676,7 +699,7 @@ with st.sidebar:
                    "적합 판정을 하지 않고 측정값만 표시합니다.", icon="⚠️")
     elif pending_note:
         st.warning(f"**{sel_product} 규격 미확정** — 적합 판정을 하지 않고 측정값만 표시합니다.", icon="⚠️")
-    with st.expander(f"품질 규격 ({len(SPECS)}개 확정 · quality_specs.json)"):
+    with st.expander("품질 규격 (로트에 적용된 규격)"):
         if multi_product:
             st.caption("제품을 하나만 선택하면 그 제품의 규격으로 적합 판정을 합니다. "
                        f"규격 확정 제품: {BASE_PRODUCT}"
@@ -687,8 +710,9 @@ with st.sidebar:
             st.caption("_전체 보기의 적합 판정은 "
                        f"{BASE_PRODUCT} 규격 기준입니다._ 규격 미확정 제품: "
                        + ", ".join(PRODUCT_PENDING))
-        for field, sp in SPECS.items():
-            st.caption(f"**{field.replace('_평균', '')}** {spec_label(sp)} {sp.get('unit', '')}  ·  {sp.get('kind', '')}")
+        if not multi_product:
+            st.caption("_필터에 걸린 로트에 실제로 적용된 규격 — 괄호 = 로트 수. 출처는 Lot 조회 상세 참고._")
+            SIDEBAR_SPEC_SLOT = st.container()
         if SPEC_DOC.get("pending"):
             st.caption("_미확정 항목:_ " + _md_safe(" / ".join(SPEC_DOC["pending"])))
 
@@ -737,6 +761,104 @@ if sel_recipes:
 if sel_states:
     f = f[f["연결상태"].isin(sel_states)]
 f = f[f["데이터품질점수"].fillna(0) >= min_quality]
+
+
+# ---------------------------------------------------------------- 로트 판정 = Dataset 판정 열 (2026-12-01 ③-B)
+# 판정은 파이프라인(core/lot_specs)이 로트마다 그 로트에 적용된 규격으로 한 번만 낸다 — 대시보드는 다시 판정하지 않는다.
+# 판정_<항목> = 사내 판정(로트에 연결된 시료 전체 · 물성 3개 최악값). 고객사 판정은 고객판정_<항목>(Lot 조회에만 표시).
+# 규격 = 규격_<항목>_하한/상한/출처(MES 규격 행 · quality_specs(임시) · quality_specs). 단위만 quality_specs 에서 가져온다.
+SPEC_UNITS = {k: (v or {}).get("unit", "") for k, v in BASE_SPECS.items()}
+# 항목 순서 = quality_specs 기준 규격 순서(소지비중 → 물성 → 화학 → 입도) — 화면 선택 상자의 기본값이 예전과 같게
+SPEC_FIELDS_ALL = ([c for c in BASE_SPECS if c in SPEC_TIER]
+                   + [c for c in CORE_FINAL_SPECS + AUX_FINAL_SPECS + GATE_SPECS if c not in BASE_SPECS])
+
+
+def _sshort(field):
+    return str(field).replace("_평균", "")
+
+
+def lot_verdict(frame, field):
+    """로트 판정 Series(적합 / 이탈 / 미상). 제품을 여러 개 고르면 판정하지 않는다(전부 미상 — 사용자 결정 유지)."""
+    col = f"판정_{_sshort(field)}"
+    if multi_product or col not in frame.columns:
+        return pd.Series("미상", index=frame.index)
+    return frame[col].fillna("미상").astype(str)
+
+
+def lot_spec(frame, field):
+    """로트마다 적용된 규격 → (하한 Series, 상한 Series, 출처 Series)."""
+    s = _sshort(field)
+    nan = pd.Series(float("nan"), index=frame.index)
+    lo = pd.to_numeric(frame[f"규격_{s}_하한"], errors="coerce") if f"규격_{s}_하한" in frame.columns else nan
+    hi = pd.to_numeric(frame[f"규격_{s}_상한"], errors="coerce") if f"규격_{s}_상한" in frame.columns else nan
+    src = (frame[f"규격_{s}_출처"].fillna("").astype(str) if f"규격_{s}_출처" in frame.columns
+           else pd.Series("", index=frame.index))
+    return lo, hi, src
+
+
+def _nz(v):
+    return None if v is None or pd.isna(v) else float(v)
+
+
+def spec_pairs(frame, field):
+    """필터된 로트에 적용된 (하한, 상한) 쌍 → [((하한, 상한), 로트수), …] 많은 순."""
+    lo, hi, _ = lot_spec(frame, field)
+    has = lo.notna() | hi.notna()
+    return Counter((_nz(a), _nz(b)) for a, b in zip(lo[has], hi[has])).most_common()
+
+
+def spec_text(frame, field, with_unit=True, max_items=3):
+    """규격 표시 문구 — 한 가지면 '1 ~ 4 %', 여러 가지면 '1 ~ 4 (120) · 1 ~ 4.4 (3)'. 없으면 '—'."""
+    pairs = spec_pairs(frame, field)
+    if not pairs:
+        return "—"
+    if len(pairs) == 1:
+        t = spec_label({"min": pairs[0][0][0], "max": pairs[0][0][1]})
+    else:
+        t = " · ".join(f"{spec_label({'min': a, 'max': b})} ({n:,})" for (a, b), n in pairs[:max_items])
+        if len(pairs) > max_items:
+            t += f" 외 {len(pairs) - max_items}종"
+    unit = SPEC_UNITS.get(field, "")
+    return f"{t} {unit}".strip() if with_unit else t
+
+
+def spec_mode(frame, field):
+    """가장 많이 적용된 규격 하나 → {'min', 'max', 'unit', 'n_kinds'} 또는 None (예측값처럼 값 하나를 대 볼 때)."""
+    pairs = spec_pairs(frame, field)
+    if not pairs:
+        return None
+    (a, b), _n = pairs[0]
+    return {"min": a, "max": b, "unit": SPEC_UNITS.get(field, ""), "n_kinds": len(pairs)}
+
+
+def spec_fields(frame, fields=None):
+    """판정할 규격 항목 — 판정 열이 있고, 필터된 로트 중 규격이 적용된 로트가 하나라도 있는 항목(정의 순서)."""
+    if multi_product:
+        return []
+    out = []
+    for c in (fields if fields is not None else SPEC_FIELDS_ALL):
+        if c not in frame.columns or f"판정_{_sshort(c)}" not in frame.columns:
+            continue
+        lo, hi, _ = lot_spec(frame, c)
+        if (lo.notna() | hi.notna()).any():
+            out.append(c)
+    return out
+
+
+# 사이드바 「품질 규격」 칸 채우기 — 필터 적용 뒤라야 로트에 적용된 규격을 셀 수 있다
+if not multi_product:
+    with SIDEBAR_SPEC_SLOT:
+        _sf = spec_fields(f)
+        if not _sf:
+            st.caption("필터에 걸린 로트에 적용된 규격이 없습니다(규격 미확정 · 제품검사 미연결).")
+        for _c in _sf:
+            st.caption(f"**{_sshort(_c)}** {spec_text(f, _c)}  ·  {SPEC_TIER.get(_c, '')}")
+
+
+def _out_of_spec(values, lo, hi):
+    """값 Series 와 로트별 규격 → (하한미달 bool, 상한초과 bool). 규격이 비면 False."""
+    v = pd.to_numeric(values, errors="coerce")
+    return (lo.notna() & (v < lo)).fillna(False), (hi.notna() & (v > hi)).fillna(False)
 
 
 def _mean(col):
@@ -861,9 +983,165 @@ BINDER_MIXER4_NOTE = ("⚠ **#4 혼련기 바인더온도 (1)·(2) 차이가 크
                       "서로 다른 두 측정을 섞은 값일 수 있다.")
 
 
+# ---------------------------------------------------------------- 제품검사 1시료 · 규격선 (2026-11-30 ③)
+# 규격선을 켤 수 있는 표시 방식 — 점마다 적용 규격이 정해지는 단위만(월 평균 · 혼련 배치 · 성형 1타는 규격 항목이 아니다)
+SPEC_LINE_GRAINS = {"점 · 로트", "점 · 벽돌 1매", "점 · 제품검사 1시료"}
+SPEC_RED = "#d62728"
+
+
+def _pi_view():
+    """제품검사 시료 → 사이드바 공통 필터(제품 · 공장 · 기간 · Shape) 적용. (DataFrame, 안내문 목록).
+
+    로트 Dataset 필터(f)를 쓰지 않는다 — 로트 미연결 시료까지 보려는 화면이라 시료 자신의 값으로 거른다.
+    Recipe · 바인더 · 혼련기 · Lot 상태 · 품질 점수는 로트 속성이라 걸지 않는다(걸면 미연결 시료가 전부 빠진다).
+    """
+    pi = _pi()
+    if not pi:
+        return pd.DataFrame(), []
+    s = pi["samples"]
+    notes = []
+    if sel_products:
+        s = s[s["제품"].isin(sel_products)]
+    if hide_excluded and excluded and not set(sel_products) & set(excluded):
+        s = s[~s["제품"].isin(excluded)]
+    if sel_plants:
+        n_unk = int((s["공장"] == "미상").sum())
+        s = s[s["공장"].isin(sel_plants)]
+        if n_unk:
+            notes.append(f"공장 「미상」 시료 {n_unk:,}건은 공장 필터에 걸리지 않아 빠졌습니다"
+                         "(성형설비 · 연결 로트 둘 다 없음). 공장을 비우면 보입니다.")
+    if date_range and isinstance(date_range, (list, tuple)) and len(date_range) == 2 and date_range[0]:
+        lo, hi = pd.Timestamp(date_range[0]), pd.Timestamp(date_range[1]) + pd.Timedelta(days=1)
+        s = s[s["채취일"].isna() | ((s["채취일"] >= lo) & (s["채취일"] < hi))]
+    if sel_shapes:
+        s = s[s["표준shape"].isin(sel_shapes)]
+    lot_only = [n for n, v in (("Recipe", sel_recipes), ("바인더 유형", sel_binders), ("혼련기", sel_mixers),
+                                ("데이터 품질 점수", min_quality)) if v]
+    if set(sel_states) != set(STATE_LABELS):
+        lot_only.append("Lot 상태")
+    if lot_only:
+        notes.append(f"사이드바 {' · '.join(lot_only)} 필터는 로트 속성이라 제품검사 시료에는 걸지 않았습니다.")
+    return s, notes
+
+
+def _spec_short(field):
+    """Dataset 지표 → 규격 열 이름 앞부분(core/lot_specs.short 와 같다). 규격 열이 없으면 None."""
+    s = str(field).replace("_평균", "")
+    return s if f"판정_{s}" in df.columns else None
+
+
+def _attach_spec(src, grain, cols):
+    """점 데이터(src)에 점마다 적용 규격(_하한::x · _상한::x)과 이탈 표시(_이탈::x)를 붙인다(제자리).
+
+    - 점 · 로트: Dataset 규격 · 판정 열 그대로(판정 = 물성 3개 최악값 — 평균 점이 선 안이어도 빨갈 수 있다).
+    - 점 · 제품검사 1시료: 산출물의 그 시료 규격 · 판정 그대로.
+    - 점 · 벽돌 1매: 연결 로트의 Dataset 규격(로트 안 shape 끼리 규격이 다르면 비움). 이탈 = 그 벽돌 값이 규격 밖.
+    """
+    lot_spec = None
+    for c, xs in cols.items():
+        if grain == "점 · 제품검사 1시료":
+            for x in xs:
+                if f"{x}_판정" in src.columns:
+                    src[f"_하한::{x}"], src[f"_상한::{x}"] = src[f"{x}_하한"], src[f"{x}_상한"]
+                    src[f"_이탈::{x}"] = src[f"{x}_판정"] == "이탈"
+            continue
+        sh = _spec_short(c)
+        if not sh:
+            continue
+        lo_c, hi_c = f"규격_{sh}_하한", f"규격_{sh}_상한"
+        if grain == "점 · 로트":
+            for x in xs:
+                src[f"_하한::{x}"] = pd.to_numeric(src[lo_c], errors="coerce")
+                src[f"_상한::{x}"] = pd.to_numeric(src[hi_c], errors="coerce")
+                src[f"_이탈::{x}"] = src[f"판정_{sh}"] == "이탈"
+        elif grain == "점 · 벽돌 1매":
+            if lot_spec is None:
+                lot_spec = {}
+            if sh not in lot_spec:
+                g = f[["로트번호", lo_c, hi_c]].copy()
+                g[lo_c] = pd.to_numeric(g[lo_c], errors="coerce")
+                g[hi_c] = pd.to_numeric(g[hi_c], errors="coerce")
+                # 같은 로트의 shape 끼리 규격이 다르면 그 로트의 벽돌은 규격선 없이 둔다(어느 규격인지 정하지 않는다)
+                agg = g.groupby("로트번호").agg(lambda v: v.dropna().iloc[0] if v.dropna().nunique() == 1 else float("nan"))
+                lot_spec[sh] = agg
+            agg = lot_spec[sh]
+            for x in xs:
+                lo = src["로트번호"].map(agg[lo_c])
+                hi = src["로트번호"].map(agg[hi_c])
+                v = pd.to_numeric(src[x], errors="coerce")
+                src[f"_하한::{x}"], src[f"_상한::{x}"] = lo, hi
+                src[f"_이탈::{x}"] = (lo.notna() & (v < lo)) | (hi.notna() & (v > hi))
+
+
+def _spec_step_rows(pt, bound):
+    """지표별 규격 값(bound = '_하한' · '_상한')의 시간 계단 — 값이 바뀌는 곳에서만 꺾이고, 규격이 없는 구간에서 끊는다."""
+    out = []
+    if bound not in pt.columns:
+        return pd.DataFrame()
+    for lab, g in pt.groupby("지표"):
+        g = g[["_날짜", bound]].dropna(subset=["_날짜"]).sort_values("_날짜")
+        if g.empty:
+            continue
+        vals = pd.to_numeric(g[bound], errors="coerce")
+        run_id = (vals.ne(vals.shift()) & ~(vals.isna() & vals.shift().isna())).cumsum()
+        seg = 0
+        prev_nan = True
+        runs = list(g.assign(_v=vals, _r=run_id).groupby("_r", sort=True))
+        for i, (_, r) in enumerate(runs):
+            v = r["_v"].iloc[0]
+            if pd.isna(v):
+                prev_nan = True
+                continue
+            if prev_nan:
+                seg += 1
+            prev_nan = False
+            start = r["_날짜"].iloc[0]
+            nxt = runs[i + 1][1] if i + 1 < len(runs) else None
+            end = nxt["_날짜"].iloc[0] if nxt is not None and pd.notna(nxt["_v"].iloc[0]) else r["_날짜"].iloc[-1]
+            out.append({"_날짜": start, "규격": v, "지표": lab, "_선": f"{lab}{bound}#{seg}", "경계": bound[1:]})
+            out.append({"_날짜": end, "규격": v, "지표": lab, "_선": f"{lab}{bound}#{seg}", "경계": bound[1:]})
+    return pd.DataFrame(out)
+
+
+def _spec_layers(chart, pt, enc):
+    """규격 하한 · 상한(빨간 점선 계단) + 이탈 점(빨강)을 겹친다. → (차트, 안내문)."""
+    lines = pd.concat([_spec_step_rows(pt, "_하한"), _spec_step_rows(pt, "_상한")], ignore_index=True)
+    bad = pt[pt["_이탈"].fillna(False).astype(bool)] if "_이탈" in pt.columns else pt.iloc[0:0]
+    if lines.empty and bad.empty:
+        return chart, "**규격선** — 선택한 지표에 이 재질의 규격이 없습니다(규격 항목 아님 · 규격 미확정)."
+    if not lines.empty:
+        chart = chart + alt.Chart(lines).mark_line(color=SPEC_RED, strokeDash=[5, 3], strokeWidth=1.4).encode(
+            x="_날짜:T", y="규격:Q", detail="_선:N",
+            tooltip=["지표", "경계", alt.Tooltip("규격:Q", format=".4g"),
+                     alt.Tooltip("_날짜:T", title="날짜", format="%Y-%m-%d")])
+    if not bad.empty:
+        chart = chart + alt.Chart(bad).mark_point(filled=True, color=SPEC_RED, size=34, opacity=0.95).encode(
+            x=enc["x"], y=enc["y"], tooltip=enc["tooltip"])
+    n_lab = pt["지표"].nunique()
+    changes = []
+    if not lines.empty:
+        for (lab, b), g in lines.groupby(["지표", "경계"]):
+            k = g["규격"].nunique()
+            if k > 1:
+                changes.append(f"{lab} {b} {k}단계")
+    # 규격 없는 점 — 규격이 있는 지표 안에서만 센다(규격 항목이 아닌 지표 · 고압측정 등의 점은 세지 않는다)
+    no_spec = 0
+    if {"_하한", "_상한"} <= set(pt.columns) and not lines.empty:
+        has = pt["지표"].isin(set(lines["지표"]))
+        no_spec = int((has & pt["_하한"].isna() & pt["_상한"].isna()).sum())
+    note = (f"**규격선** = 점마다 실제 적용된 규격(빨간 점선, 하한 · 상한) · **빨간 점 = 규격 이탈 {len(bad):,}개** · "
+            + ("기간 중 규격 변경: " + ", ".join(changes) if changes else "기간 중 규격 변경 없음")
+            + (f" · 규격 없는 점 {no_spec:,}개(선 없음)" if no_spec else ""))
+    if n_lab > 1:
+        note += " · 지표가 여러 개면 선도 지표마다 그립니다(툴팁으로 구분)."
+    return chart, note
+
+
 def _trend_label(c):
     if c in BINDER_LABELS:
         return BINDER_LABELS[c]
+    if c in PI_ONLY:
+        return f"{PI_ONLY[c]}(제품검사)"
     return (str(c).replace("_평균초", "(초)").replace("_평균", "").replace("_종합", "")
             .replace("혼련입도_", "입도 ").replace("_가중", "(원료)"))
 
@@ -883,7 +1161,7 @@ def _quality_trend():
 
     # 옵션 풀: 규격 12개 → 대표 품질/공정 변수 → 나머지 모든 수치 컬럼(값 ≥ 3)
     pool, seen = [], set()
-    for c in list(SPECS) + QUALITY_VARS + list(meta.get("numeric_cols", [])):
+    for c in SPEC_FIELDS_ALL + QUALITY_VARS + list(meta.get("numeric_cols", [])):
         if c in f.columns and c not in seen and f[c].notna().sum() >= 3:
             pool.append(c)
             seen.add(c)
@@ -892,6 +1170,11 @@ def _quality_trend():
     if "상대충진" not in seen:
         pool.append("상대충진")
         seen.add("상대충진")
+    # F.C · Ig-loss 는 Dataset 에 없고 제품검사 1시료 단위에만 있다 — 다른 단위에서는 '단위에 없음' 안내
+    for c in PI_ONLY:
+        if c not in seen:
+            pool.append(c)
+            seen.add(c)
     # 표시 라벨 (충돌 시 원본 컬럼명 유지)
     lbl_map, used = {}, {}
     for c in pool:
@@ -903,7 +1186,8 @@ def _quality_trend():
             lbl_map[c] = lab
             used[lab] = c
 
-    def _points(use, by, norm, grain, key, hide_bad=True, trend=False, window=TREND_DEFAULT_WINDOW):
+    def _points(use, by, norm, grain, key, hide_bad=True, trend=False, window=TREND_DEFAULT_WINDOW,
+                spec_on=False):
         """평균 없이 값을 점으로 모두 찍는다. 가로축 = 실제 날짜.
 
         로트 = 필터된 Dataset 그대로. 혼련 배치·벽돌 1매 = 필터에 걸린 로트의 행만 남긴다
@@ -912,11 +1196,30 @@ def _quality_trend():
         """
         lots = set(f["로트번호"].astype(str))
         step_use = []
+        pi_notes = []
         if grain == "점 · 로트":
             src = f.copy()
             src["_날짜"] = src["_생산시각"]
             cols = {c: [c] for c in use if c in src.columns}
             label_of = {c: lbl_map.get(c, c) for c in use}
+        elif grain == "점 · 제품검사 1시료":
+            # 로트 연결 여부와 관계없이 모든 시료 — 로트 필터 대신 시료 자신의 제품 · 공장 · 채취일로 거른다
+            src, pi_notes = _pi_view()
+            if src.empty:
+                st.info("제품검사 1시료 산출물이 없거나 필터에 걸린 시료가 없습니다.")
+                return
+            src = src.copy()
+            src["_날짜"] = src["채취일"]
+            src["엑셀행"] = src["원본행"]
+            src["_미연결"] = src["로트연결"] == "미연결"
+            gm = GRAIN_MAP[grain]
+            cols = {c: [x for x in gm[c] if x in src.columns] for c in use if c in gm}
+            cols = {c: v for c, v in cols.items() if v}
+            label_of = {x: lbl_map.get(c, c) for c, v in cols.items() for x in v}
+            if by and by not in src.columns and by in f.columns:
+                # 시료에 없는 분리 기준(배합 · 혼련기 …)은 연결 로트의 값 — 미연결 시료는 분리 값이 없어 빠진다
+                lot_attr = f.drop_duplicates("로트번호").set_index("로트번호")[by]
+                src[by] = src["로트번호"].map(lot_attr)
         else:
             raw = (_batch_points() if grain == "점 · 혼련 배치" else
                    _shot_points() if grain == "점 · 성형 1타" else _sample_points())
@@ -969,6 +1272,8 @@ def _quality_trend():
                     "벽돌 1매 = 성형·물성(소지비중·부피비중·기공률·압축강도 등), "
                     "성형 1타 = 충진비율·충진깊이·성형치수·고압측정(혼련 변수는 계단선으로 겹침).")
             return
+        if spec_on:
+            _attach_spec(src, grain, cols)
         recs = []
         wx_days = 0
         hidden = {}  # 지표 → 숨긴 계측실패·상한 초과 점 수
@@ -985,9 +1290,10 @@ def _quality_trend():
                     wx_days = max(wx_days, part["_날짜"].nunique())
                 else:
                     flag = f"_무효_{x}"
-                    part = src[["_날짜", "로트번호", x] + byc
-                               + [k for k in ("원본파일", "엑셀행", flag) if k in src.columns]].dropna(subset=[x, "_날짜"])
-                    part = part.rename(columns={x: "값"})
+                    extra = {k: k for k in ("원본파일", "엑셀행", flag, "_미연결", "의뢰번호") if k in src.columns}
+                    extra.update({f"{k}::{x}": k for k in ("_하한", "_상한", "_이탈") if f"{k}::{x}" in src.columns})
+                    part = src[["_날짜", "로트번호", x] + byc + list(extra)].dropna(subset=[x, "_날짜"])
+                    part = part.rename(columns={x: "값", **extra})
                     none = pd.Series(False, index=part.index)
                     bad_inv = part[flag].astype(bool) if flag in part.columns else none
                     bad_cap = ((part["값"] > TEMP_DISPLAY_CAP) & ~bad_inv) if x in TEMP_CAP_COLS else none
@@ -1036,6 +1342,10 @@ def _quality_trend():
                 lo, hi = pt.loc[mk, "값"].min(), pt.loc[mk, "값"].max()
                 if hi > lo:
                     pt.loc[mk, "값"] = (pt.loc[mk, "값"] - lo) / (hi - lo)
+                    # 규격선도 같은 눈금으로 옮긴다 — 점과 같은 축에서 이탈 여부가 그대로 보이게
+                    for k in ("_하한", "_상한"):
+                        if k in pt.columns:
+                            pt.loc[mk, k] = (pd.to_numeric(pt.loc[mk, k], errors="coerce") - lo) / (hi - lo)
             for lab in (steps["지표"].unique() if not steps.empty else []):
                 mk = steps["지표"] == lab
                 lo, hi = steps.loc[mk, "값"].min(), steps.loc[mk, "값"].max()
@@ -1045,7 +1355,7 @@ def _quality_trend():
                alt.Tooltip("값:Q", format=".4g")]
         if by and by in pt.columns:
             tip.append(alt.Tooltip(f"{by}:N", title=by))
-        tip += [k for k in ("원본파일", "엑셀행") if k in pt.columns]
+        tip += [k for k in ("의뢰번호", "원본파일", "엑셀행") if k in pt.columns]
         color_field = by if by and by in pt.columns else "지표"
         enc = {
             "x": alt.X("_날짜:T", title=None, axis=alt.Axis(format="%Y-%m")),
@@ -1058,7 +1368,20 @@ def _quality_trend():
             enc["shape"] = alt.Shape("지표:N", title=None)
         # 점이 겹치는 그래프라 너무 투명하면 색이 섞여 흐려진다 — 불투명도 0.45 → 0.7.
         # 추세선을 켜면 점을 흐리게(0.25) 해 선이 앞에 보이게 한다.
-        chart = alt.Chart(pt).mark_point(filled=True, opacity=0.25 if trend else 0.7, size=22).encode(**enc)
+        # 로트 미연결 시료(제품검사 1시료)는 속 빈 점 — 같은 색 · 같은 모양에 속만 비운다.
+        op = 0.25 if trend else 0.7
+        if "_미연결" in pt.columns:
+            pt["_미연결"] = pt["_미연결"].fillna(False).astype(bool)
+            un = pt["_미연결"]
+            chart = alt.Chart(pt[~un]).mark_point(filled=True, opacity=op, size=22).encode(**enc)
+            if un.any():
+                chart = chart + alt.Chart(pt[un]).mark_point(filled=False, opacity=0.9, size=30,
+                                                             strokeWidth=1.2).encode(**enc)
+        else:
+            chart = alt.Chart(pt).mark_point(filled=True, opacity=op, size=22).encode(**enc)
+        spec_note = None
+        if spec_on:
+            chart, spec_note = _spec_layers(chart, pt, enc)
         if not steps.empty:
             # 혼련 지표 계단선 — 혼련기 색 고정(MIXER_COLORS), 지표는 선 모양으로 구분
             steps["_선"] = steps["혼련기"].astype(str) + " · " + steps["지표"] + " #" + steps["_구간"].astype(str)
@@ -1108,10 +1431,19 @@ def _quality_trend():
         st.altair_chart(chart, use_container_width=True)
         if trend_note:
             st.caption(trend_note)
-        st.caption(f"점 {len(pt):,}개 · 평균 없이 값 그대로 · "
-                   + ("원본 행 하나 = 점 하나(여러 로트가 함께 쓴 배치도 한 번)" if grain == "점 · 혼련 배치"
-                      else "성형 원본 1행 = 점 하나(비가동 0행·조정품 제외)" if grain == "점 · 성형 1타"
-                      else "필터에 걸린 로트의 값만 표시"))
+        if spec_note:
+            st.caption(spec_note)
+        if grain == "점 · 제품검사 1시료":
+            n_un = int(pt["_미연결"].sum()) if "_미연결" in pt.columns else 0
+            st.caption(f"점 {len(pt):,}개 · 제품검사 시료 1건(의뢰번호+자재코드+검사차수) = 점 하나 · 가로축 = **채취일** · "
+                       f"**속 빈 점 = 로트 미연결 시료 {n_un:,}개**(로트 통계에는 빠지는 시료) · 기간 필터도 채취일로 겁니다.")
+            for nt in pi_notes:
+                st.caption(nt)
+        else:
+            st.caption(f"점 {len(pt):,}개 · 평균 없이 값 그대로 · "
+                       + ("원본 행 하나 = 점 하나(여러 로트가 함께 쓴 배치도 한 번)" if grain == "점 · 혼련 배치"
+                          else "성형 원본 1행 = 점 하나(비가동 0행·조정품 제외)" if grain == "점 · 성형 1타"
+                          else "필터에 걸린 로트의 값만 표시"))
         if not steps.empty:
             st.caption(f"**혼련 지표 = 계단선**(혼련기별) — 배치 배출 시점의 값을 같은 혼련기의 다음 배치 배출까지 이어 그렸습니다. "
                        f"배치 사이가 {STEP_GAP_H:g}시간을 넘으면 끊었습니다. **시간 근사**라 그 시각 성형 타가 그 배치를 썼다는 뜻이 "
@@ -1143,7 +1475,7 @@ def _quality_trend():
 
     def _one(default, key, note=None, grain_default="월 평균", norm_default=False, trend_default=False):
         default = [c for c in default if c in pool]
-        cc1, cc2, cc4, cc3, cc5, cc6, cc7 = st.columns([3, 1.3, 1.3, 1.1, 1.2, 0.9, 1.0])
+        cc1, cc2, cc4, cc3, cc5, cc6, cc7, cc8 = st.columns([3, 1.3, 1.3, 1.1, 1.2, 0.9, 1.0, 1.0])
         picked = cc1.multiselect("표시 지표", pool, default=default, format_func=lambda c: lbl_map.get(c, c),
                                  key=f"{key}_pick", label_visibility="collapsed")
         split_opts = ["평균(합산)"] + [c for c in SPLIT_CANDIDATES if c in f.columns]
@@ -1173,6 +1505,12 @@ def _quality_trend():
                               help="월 평균 = 선 그래프. 나머지는 평균 없이 값을 점으로 모두 찍는다 — "
                                    "로트(로트+shape 1개=점 1개) · 혼련 배치(혼련 원본 행, 혼련 변수만) · "
                                    "벽돌 1매(성형검사↔후공정 같은 벽돌, 물성만). 가로축은 실제 날짜다.")
+        spec_ok = len(sel_products) == 1 and grain in SPEC_LINE_GRAINS
+        spec_on = cc8.checkbox("규격선 표시", value=False, key=f"{key}_spec", disabled=not spec_ok,
+                               help="제품(재질)을 **1개** 골랐을 때만 켤 수 있다(재질마다 규격이 달라서). "
+                                    "점마다 실제로 적용된 규격의 하한 · 상한을 빨간 점선으로 그리고, 규격을 벗어난 점은 빨갛게 칠한다. "
+                                    "기간 중 규격이 바뀌면 계단선이 된다. 점 · 로트 / 벽돌 1매 / 제품검사 1시료에서만.")
+        spec_on = spec_on and spec_ok
         use = picked or default
         if not use:
             st.caption("표시할 지표를 선택하세요.")
@@ -1184,7 +1522,7 @@ def _quality_trend():
                 and f["혼련기"].astype(str).str.contains("#4").any():
             st.warning(BINDER_MIXER4_NOTE, icon="🔍")
         if grain != "월 평균":
-            _points(use, by, norm, grain, key, hide_bad, trend, window)
+            _points(use, by, norm, grain, key, hide_bad, trend, window, spec_on)
             if note:
                 st.caption(note)
             return
@@ -1204,7 +1542,12 @@ def _quality_trend():
                     f"특정 {by} 를 보려면 사이드바 필터에서 골라 주세요.")
                 base = base[base[by].isin(keep)]
         recs = []
+        miss_m = [lbl_map.get(c, c) for c in use if c not in base.columns]
+        if miss_m:
+            st.caption(f"⚠ 월 평균(로트) 단위에 없는 지표는 뺐습니다: {', '.join(miss_m)}")
         for c in use:
+            if c not in base.columns:
+                continue
             sub = base.dropna(subset=[c])
             keys = ["_월"] + ([by] if by else [])
             grp = sub.groupby(keys)[c]
@@ -1308,12 +1651,10 @@ def _spec_pass_ratio(frame, spec_cols=None):
 
     물성 3개는 최악값으로 판정한다 — _spec_group_masks 와 같은 기준이어야 한다.
     """
-    cols = [c for c in (spec_cols if spec_cols is not None else SPECS)
-            if c in SPECS and c in frame.columns]
+    cols = spec_fields(frame, spec_cols)
     if not cols:
         return None, 0
-    verd = pd.DataFrame({c: spec_verdict_worst(frame, c, SPECS[c])[0] for c in cols},
-                        index=frame.index)
+    verd = pd.DataFrame({c: lot_verdict(frame, c) for c in cols}, index=frame.index)
     judged_mask = (verd != "미상").any(axis=1)
     n = int(judged_mask.sum())
     if not n:
@@ -1340,25 +1681,24 @@ def _spec_conformance_rows(frame):
     """지표별 규격 부적합 분해 — 건수·비율·커버리지·적합률 하한(Wilson)."""
     total = len(frame)
     rows = []
-    for field_, sp in SPECS.items():
-        if field_ not in frame.columns:
-            continue
-        vv = frame[field_].dropna()
-        n = len(vv)
+    for field_ in spec_fields(frame):
+        vd_all = lot_verdict(frame, field_)
+        judged = vd_all != "미상"
+        n = int(judged.sum())
         if n == 0:
             continue
-        vd = vv.map(lambda v, s=sp: spec_verdict(v, s))
-        dev = int((vd == "이탈").sum())
-        lo, hi = sp.get("min"), sp.get("max")
-        under = int((vv < lo).sum()) if lo is not None else 0
-        over = int((vv > hi).sum()) if hi is not None else 0
+        vv = pd.to_numeric(frame.loc[judged, field_], errors="coerce")
+        dev = int((vd_all == "이탈").sum())
+        lo, hi, _src = lot_spec(frame.loc[judged], field_)
+        u_m, o_m = _out_of_spec(vv, lo, hi)
+        under, over = int(u_m.sum()), int(o_m.sum())
         wl = _wilson_lower(n - dev, n)
         rows.append({
             "계층": SPEC_TIER.get(field_, "기타"),
             "_순서": SPEC_ORDER.get(field_, 99),
             "지표": _short(field_),
-            "규격": spec_label(sp),
-            "중앙값": round(float(vv.median()), 3),
+            "규격": spec_text(frame.loc[judged], field_, with_unit=False),
+            "중앙값": round(float(vv.median()), 3) if vv.notna().any() else None,
             "부적합률(%)": round(dev / n * 100, 1),
             "부적합 건수": dev,
             "하한미달": under,
@@ -1417,9 +1757,9 @@ def render_dashboard():
         m1, m2, m3, m4 = st.columns(4)
         for col, label, field in [(m1, "부피비중", "부피비중_평균"), (m2, "기공률", "기공률_평균"),
                                   (m3, "압축강도", "압축강도_평균"), (m4, "소지비중", "소지비중_평균")]:
-            sp = SPECS.get(field, {})
+            st_ = spec_text(f, field) if field in spec_fields(f, [field]) else None
             col.metric(label, f"{_fmt(_mean(field))}",
-                       help=f"규격 {spec_label(sp)} {sp.get('unit', '')}" if sp else "규격 미확정")
+                       help=f"규격 {st_} (로트에 적용된 규격 · 괄호 = 로트 수)" if st_ else "규격 미확정")
 
     with c_right:
         st.markdown("#### 규격 적합 요약 &nbsp; <small>(핵심 최종 물성 3축 · G4 전수)</small>",
@@ -1459,7 +1799,7 @@ def render_dashboard():
     st.divider()
 
     # ---- 규격 부적합 상세 (전체 폭)
-    st.markdown("#### 규격 부적합 상세 &nbsp; <small>(quality_specs 재계산 · 3계층)</small>",
+    st.markdown("#### 규격 부적합 상세 &nbsp; <small>(로트 판정 · 3계층)</small>",
                 unsafe_allow_html=True)
     _rows = _spec_conformance_rows(f)
     if not _rows:
@@ -1513,7 +1853,7 @@ def render_dashboard():
             both = g4j & cj
             if bool(both.any()):
                 disagree = int((both & (g4d != cd)).sum())
-                st.caption(f"**'부적합' 기준** = quality_specs 재계산 이탈. 원본 G4 평가와 "
+                st.caption(f"**'부적합' 기준** = 로트 판정(Dataset 판정 열 — 로트에 적용된 규격 · 물성 3개 최악값) 이탈. 원본 G4 평가와 "
                            f"엇갈리는 로트 **{disagree:,}** 개 (양쪽 판정 가능 {int(both.sum()):,} 중) "
                            "— 상세는 **불량 원인 분석** 화면.")
         if SPEC_DOC.get("pending"):
@@ -1674,8 +2014,9 @@ def render_lot_query():
     q = c1.text_input("로트번호 검색 (부분일치)", "").strip()
     shape_pick = c2.selectbox("Shape", ["(전체)"] + sorted(f["표준shape"].dropna().unique().tolist()))
     spec_pick = c3.selectbox(
-        "규격 판정", ["(전체)", "적합", "이탈", "— (판정 불가)"],
-        help="최종 규격(핵심 3축 + 보조 5개) 기준. 자세한 뜻은 표의 '규격' 열 도움말 참조.")
+        "사내 판정", ["(전체)", "적합", "이탈", "— (판정 불가)"],
+        help="사내 판정 = 로트에 연결된 제품검사 시료 전체(고객제출 · TEST · 비고 · 연속추정)의 최종 규격(핵심 3축 + 보조 5개) 판정. "
+             "자세한 뜻은 표의 '사내 판정' 열 도움말 참조.")
 
     cand = f
     if q:
@@ -1717,15 +2058,23 @@ def render_lot_query():
     if has_spec:
         judged, defect = judged_all.loc[top.index], defect_all.loc[top.index]
         n_dev = (verd_all.loc[top.index] == "이탈").sum(axis=1)
-        view.insert(5, "규격", [
+        view.insert(5, "사내 판정", [
             f"⚠ 이탈 {n}" if d else ("적합" if j else "—")
             for j, d, n in zip(judged, defect, n_dev)])
-        cfg["규격"] = st.column_config.TextColumn(
-            "규격",
-            help="최종 규격(핵심 3축: 부피비중·기공률·압축강도 + 보조: 열간곡강도·제품화학) "
-                 "중 하나라도 이탈하면 '⚠ 이탈 N'(N=이탈 항목 수). "
+        cfg["사내 판정"] = st.column_config.TextColumn(
+            "사내 판정",
+            help="사내 판정 — 로트에 연결된 제품검사 시료 **전체**(고객제출 · TEST · 비고 로트 · 비고 의뢰번호 · 연속추정, 1차 부적합 포함)의 "
+                 "최종 규격(핵심 3축: 부피비중·기공률·압축강도 + 보조: 열간곡강도·제품화학) 판정. 하나라도 이탈하면 '⚠ 이탈 N'(N=이탈 항목 수). "
                  "'적합'은 측정된 항목이 전부 규격 안이라는 뜻이고 전 항목을 검사했다는 뜻은 "
                  "아니다 — 보조 최종은 커버리지가 낮다. '—'는 판정할 값이 없는 경우.")
+        if "고객판정_종합" in top.columns:
+            view.insert(6, "고객사 판정", top["고객판정_종합"].map(
+                lambda v: "⚠ 이탈" if v == "이탈" else "적합" if v == "적합" else "—").values)
+            cfg["고객사 판정"] = st.column_config.TextColumn(
+                "고객사 판정",
+                help="고객사 제출용 판정 — 생산 LotNo 칸에 로트가 적힌 시료 중 TEST · 실로 TEST 가 아닌 시료만. "
+                     "1차 부적합 뒤 재검사가 있으면 재검사 의뢰 결과로 판정(재검사 합격 = 합격 출고). "
+                     "'—' = 고객제출 시료가 없는 로트. 이 시스템의 분석은 사내 판정을 쓴다.")
     elif multi_product:
         st.caption("제품을 여러 개 선택해 규격 판정 열을 표시하지 않습니다 "
                    "(제품별 규격이 달라 한 판정선에 섞지 않습니다).")
@@ -1765,25 +2114,29 @@ def render_lot_query():
     # 규격 판정
     sv = []
     one = df.loc[[row.name]] if row.name in df.index else None
-    for field, sp in SPECS.items():
-        if field not in df.columns:
-            continue
+    cust_map = {"부피비중_평균": "부피비중", "기공률_평균": "기공률", "압축강도_평균": "압축강도",
+                "열간곡강도_평균": "열간곡강도", "제품_MgO_평균": "MgO", "제품_TC_평균": "T.C",
+                "제품_Al2O3_평균": "Al2O3", "제품_SiO2_평균": "SiO2"}
+    for field in (spec_fields(one) if one is not None else []):
         v = row.get(field)
+        lo_s, hi_s, src_s = lot_spec(one, field)
+        lo_, hi_, src = _nz(lo_s.iloc[0]), _nz(hi_s.iloc[0]), src_s.iloc[0]
+        if lo_ is None and hi_ is None:
+            continue   # 이 로트에 적용된 규격이 없는 항목(검사 항목 아님 · 규격 미확정 · 규격혼재)
         # 물성 3개는 최악값으로 판정하고 실측 칸에 min~max 를 함께 보여준다.
         # 평균만 보이면 "4.0 인데 왜 이탈?" 처럼 판정 근거를 알 수 없다.
         cols = WORST_COLS.get(field)
-        if cols and one is not None and all(c in df.columns for c in cols):
-            verd, why = spec_verdict_worst(one, field, sp)
-            verd, why = verd.iloc[0], why.iloc[0]
-            lo_v, hi_v = row.get(cols[0]), row.get(cols[1])
-            shown = (f"{_fmt_cell(field, v)} (최소 {_fmt_cell(field, lo_v)} ~ "
-                     f"최대 {_fmt_cell(field, hi_v)})"
-                     if pd.notna(lo_v) and pd.notna(hi_v) else _fmt_cell(field, v))
-        else:
-            verd, why, shown = spec_verdict(v, sp), "평균", _fmt_cell(field, v)
-        sv.append({"계층": SPEC_TIER.get(field, "기타"),
-                   "지표": field.replace("_평균", ""), "규격": spec_label(sp),
-                   "실측": shown, "판정": verd, "판정근거": why})
+        lo_v, hi_v = (row.get(cols[0]), row.get(cols[1])) if cols else (None, None)
+        shown = (f"{_fmt_cell(field, v)} (최소 {_fmt_cell(field, lo_v)} ~ 최대 {_fmt_cell(field, hi_v)})"
+                 if cols and pd.notna(lo_v) and pd.notna(hi_v) else _fmt_cell(field, v))
+        rec = {"계층": SPEC_TIER.get(field, "기타"), "지표": field.replace("_평균", ""),
+               "규격": f"{spec_label({'min': lo_, 'max': hi_})} {SPEC_UNITS.get(field, '')}".strip(),
+               "규격출처": src, "실측": shown,
+               "판정": lot_verdict(one, field).iloc[0], "판정근거": "최악값" if cols else "평균"}
+        if field in cust_map and f"고객판정_{cust_map[field]}" in one.columns:
+            cv = row.get(f"고객판정_{cust_map[field]}")
+            rec["고객사 판정"] = cv if isinstance(cv, str) and cv else "—"
+        sv.append(rec)
     if sv:
         st.markdown("#### 규격 판정")
         svd = pd.DataFrame(sv)
@@ -1794,9 +2147,18 @@ def render_lot_query():
         gate_iss = int((svd[svd["계층"] == "중간 관문"]["판정"] == "이탈").sum())
         st.caption(f"최종 제품 규격 이탈 {fin_iss}건 · 중간 관문 이탈 {gate_iss}건 "
                    f"(판정 {int((svd['판정'] != '미상').sum())}건 / 규격 {len(sv)}개). "
-                   "중간 관문(소지비중·입도)은 최종 합격 판정이 아님. "
-                   "물성 3개는 표본 2개 중 최악값으로 판정합니다(MES 불량허용수 0). "
-                   "이 제품의 검사 항목이 아닌 규격은 표에 나오지 않습니다.")
+                   "**판정 = 사내 판정**(이 로트에 연결된 제품검사 시료 전체). 중간 관문(소지비중·입도)은 최종 합격 판정이 아님. "
+                   "물성 3개는 시료 중 최악값으로 판정합니다(MES 불량허용수 0). "
+                   "규격 = 이 로트에 적용된 규격(규격출처: MES 규격행 = 그 로트 시료의 MES 규격 행 · quality_specs(임시) = 규격 행 없는 커밋본 시료 · "
+                   "quality_specs = 소지비중 · 입도). 이 로트에 규격이 없는 항목은 표에 나오지 않습니다.")
+        if "고객판정_종합" in df.columns:
+            cj = row.get("고객판정_종합")
+            if isinstance(cj, str) and cj:
+                st.caption(f"**고객사 판정: {cj}** — 근거 의뢰 {row.get('고객판정_근거의뢰') or '—'}"
+                           + (" · **재검사 판정**(1차 부적합 뒤 재검사 의뢰로 판정)" if row.get("고객판정_재검사") == "Y" else "")
+                           + " · 고객제출 시료(생산 LotNo 칸 · TEST 제외)만 봅니다.")
+            else:
+                st.caption("고객사 판정: — (고객제출 시료 없음 — 생산 LotNo 칸에 이 로트가 적힌 TEST 외 시료가 없다)")
 
         def _highlight_deviation(row):
             style = "background-color: #FFF59D" if row["판정"] == "이탈" else ""
@@ -1804,6 +2166,9 @@ def render_lot_query():
 
         st.dataframe(svd.style.apply(_highlight_deviation, axis=1),
                      hide_index=True, use_container_width=True)
+    elif not multi_product:
+        st.markdown("#### 규격 판정")
+        st.caption("이 로트에 적용된 규격이 없습니다 — 제품검사(G4) 시료가 연결되지 않았거나 이 재질의 규격이 미확정입니다.")
 
     for title, cols in LOT_GROUPS.items():
         present = [c for c in cols if c in df.columns]
@@ -1843,6 +2208,128 @@ def _lot_predictions(row):
 
 
 # ================================================================ 데이터 관리
+# ---------------------------------------------------------------- 제품검사 조회 (2026-11-30 ③ · 사용자 승인)
+# MES 「제품 검사실적조회」 처럼 시료 1건 = 1행. 로트에 연결되지 않은 시료까지 모두 본다(로트 통계에는 빠지는 시료).
+# 규격 · 판정은 파이프라인 산출물(product_inspection.json) 값 그대로 — 화면에서 다시 판정하지 않는다.
+PI_TABLE_MAX = 2000  # 표에 그리는 최대 행 — 넘으면 최근 채취일 순으로 자르고 CSV 로 전체를 받게 한다(빨간 글자 서식이 행마다 든다)
+
+
+def render_inspection_query():
+    st.title("제품검사 조회")
+    pi = _pi()
+    if not pi:
+        st.warning("현재 run 에 제품검사 시료 산출물(product_inspection/product_inspection.json)이 없습니다.")
+        return
+    s, notes = _pi_view()
+    scope = pi.get("scope", {})
+    st.caption(f"제품검사 시료 1건(의뢰번호 + 자재코드 + 검사차수) = 1행 · 전체 {scope.get('시료', len(pi['samples'])):,}건 중 "
+               f"사이드바 필터(제품 · 공장 · 기간=채취일 · Shape) 적용 {len(s):,}건 · "
+               "로트에 연결되지 않은 시료도 모두 포함합니다.")
+    for nt in notes:
+        st.caption(nt)
+
+    c1, c2, c3, c4 = st.columns([2.2, 1, 1, 1])
+    q = c1.text_input("검색 (의뢰번호 · 로트번호 · 자재코드 · 원본 LotNo, 부분일치)", "").strip()
+    only_dev = c2.checkbox("규격 이탈만", value=False, help="측정 항목 중 하나라도 그 시료 규격 밖인 시료(이탈항목수 ≥ 1).")
+    only_unl = c3.checkbox("로트 미연결만", value=False,
+                           help="원본 LotNo · 비고 로트번호 · 비고 의뢰번호 어느 것으로도 로트를 찾지 못한 시료 — 로트 통계에 빠진다.")
+    only_ng = c4.checkbox("불합격만", value=False, help="MES 평가 = 불합격 인 시료(원본 기록 그대로).")
+    if q:
+        hit = pd.Series(False, index=s.index)
+        for c in ("의뢰번호", "로트번호", "자재코드", "원본LotNo"):
+            hit |= s[c].astype(str).str.contains(q, case=False, regex=False, na=False)
+        s = s[hit]
+    if only_dev:
+        s = s[pd.to_numeric(s["이탈항목수"], errors="coerce").fillna(0) > 0]
+    if only_unl:
+        s = s[s["로트연결"] == "미연결"]
+    if only_ng:
+        s = s[s["평가"] == "불합격"]
+    s = s.sort_values(["채취일", "의뢰번호", "검사차수"], ascending=[False, False, True], na_position="last")
+
+    n = len(s)
+    dev = pd.to_numeric(s["이탈항목수"], errors="coerce").fillna(0) > 0
+    unl = s["로트연결"] == "미연결"
+    m1, m2, m3, m4, m5 = st.columns(5)
+    m1.metric("시료", f"{n:,}")
+    m2.metric("규격 이탈 시료", f"{int(dev.sum()):,}", help="항목 하나라도 이탈. 규격 · 판정은 시료마다 그 시료에 적용된 규격 기준.")
+    m3.metric("로트 미연결", f"{int(unl.sum()):,}")
+    m4.metric("이탈 중 미연결", f"{int((dev & unl).sum()):,}", help="로트 통계(대시보드 · 규격 적합 분석)에는 나오지 않는 이탈 시료.")
+    m5.metric("MES 불합격", f"{int((s['평가'] == '불합격').sum()):,}",
+              help="MES 평가 칸 그대로. 규격 이탈과 1:1 이 아니다(재검사 · 의뢰검사 등).")
+    if n == 0:
+        st.info("조건에 맞는 시료가 없습니다.")
+        return
+
+    # 항목별 요약 — 측정 · 이탈 · 규격없음 건수(판정 값 그대로 센다)
+    items = [it for it in INSPECTION_ITEMS if f"{it}_판정" in s.columns and s[it].notna().any()]
+    summ = []
+    for it in items:
+        vc = s[f"{it}_판정"].value_counts()
+        meas = int(s[it].notna().sum())
+        k = int(vc.get("이탈", 0))
+        summ.append({"항목": it, "측정": meas, "적합": int(vc.get("적합", 0)), "이탈": k,
+                     "이탈률(측정 대비)": f"{k / meas * 100:.1f} %" if meas else "—",
+                     "규격없음(측정됨)": int((s[it].notna() & (s[f"{it}_판정"] == "규격없음")).sum()),
+                     "이탈 중 미연결": int(((s[f"{it}_판정"] == "이탈") & unl).sum())})
+    with st.expander("항목별 요약", expanded=True):
+        st.dataframe(pd.DataFrame(summ), hide_index=True, use_container_width=True)
+        st.caption("규격없음(측정됨) = 값은 있는데 그 시료에 규격이 없는 경우(예: F.C 는 새 재질 규격에서 뺐다 — 기록만). "
+                   "판정 기준: 측정값 < 하한 또는 > 상한 → 이탈(산출물 값 그대로).")
+
+    base_cols = ["채취일", "의뢰번호", "자재코드", "제품", "표준shape", "검사차수", "공장", "로트번호", "로트연결",
+                 "평가", "검사유형", "이탈항목"]
+    view = s[base_cols + items].copy()
+    view["로트번호"] = view["로트번호"].where(view["로트연결"] != "미연결", "(미연결)")
+    view["채취일"] = view["채취일"].dt.strftime("%Y-%m-%d %H:%M")
+    shown = view.head(PI_TABLE_MAX)
+    verd = s.loc[shown.index, [f"{it}_판정" for it in items]]
+
+    def _style(frame):
+        out = pd.DataFrame("", index=frame.index, columns=frame.columns)
+        for it in items:
+            out.loc[verd[f"{it}_판정"] == "이탈", it] = f"color: {SPEC_RED}; font-weight: 700"
+        un_mask = frame["로트연결"] == "미연결"
+        out.loc[un_mask, "로트번호"] = "color: #8a8a8a; font-style: italic"
+        out.loc[un_mask, "로트연결"] = "background-color: #FFF3E0"
+        out.loc[frame["평가"] == "불합격", "평가"] = f"color: {SPEC_RED}"
+        return out
+
+    sty = shown.style.apply(_style, axis=None).format({it: "{:g}" for it in items}, na_rep="")
+    st.dataframe(sty, hide_index=True, use_container_width=True, height=460)
+    st.caption(f"**빨간 글자 = 그 시료 규격을 벗어난 값** · 로트번호 「(미연결)」 = 로트를 찾지 못한 시료(주황 칸) · "
+               f"채취일 최근 순" + (f" · 표는 {PI_TABLE_MAX:,}행까지만 — 전체 {n:,}행은 CSV 로 받으세요." if n > PI_TABLE_MAX else ""))
+
+    # CSV — 규격 하한 · 상한 · 판정까지 시료 행 그대로(원본 값 · 빈칸 보존)
+    csv_cols = (["의뢰번호", "자재코드", "제품", "표준shape", "검사차수", "고객사", "배합명", "원본LotNo", "로트번호", "로트연결",
+                 "성형설비", "공장", "의뢰일시", "채취일", "검사일", "평가", "검사유형", "재검사", "비고", "판정근거", "이탈항목", "이탈항목수"]
+                + [c for it in INSPECTION_ITEMS for c in (it, f"{it}_하한", f"{it}_상한", f"{it}_판정")] + ["원본파일", "원본행"])
+    csv = s[[c for c in csv_cols if c in s.columns]].to_csv(index=False).encode("utf-8-sig")
+    st.download_button(f"CSV 내려받기 ({n:,}행 · 규격 하한/상한/판정 포함)", csv,
+                       file_name="제품검사_조회.csv", mime="text/csv")
+
+    # 규격 이력 — 재질 · 항목별 (하한, 상한) 구간(MES 규격 행). 기간 중 규격 변경을 여기서 본다.
+    sh = pi.get("spec_history")
+    if sh is not None and not sh.empty:
+        prods = sorted(s["제품"].dropna().unique().tolist())
+        shp = sh[sh["제품"].isin(prods)]
+        with st.expander(f"규격 이력 (MES 규격 행 · {len(shp):,}구간 · 선택 재질)"):
+            if shp.empty:
+                st.caption("선택한 재질에 MES 규격 행이 없습니다 — 커밋본 시료는 quality_specs(임시) 규격으로 판정합니다"
+                           "(2023-08~2026-07 검사 All 수령 전).")
+            else:
+                st.dataframe(shp, hide_index=True, use_container_width=True)
+            st.caption("같은 재질 · 항목에서 (하한, 상한)이 바뀌면 구간이 나뉜다. 판정근거 「quality_specs(임시)」 시료의 규격은 이 표에 없다.")
+    with st.expander("조회 규칙"):
+        rules = pi.get("rules", [])
+        if rules:
+            st.dataframe(pd.DataFrame(rules, columns=pi.get("rule_headers", ["구분", "적용기준"])),
+                         hide_index=True, use_container_width=True)
+        src_cnt = s["판정근거"].value_counts().to_dict()
+        st.caption("판정근거(현재 조회): " + " · ".join(f"{k} {v:,}" for k, v in src_cnt.items()))
+
+
+
 def render_data_mgmt():
     st.title("데이터 관리")
     sc = meta["scope"]
@@ -2350,13 +2837,11 @@ def _spec_group_masks(frame, fields):
     물성 3개는 최악값으로 판정한다(MES 표본 2개·불량허용 0). 평균으로 판정하면
     2개 중 하나만 벗어난 로트를 놓친다.
     """
-    cols = [c for c in fields if c in SPECS and c in frame.columns]
+    cols = spec_fields(frame, fields)
     if not cols:
         empty = pd.Series(False, index=frame.index)
         return empty, empty, pd.DataFrame(index=frame.index)
-    verd = pd.DataFrame(
-        {c: spec_verdict_worst(frame, c, SPECS[c])[0] for c in cols},
-        index=frame.index)
+    verd = pd.DataFrame({c: lot_verdict(frame, c) for c in cols}, index=frame.index)
     judged = (verd != "미상").any(axis=1)
     defect = (verd == "이탈").any(axis=1) & judged
     return judged, defect, verd
@@ -2364,10 +2849,9 @@ def _spec_group_masks(frame, fields):
 
 def _gate_flag(frame, field):
     """중간 관문 규격 이탈 여부 → 1.0(이탈) / 0.0(적합) / NaN(값없음)."""
-    if field not in SPECS or field not in frame.columns:
+    if field not in spec_fields(frame, [field]):
         return pd.Series(float("nan"), index=frame.index)
-    sp = SPECS[field]
-    return frame[field].map(lambda v: spec_verdict(v, sp)).map({"이탈": 1.0, "적합": 0.0})
+    return lot_verdict(frame, field).map({"이탈": 1.0, "적합": 0.0})
 
 
 def _smd_table(frame, ok_mask, bad_mask, cols, min_n=5):
@@ -2398,20 +2882,17 @@ def _smd_table(frame, ok_mask, bad_mask, cols, min_n=5):
 
 def _spec_break_rows(frame, fields, tier):
     rows = []
-    for field_ in fields:
-        if field_ not in SPECS or field_ not in frame.columns:
+    for field_ in spec_fields(frame, fields):
+        vd = lot_verdict(frame, field_)
+        judged = vd != "미상"
+        n = int(judged.sum())
+        if not n:
             continue
-        sp = SPECS[field_]
-        vv = frame[field_].dropna()
-        if vv.empty:
-            continue
-        vd = vv.map(lambda v, s=sp: spec_verdict(v, s))
-        n = len(vv)
         dev = int((vd == "이탈").sum())
-        lo, hi = sp.get("min"), sp.get("max")
-        under = int((vv < lo).sum()) if lo is not None else 0
-        over = int((vv > hi).sum()) if hi is not None else 0
-        rows.append({"계층": tier, "지표": _short(field_), "규격": spec_label(sp),
+        lo, hi, _src = lot_spec(frame.loc[judged], field_)
+        u_m, o_m = _out_of_spec(frame.loc[judged, field_], lo, hi)
+        under, over = int(u_m.sum()), int(o_m.sum())
+        rows.append({"계층": tier, "지표": _short(field_), "규격": spec_text(frame.loc[judged], field_, with_unit=False),
                      "판정대상": n, "이탈": dev, "이탈률(%)": round(dev / n * 100, 1),
                      "하한미달": under, "상한초과": over})
     return rows
@@ -2458,10 +2939,10 @@ def _spec_margin_class(values, sp, tau):
 
 def render_spec_analysis():
     st.title("규격 적합 분석")
-    st.caption("quality_specs 재계산 기준. 대시보드 '규격 부적합 상세'의 심화 화면 — "
+    st.caption("로트 판정(Dataset 판정 열 — 로트마다 적용된 규격) 기준. 대시보드 '규격 부적합 상세'의 심화 화면 — "
                "규격 경계 여유·분포·그룹 분해·시간 추세를 다룬다. 기술통계이며 관리도(SPC)가 아니다.")
 
-    all_specs = [c for c in SPECS if c in f.columns and f[c].notna().sum() > 0]
+    all_specs = [c for c in spec_fields(f) if f[c].notna().sum() > 0]
     if not all_specs:
         if multi_product:
             st.warning(f"**제품 {len(sel_products)}개를 동시에 선택해** 적합 분석을 하지 않습니다.\n\n"
@@ -2487,9 +2968,12 @@ def render_spec_analysis():
                     key=lambda c: SPEC_ORDER.get(c, 99))
 
     mrows, stack = [], []
+    multi_spec = []
     for c in fields:
-        sp = SPECS[c]
-        cls, marg, ref = _spec_margin_class(f[c], sp, tau)
+        sp = spec_mode(f, c)
+        if sp and sp["n_kinds"] > 1:
+            multi_spec.append(f"{_short(c)}({spec_text(f, c, with_unit=False)})")
+        cls, marg, ref = _spec_margin_class(f[c], sp or {}, tau)
         n = len(cls)
         if n == 0:
             continue
@@ -2527,6 +3011,9 @@ def render_spec_analysis():
                    "규격 내(안정+경계) 로트만 집계. "
                    "양측 규격은 가까운 쪽 한계, 편측 규격은 (중앙값−한계) 기준. "
                    "**표시용 파라미터이며 확정 판정이 아니다.** 압축강도 단위 미확정(kgf/cm² 추정).")
+        if multi_spec:
+            st.caption("⚠ 필터 안 로트에 규격이 여러 가지인 지표는 **가장 많이 적용된 규격**으로 여유를 계산했습니다: "
+                       + " / ".join(multi_spec) + ". 이탈 판정 자체는 아래 분포 · 그룹 · 추세 모두 로트별 규격 기준입니다.")
     else:
         st.caption("선택한 계층에 판정 데이터가 없습니다.")
 
@@ -2538,13 +3025,13 @@ def render_spec_analysis():
     field = di1.selectbox("지표", all_specs, format_func=_short, key="sa_dist_field")
     grp = di2.selectbox("그룹별 분포 (박스플롯)", ["없음", "제품", "배합", "표준shape", "생산월"],
                         key="sa_dist_grp")
-    sp = SPECS[field]
+    sp = spec_mode(f, field) or {}
     lo, hi = sp.get("min"), sp.get("max")
     vmask = pd.to_numeric(f[field], errors="coerce").notna()
     keep_cols = [c for c in ["로트번호", "제품", "표준shape", "배합", "_월"] if c in f.columns]
     dd = f.loc[vmask, keep_cols].copy()
     dd["값"] = pd.to_numeric(f.loc[vmask, field], errors="coerce").values
-    dd["판정"] = dd["값"].map(lambda v: spec_verdict(v, sp))
+    dd["판정"] = lot_verdict(f.loc[vmask], field).values
     n = len(dd)
     if n == 0:
         st.caption("선택 지표에 데이터가 없습니다.")
@@ -2577,7 +3064,8 @@ def render_spec_analysis():
         st.caption(f"n={n:,} · 이탈 {dev:,} ({dev / n * 100:.1f} %) · "
                    f"평균 {dd['값'].mean():.4g} · 중앙값 {dd['값'].median():.4g} · "
                    f"표준편차 {dd['값'].std():.3g} · 범위 [{dd['값'].min():.4g}, {dd['값'].max():.4g}] · "
-                   f"규격 {spec_label(sp)} {sp.get('unit', '')}")
+                   f"규격 {spec_text(f.loc[vmask], field)}"
+                   + (" · 빨간 점선 = 가장 많이 적용된 규격(색 = 로트별 규격으로 판정)" if sp.get("n_kinds", 1) > 1 else ""))
 
         if grp != "없음":
             gcol = {"제품": "제품", "배합": "배합", "표준shape": "표준shape", "생산월": "_월"}[grp]
@@ -2616,12 +3104,12 @@ def render_spec_analysis():
     gaxis = gc2.selectbox("그룹 축", ["제품", "배합", "표준shape", "생산월", "배합 × shape (히트맵)"],
                           key="sa_grp_axis")
     gmin = int(gc3.number_input("최소 표본", 5, 100, 10, step=5, key="sa_grp_minn"))
-    gsp = SPECS[gfield]
-    gvmask = pd.to_numeric(f[gfield], errors="coerce").notna()
+    gvd = lot_verdict(f, gfield)
+    gvmask = gvd != "미상"
     gkeep = [c for c in ["제품", "배합", "표준shape", "_월"] if c in f.columns]
     gdd = f.loc[gvmask, gkeep].copy()
     gdd["값"] = pd.to_numeric(f.loc[gvmask, gfield], errors="coerce").values
-    gdd["이탈"] = gdd["값"].map(lambda v: 1 if spec_verdict(v, gsp) == "이탈" else 0)
+    gdd["이탈"] = (gvd[gvmask] == "이탈").astype(int).values
     overall = gdd["이탈"].mean() * 100 if len(gdd) else 0.0
 
     def _grp_rows(col):
@@ -2699,13 +3187,12 @@ def render_spec_analysis():
     tc1, tc2 = st.columns([2, 2])
     tfield = tc1.selectbox("지표", all_specs, format_func=_short, key="sa_tr_field")
     target = tc2.slider("적합률 목표 (%)", 50, 100, 95, 1, key="sa_tr_target")
-    tsp = SPECS[tfield]
     if "_월" not in f.columns:
         st.caption("생산월 정보가 없습니다.")
     else:
-        tv = pd.to_numeric(f[tfield], errors="coerce")
-        td = f.loc[tv.notna(), ["_월"]].copy()
-        td["적합"] = [1 if spec_verdict(v, tsp) == "적합" else 0 for v in tv[tv.notna()]]
+        tvd = lot_verdict(f, tfield)
+        td = f.loc[tvd != "미상", ["_월"]].copy()
+        td["적합"] = (tvd[tvd != "미상"] == "적합").astype(int).values
         td = td.dropna(subset=["_월"])
         if td.empty:
             st.caption("선택 지표에 월별 데이터가 없습니다.")
@@ -2869,18 +3356,16 @@ def render_defect():
                    + ("보조 규격 이탈도 불량에 포함됨." if include_aux else ""))
     elif scope in ("부피비중", "기공률", "압축강도"):
         field_ = scope + "_평균"
-        sp = SPECS[field_]
-        vd = f[field_].map(lambda v, s=sp: spec_verdict(v, s))
+        vd = lot_verdict(f, field_)
         ok_mask, bad_mask = vd == "적합", vd == "이탈"
         bad_label = f"{scope} 이탈"
-        st.caption(f"규격 {spec_label(sp)} {sp.get('unit', '')} · ② 규격 재계산 기준.")
+        st.caption(f"규격 {spec_text(f, field_)} · ② 로트 판정(물성 최악값) 기준.")
     else:
         field_ = aux_field_by_label[scope]
-        sp = SPECS[field_]
-        vd = f[field_].map(lambda v, s=sp: spec_verdict(v, s))
+        vd = lot_verdict(f, field_)
         ok_mask, bad_mask = vd == "적합", vd == "이탈"
         bad_label = f"{_short(field_)} 이탈"
-        st.caption(f"**보조 최종 규격** {spec_label(sp)} {sp.get('unit', '')} · "
+        st.caption(f"**보조 최종 규격** {spec_text(f, field_)} · "
                    f"커버리지 {int(f[field_].notna().sum()):,} / {int(g4_judged.sum()):,} — 소표본 주의.")
 
     n_ok, n_bad = int(ok_mask.sum()), int(bad_mask.sum())
@@ -2940,11 +3425,8 @@ def render_defect():
     st.markdown("**(a) 중간 관문 상태별 최종 불량률** &nbsp; <small>(최종 = 물성 3축 ② 재계산)</small>",
                 unsafe_allow_html=True)
     gate_rows = []
-    for field_ in GATE_SPECS:
-        if field_ not in SPECS or field_ not in f.columns:
-            continue
-        sp = SPECS[field_]
-        gv = f[field_].map(lambda v, s=sp: spec_verdict(v, s))
+    for field_ in spec_fields(f, GATE_SPECS):
+        gv = lot_verdict(f, field_)
         for state, gm in [("관문 적합", gv == "적합"), ("관문 이탈", gv == "이탈")]:
             sel = gm & core_judged
             n = int(sel.sum())
@@ -3031,11 +3513,8 @@ def render_defect():
     if aux_judged.any() and core_judged.any():
         st.markdown("**(c) 보조 규격 이탈 ↔ 물성 3축 최종 불량 겹침**")
         ov_rows = []
-        for field_ in AUX_FINAL_SPECS:
-            if field_ not in SPECS or field_ not in f.columns:
-                continue
-            sp = SPECS[field_]
-            av = f[field_].map(lambda v, s=sp: spec_verdict(v, s))
+        for field_ in spec_fields(f, AUX_FINAL_SPECS):
+            av = lot_verdict(f, field_)
             sel = (av == "이탈") & core_judged
             n = int(sel.sum())
             if not n:
@@ -3271,7 +3750,7 @@ def render_predict():
     band = float(tr.get("interval_halfwidth") or 0.0)
     ho = tr.get("holdout") or {}
     ho_r2 = ho.get("R2")
-    sp = SPECS.get(target)
+    sp = spec_mode(f, target) if target in spec_fields(f, [target]) else None
 
     st.divider()
     st.markdown("#### 예측 결과")
@@ -3283,7 +3762,8 @@ def render_predict():
               help="예측 ± 1.96·CV RMSE. 통계적으로 보장된 95% 예측구간이 아니라 CV 오차 폭 참고치.")
     if sp:
         m3.metric("규격 대비 위치", _spec_position(pred, sp.get("min"), sp.get("max"), band),
-                  help=f"규격 {spec_label(sp)} {sp.get('unit', '')} · 3단계 표시(확정 판정 아님)")
+                  help=f"규격 {spec_label(sp)} {sp.get('unit', '')} (필터 로트에 가장 많이 적용된 규격"
+                       + (f" · 필터 안 규격 {sp['n_kinds']}종" if sp.get("n_kinds", 1) > 1 else "") + ") · 3단계 표시(확정 판정 아님)")
     else:
         m3.metric("규격 대비 위치", "규격 미확정")
 
@@ -3462,23 +3942,25 @@ def render_process_ranges():
                    icon="⚠️")
 
     comp = []
-    for field in [c for c in SPECS if c in f.columns]:
-        spec = SPECS.get(field) or {}
+    for field in spec_fields(f):
+        spec = spec_mode(f, field) or {}
         lo, hi = spec.get("min"), spec.get("max")
+        vd_all = lot_verdict(f, field)
         for label, mask in (("안", inside), ("밖", judged & ~inside)):
-            v = pd.to_numeric(f.loc[mask, field], errors="coerce").dropna()
+            m_ = mask & (vd_all != "미상")
+            v = pd.to_numeric(f.loc[m_, field], errors="coerce").dropna()
             if len(v) < 25:
                 continue
-            out = _violations(v, lo, hi)
+            dev = float((vd_all[m_] == "이탈").mean()) * 100
             comp.append([field, label, len(v), round(float(v.median()), 3),
                          round(float(v.std(ddof=1)), 3),
-                         round(float(out.mean()) * 100, 1), _cpk(v, lo, hi)])
+                         round(dev, 1), _cpk(v, lo, hi)])
     if not comp:
         st.info("비교할 품질 지표가 없습니다.")
     else:
         cdf = pd.DataFrame(comp, columns=["지표", "군", "n", "중앙", "표준편차", "이탈%", "Cpk"])
         st.dataframe(cdf, hide_index=True, width="stretch")
-        st.caption("**Cpk** = 규격 여유 / 3σ. 통상 **1.33 이상**을 목표로 본다. "
+        st.caption("**이탈%** = 로트 판정(Dataset 판정 열) 이탈 비율 · **Cpk** = 규격 여유 / 3σ(가장 많이 적용된 규격 기준). 통상 **1.33 이상**을 목표로 본다. "
                    "표준편차가 줄고 Cpk 가 오르면 '산포가 줄었다'는 뜻이다.")
 
     # ── 3. 지표별 권고 조합 (분석 결과)
@@ -3511,7 +3993,7 @@ def render_process_ranges():
     else:
         cols = ["로트번호", "제품", "공장", "배합", "생산시작"]
         cols = [c for c in cols if c in f.columns]
-        show = f.loc[out_mask, cols + pick + [c for c in SPECS if c in f.columns]].copy()
+        show = f.loc[out_mask, cols + pick + spec_fields(f)].copy()
         reasons = []
         for _, row in f.loc[out_mask].iterrows():
             why = []
@@ -3679,6 +4161,7 @@ PLACEHOLDER = {}
 RENDERERS = {
     "대시보드": render_dashboard,
     "Lot 조회": render_lot_query,
+    "제품검사 조회": render_inspection_query,
     "데이터 관리": render_data_mgmt,
     "통계 분석": render_stats,
     "품질 예측": render_predict,

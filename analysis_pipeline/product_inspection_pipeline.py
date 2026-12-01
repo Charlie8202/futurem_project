@@ -30,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from analysis_pipeline.core import config as core_config  # noqa: E402
 from analysis_pipeline.core import drm_extract as core_dx  # noqa: E402
 from analysis_pipeline.core import g4_all as core_g4_all  # noqa: E402
+from analysis_pipeline.core import lot_infer as core_lot_infer  # noqa: E402
 from analysis_pipeline.core import products as core_products  # noqa: E402
 from analysis_pipeline.core import sources as core_sources  # noqa: E402
 from analysis_pipeline.group4_feature_pipeline import LOT_PATTERN, as_dt, number, recover_lot, text  # noqa: E402
@@ -52,6 +53,8 @@ ITEMS = [
 INFO = {"req": "의뢰번호", "material": "자재코드", "customer": "고객사", "lot": "생산 LotNo.", "recipe": "배합명",
         "round": "검사 차수", "eval": "평가", "inspect_type": "검사유형", "retest": "재검사", "molder": "성형설비명",
         "req_time": "의뢰일시", "sample": "채취일자", "inspect": "검사일자", "memo": "비고"}
+# 고객사 제출용에서 빼는 검사유형 — 사내 참고에만 들어간다(사용자 결정 2026-11-30)
+CUSTOMER_EXCLUDE_TYPES = {"TEST", "실로 TEST"}
 
 
 def _t(v) -> str:
@@ -176,13 +179,27 @@ def build(cfg, spec_doc):
                 lot_plant.setdefault(lot, p)
 
     rows = []
+    staged = []
     for r in samples:
-        lot = _t(r["lot"])
-        src = "원본"
-        if not LOT_PATTERN.fullmatch(lot):
-            lot, src = recover_lot(r["memo"], req_to_lot)
-            if not LOT_PATTERN.fullmatch(lot):
-                lot, src = "", "미연결"
+        raw = _t(r["lot"])
+        lot, src = raw, "원본"
+        if not LOT_PATTERN.fullmatch(raw):
+            if raw:
+                # LotNo 칸에 값이 있는데 로트 꼴(P형)이 아님(S형 260722S0013 등) → 로트에서 제외(사용자 결정 2026-11-30)
+                lot, src = "", "LotNo비정형"
+            else:
+                lot, src = recover_lot(r["memo"], req_to_lot)
+                if not LOT_PATTERN.fullmatch(lot):
+                    lot, src = "", "미연결"
+        staged.append([lot, src])
+    # 연속추정 — G4 집계와 같은 함수(core/lot_infer). 같은 파일 · 같은 자재코드 연속 묶음 · 알려진 로트 1개 · 같은 날
+    inferred = core_lot_infer.infer_same_day([
+        {"file": r["file"], "row": r["excel_row"], "material": _t(r["material"]), "lot": staged[i][0],
+         "lotno_raw": _t(r["lot"]), "day": as_dt(r["sample"])}
+        for i, r in enumerate(samples)])
+    for i, lot in inferred.items():
+        staged[i] = [lot, core_lot_infer.SOURCE]
+    for r, (lot, src) in zip(samples, staged):
         product, shape = core_products.split_material(cfg, _t(r["material"]))
         molder = _t(r["molder"])
         plant = core_products.plant_of(molder) or lot_plant.get(lot, "") or "미상"
@@ -191,6 +208,9 @@ def build(cfg, spec_doc):
             "의뢰번호": _t(r["req"]), "자재코드": _t(r["material"]), "제품": product, "표준shape": shape,
             "검사차수": _t(r["round"]), "고객사": _t(r["customer"]), "배합명": _t(r["recipe"]),
             "원본LotNo": _t(r["lot"]), "로트번호": lot, "로트연결": src,
+            # 고객제출 = 생산 LotNo 칸에 로트(P형)가 적힌 시료 중 TEST · 실로 TEST 가 아닌 것(사용자 결정 2026-11-30).
+            # 사내 참고 = 로트에 연결된 시료 전체(고객제출 포함) — 따로 구분하지 않는다.
+            "고객제출": "Y" if src == "원본" and _t(r["inspect_type"]) not in CUSTOMER_EXCLUDE_TYPES else "",
             "성형설비": molder, "공장": plant,
             "의뢰일시": _t(r["req_time"]), "채취일": sample_dt.isoformat(sep=" ") if sample_dt else _t(r["sample"]),
             "검사일": _t(r["inspect"]), "평가": _t(r["eval"]), "검사유형": _t(r["inspect_type"]),
@@ -267,13 +287,49 @@ def verify(cfg, rows, scope, spec_doc):
                    "이탈" if (lo is not None and v < lo) or (hi is not None and v > hi) else "적합")
             bad += exp != r[f"{name}_판정"]
     checks.append(["항목별 판정 재계산", "PASS" if not bad else "FAIL", f"불일치 {bad}"])
+    # 연속추정 독립 재현 — core/lot_infer 를 쓰지 않고 다시 구현(결과 행의 원본파일 · 원본행 순서로 묶는다)
+    exp_inf = {}
+    known_src = {"원본", "비고_로트번호", "비고_의뢰번호"}
+    by_file = defaultdict(list)
+    for i, r in enumerate(rows):
+        by_file[r["원본파일"]].append(i)
+    for fn, idx in by_file.items():
+        idx.sort(key=lambda i: rows[i]["원본행"])
+        blocks, cur, prev = [], [], None
+        for i in idx:
+            if rows[i]["자재코드"] != prev and cur:
+                blocks.append(cur)
+                cur = []
+            cur.append(i)
+            prev = rows[i]["자재코드"]
+        if cur:
+            blocks.append(cur)
+        for b in blocks:
+            lots = {rows[i]["로트번호"] for i in b if rows[i]["로트연결"] in known_src}
+            if len(lots) != 1:
+                continue
+            days = {str(rows[i]["채취일"])[:10] for i in b if rows[i]["로트연결"] in known_src and rows[i]["채취일"]}
+            for i in b:
+                if rows[i]["로트연결"] in known_src or rows[i]["원본LotNo"] or not rows[i]["채취일"]:
+                    continue
+                if str(rows[i]["채취일"])[:10] in days:
+                    exp_inf[i] = next(iter(lots))
+    got = {i: r["로트번호"] for i, r in enumerate(rows) if r["로트연결"] == "연속추정"}
+    ok = got == exp_inf
+    checks.append(["연속추정 재현 (같은 자재코드 연속 · 로트 1개 · 같은 날)", "PASS" if ok else "FAIL",
+                   f"재현 {len(exp_inf)} · 결과 {len(got)} · 불일치 {len(set(got.items()) ^ set(exp_inf.items()))}"])
+    # 고객제출 독립 재현 — 원본 LotNo 가 로트 꼴이고 검사유형이 TEST · 실로 TEST 가 아님
+    import re as _re
+    pat = _re.compile(r"\d{6}P\d{4}")
+    bad_c = sum(1 for r in rows if (r["고객제출"] == "Y") != (bool(pat.fullmatch(r["원본LotNo"] or "")) and r["검사유형"] not in ("TEST", "실로 TEST")))
+    checks.append(["고객제출 표시 재현 (LotNo 칸 로트 · TEST 제외)", "PASS" if not bad_c else "FAIL", f"불일치 {bad_c}"])
     keys = Counter((r["의뢰번호"], r["자재코드"], r["검사차수"]) for r in rows)
     dup = sum(1 for v in keys.values() if v > 1)
     checks.append(["시료 키 중복(의뢰번호+자재코드+차수)", "PASS", f"중복 키 {dup} (재검사 등 원본 그대로 보존)"])
     return checks
 
 
-HEADERS_FIXED = ["의뢰번호", "자재코드", "제품", "표준shape", "검사차수", "고객사", "배합명", "원본LotNo", "로트번호", "로트연결",
+HEADERS_FIXED = ["의뢰번호", "자재코드", "제품", "표준shape", "검사차수", "고객사", "배합명", "원본LotNo", "로트번호", "로트연결", "고객제출",
                  "성형설비", "공장", "의뢰일시", "채취일", "검사일", "평가", "검사유형", "재검사", "비고", "판정근거",
                  "이탈항목", "이탈항목수"]
 
@@ -299,6 +355,7 @@ def main():
     summary = {
         **scope, "시료": len(rows),
         "로트연결": dict(Counter(r["로트연결"] for r in rows)),
+        "고객제출": sum(1 for r in rows if r["고객제출"] == "Y"),
         "판정근거": dict(Counter(r["판정근거"] for r in rows)),
         "이탈시료": sum(1 for r in rows if r["이탈항목수"]),
         "이탈시료_로트미연결": sum(1 for r in rows if r["이탈항목수"] and r["로트연결"] == "미연결"),
@@ -316,7 +373,12 @@ def main():
             ["규격", "검사 All 시료 = 그 시료의 MES 규격 행(위 행). 커밋본 G4 시료 = quality_specs(임시, 2023-08~2026-07 검사 All 수령 전)"],
             ["판정", "측정값 < 하한 또는 > 상한 → 이탈. 규격 칸 빈칸 → 규격없음. 측정값 빈칸 → 미측정"],
             ["겹침", "검사 All 과 커밋본 G4 에 같은 시료가 있으면 측정값은 커밋본 값(G4 집계와 같은 규칙), 규격은 All 의 MES 규격 행"],
-            ["로트 연결", "원본 LotNo → 비고 로트번호 → 비고 의뢰번호(G4 집계 recover_lot 그대로). 못 하면 미연결 — 행은 보존"],
+            ["로트 연결", "원본 LotNo → 비고 로트번호 → 비고 의뢰번호(G4 집계 recover_lot 그대로) → 연속추정. 못 하면 미연결 — 행은 보존"],
+            ["연속추정", "LotNo · 비고 단서가 없는 시료: 같은 파일에서 같은 자재코드가 끊기지 않는 묶음 안에 알려진 로트가 1개이고, "
+                         "그 로트 시료와 채취일이 같은 날이면 그 로트(core/lot_infer, 시험 정답률 99.41%). 사내 참고 통계에만 쓴다"],
+            ["LotNo비정형", "생산 LotNo 칸에 값이 있는데 로트 꼴(숫자6 + P + 숫자4)이 아닌 시료(S형 등) — 로트에서 제외(사용자 결정)"],
+            ["고객제출", "Y = 생산 LotNo 칸에 로트가 적힌 시료 중 TEST · 실로 TEST 가 아닌 것. 고객사 판정은 이 시료만. "
+                         "사내 참고(판정_<항목>) = 로트에 연결된 시료 전체(고객제출 포함)"],
             ["공장", "시료 성형설비명 앞머리 → 없으면 연결 로트의 G3 성형기 공장 → 없으면 미상"],
             ["규격 이력", "재질 · 항목별로 (하한, 상한)이 같은 연속 구간. 채취일 순. 값이 바뀌면 구간을 나눈다"],
         ],

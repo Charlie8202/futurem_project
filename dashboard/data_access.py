@@ -230,6 +230,36 @@ def load_shot_points() -> pd.DataFrame:
     return out
 
 
+# 제품검사 1시료(product_inspection 산출물) 측정 항목 — 산출물 열 이름 그대로(물성 4 · 화학 8).
+INSPECTION_ITEMS = ["기공률", "부피비중", "압축강도", "열간곡강도",
+                    "MgO", "F.C", "T.C", "Al2O3", "SiO2", "CaO", "Fe2O3", "Ig-loss"]
+
+
+def load_product_inspection() -> dict:
+    """제품검사 시료 단위 산출물 — 로트 연결 여부와 관계없이 모든 시료(2026-11-30 ①).
+
+    시료마다 그 시료에 적용한 규격(하한·상한)과 항목별 판정이 산출물에 들어 있다(판정은 파이프라인이 낸 값 그대로).
+    돌려주는 것: samples(DataFrame) · spec_history(DataFrame, 재질·항목별 규격 구간) · scope · rules. 없으면 {}.
+    """
+    pi = _run_json("product_inspection", "product_inspection.json")
+    if not pi:
+        return {}
+    s = pd.DataFrame(pi["samples"], columns=pi["headers"])
+    for c in ("의뢰번호", "자재코드", "로트번호", "원본LotNo", "검사차수"):
+        if c in s.columns:
+            s[c] = s[c].fillna("").astype(str)  # 문자열 유지 · 앞자리 0 보존
+    for c in ("의뢰일시", "채취일", "검사일"):
+        if c in s.columns:
+            s[c] = pd.to_datetime(s[c], errors="coerce")
+    for it in INSPECTION_ITEMS:
+        for c in (it, f"{it}_하한", f"{it}_상한"):
+            if c in s.columns:
+                s[c] = pd.to_numeric(s[c], errors="coerce")
+    sh = pd.DataFrame(pi.get("spec_history", []), columns=pi.get("spec_history_headers", []))
+    return {"samples": s, "spec_history": sh, "scope": pi.get("scope", {}),
+            "rules": pi.get("rules", []), "rule_headers": pi.get("rule_headers", ["구분", "적용기준"])}
+
+
 def load_quality_specs() -> dict:
     """analysis_pipeline/quality_specs.json — 확정 규격(min/max) + 미확정 목록."""
     fp = PROJECT / "analysis_pipeline" / "quality_specs.json"

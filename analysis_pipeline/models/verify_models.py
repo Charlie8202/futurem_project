@@ -42,7 +42,7 @@ def main():
     df = pd.DataFrame(raw["dataset"], columns=raw["dataset_headers"])
     dataset_cols = set(df.columns)
     for c in df.columns:
-        if not (str(c).startswith("판정_") or (str(c).startswith("규격_") and str(c).endswith("_출처"))) and c not in (CATEGORICAL + ["로트번호", "표준shape", "연결상태", "온습도_출처", "재질",
+        if not (str(c).startswith(("판정_", "고객판정_")) or (str(c).startswith("규격_") and str(c).endswith("_출처"))) and c not in (CATEGORICAL + ["로트번호", "표준shape", "연결상태", "온습도_출처", "재질",
                                     "G1연결", "G2연결", "G3연결", "G4연결", "4그룹완비", "미수집변수",
                                     "G2설비코드", "G2원본코드", "혼련최초시작", "혼련최종배출",
                                     "생산시작", "생산종료", "G3최초채취", "G4최초채취"]):

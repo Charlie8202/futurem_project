@@ -23,6 +23,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from analysis_pipeline.core import config as core_config  # noqa: E402
+from analysis_pipeline.core import lot_infer as core_lot_infer  # noqa: E402
 from analysis_pipeline.core import products as core_products  # noqa: E402
 from analysis_pipeline.core import sources as core_sources  # noqa: E402
 
@@ -143,42 +144,63 @@ def load_group4(cfg):
     except Exception:   # G3 를 못 읽어도 G4 집계는 계속한다
         invalid["G3_매핑_실패"] += 1
 
-    # 2패스: 레코드 생성. LotNo 공백이면 비고에서 복구한다.
+    # 2패스: 로트 결정. LotNo 공백이면 비고에서 복구한다.
+    # LotNo 칸에 값이 있는데 로트 꼴(P형)이 아니면(S형 260722S0013 등) 로트에서 제외한다 — 비고로도 잇지 않는다(사용자 결정 2026-11-30).
+    staged = []
     for table in tables:
         tcol = {role: table.index(role) for role in schema["roles"] if table.has_role(role)}
         if not col:
             col = dict(tcol)
         for excel_row, row in table.iter_rows():
-            lot = text(row[tcol["lot"]])
-            lot_source = "원본"
-            if not LOT_PATTERN.fullmatch(lot):
-                memo = row[tcol["memo"]] if "memo" in tcol else ""
-                lot, lot_source = recover_lot(memo, req_to_lot)
-                recovered[lot_source] += 1
+            raw_lot = text(row[tcol["lot"]])
+            lot, lot_source = raw_lot, "원본"
+            if not LOT_PATTERN.fullmatch(raw_lot):
+                if raw_lot:
+                    lot, lot_source = "", "LotNo비정형"
+                else:
+                    memo = row[tcol["memo"]] if "memo" in tcol else ""
+                    lot, lot_source = recover_lot(memo, req_to_lot)
                 if not LOT_PATTERN.fullmatch(lot):
-                    invalid["로트형식"] += 1
-                    continue
-            material = text(row[tcol["material"]])
-            product, shape = core_products.split_material(cfg, material)
-            if not shape:
-                invalid["shape없음"] += 1
-            rec = {
-                "file": table.file, "excel_row": excel_row, "lot": lot,
-                "lot_source": lot_source,
-                "material": material, "product": product, "shape": shape,
-                "evaluation": text(row[tcol["evaluation"]]),
-                "retest": text(row[tcol["retest"]]),
-                "round": number(row[tcol.get("round", -1)]) if "round" in tcol else None,
-                "recipe_name": text(row[tcol["recipe_name"]]) if "recipe_name" in tcol else "",
-                "sample_date": as_dt(row[tcol["sample_date"]]) if "sample_date" in tcol else None,
-                "req_time": as_dt(row[tcol["req_time"]]) if "req_time" in tcol else None,
-                "temp": number(row[tcol["temp"]]) if "temp" in tcol else None,
-                "humidity": number(row[tcol["humidity"]]) if "humidity" in tcol else None,
-                "mix_temp": number(row[tcol["mix_temp"]]) if "mix_temp" in tcol else None,
-            }
-            for role in list(MEASURE_ROLES.values()) + list(CHEM_ROLES.values()):
-                rec[role] = number(row[tcol[role]]) if role in tcol else None
-            records.append(rec)
+                    lot = ""
+            staged.append({"table": table, "tcol": tcol, "excel_row": excel_row, "row": row,
+                           "lot": lot, "lot_source": lot_source, "raw_lot": raw_lot})
+    # 3패스: 연속추정(core/lot_infer — 같은 파일 · 같은 자재코드 연속 묶음, 알려진 로트 1개, 같은 날). 사내 참고 통계에만 쓴다.
+    inferred = core_lot_infer.infer_same_day([
+        {"file": s["table"].file, "row": s["excel_row"], "material": text(s["row"][s["tcol"]["material"]]),
+         "lot": s["lot"], "lotno_raw": s["raw_lot"],
+         "day": as_dt(s["row"][s["tcol"]["sample_date"]]) if "sample_date" in s["tcol"] else None}
+        for s in staged])
+    for i, s in enumerate(staged):
+        if s["lot_source"] != "원본":
+            if not s["lot"] and i in inferred:
+                s["lot"], s["lot_source"] = inferred[i], core_lot_infer.SOURCE
+            recovered[s["lot_source"]] += 1
+            if not s["lot"]:
+                invalid["로트형식"] += 1
+                continue
+        table, tcol, excel_row, row, lot, lot_source = (s["table"], s["tcol"], s["excel_row"], s["row"],
+                                                         s["lot"], s["lot_source"])
+        material = text(row[tcol["material"]])
+        product, shape = core_products.split_material(cfg, material)
+        if not shape:
+            invalid["shape없음"] += 1
+        rec = {
+            "file": table.file, "excel_row": excel_row, "lot": lot,
+            "lot_source": lot_source,
+            "material": material, "product": product, "shape": shape,
+            "evaluation": text(row[tcol["evaluation"]]),
+            "retest": text(row[tcol["retest"]]),
+            "round": number(row[tcol.get("round", -1)]) if "round" in tcol else None,
+            "recipe_name": text(row[tcol["recipe_name"]]) if "recipe_name" in tcol else "",
+            "sample_date": as_dt(row[tcol["sample_date"]]) if "sample_date" in tcol else None,
+            "req_time": as_dt(row[tcol["req_time"]]) if "req_time" in tcol else None,
+            "temp": number(row[tcol["temp"]]) if "temp" in tcol else None,
+            "humidity": number(row[tcol["humidity"]]) if "humidity" in tcol else None,
+            "mix_temp": number(row[tcol["mix_temp"]]) if "mix_temp" in tcol else None,
+        }
+        for role in list(MEASURE_ROLES.values()) + list(CHEM_ROLES.values()):
+            rec[role] = number(row[tcol[role]]) if role in tcol else None
+        records.append(rec)
     for k, v in recovered.items():
         invalid[f"로트복구_{k}"] = v
     return records, invalid

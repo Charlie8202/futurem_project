@@ -270,7 +270,7 @@ def main():
                         if "제품" in df.columns else [])
 
     for c in df.columns:
-        if not (str(c).startswith("판정_") or (str(c).startswith("규격_") and str(c).endswith("_출처"))) and c not in (CATEGORICAL + ["로트번호", "제품", "통계제외", "표준shape", "연결상태", "온습도_출처", "재질",
+        if not (str(c).startswith(("판정_", "고객판정_")) or (str(c).startswith("규격_") and str(c).endswith("_출처"))) and c not in (CATEGORICAL + ["로트번호", "제품", "통계제외", "표준shape", "연결상태", "온습도_출처", "재질",
                                     "G1연결", "G2연결", "G3연결", "G4연결", "4그룹완비", "미수집변수",
                                     "G2설비코드", "G2원본코드", "혼련최초시작", "혼련최종배출",
                                     # 공장·성형기는 문자열이다. 모델 변수로 쓰지 않지만
