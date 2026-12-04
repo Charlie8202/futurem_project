@@ -284,7 +284,18 @@
 - **판정**: 사내 `판정_*`(연결 시료 전체) · 고객사 `고객판정_*` · 입도 = MES 규격 행 · 대시보드는 Dataset 판정 열만 읽는다
 - **검증 범위**: `verify_models` 가 학습과 같은 `model_products` 로 검증(12-01)
 - **대시보드**: 제품검사 조회 · 품질 Trend 1시료 · 규격선 · 칸 집계 · 접속 승인 없음 · 주간/월별 접속 통계 · 모델 화면 「참고용」 안내
-- 남음: ③ C단계(제품검사 화면 보완) · D단계(문서 · 화면 시험)
+- **③ C단계(12-01 저녁, LOG 59)**: 제품검사 조회 = 탭 「시료 조회」 · 「시료 통계」(`_render_sample_query` · `_render_sample_stats` · `_sample_position`) · 「고객제출」 열(표 · CSV) ·
+  「공장 미상 시료 포함」 체크(`_pi_view(include_unknown)`, 기본 꺼짐). 연결근거 열 · 필터는 붙이지 않음(사용자 지시). 파이프라인 · Dataset 변경 없음
+- 규격 적합 분석 그룹별 부적합률: 표본 기준을 넘는 그룹 0개일 때 「적합률 하한(%)」 대입 오류 수정(D단계 화면 시험에서 발견). 화면 시험 120조합 오류 0
+- ③ 「제품검사 조회 + 규격 일원화」 A~D 완료
+- **LOG 67**: 클릭 기준선 층을 맨 아래로(점 툴팁 복구) · 그래프 `user-select: none`
+- **LOG 66**: 품질 Trend 그래프 2 기본 `TREND_DEFAULT_G2` = 압축강도 · 부피비중 · 기공률
+- **LOG 65**: 품질 Trend 범례 「이름 (n)」 `_count_legend`(labelExpr) — 점 그래프 색 · 모양 범례, 혼련 계단선 배치 수, 월 평균 로트 수
+- **LOG 64**: 제품 칸 라벨(괄호 숫자) 바뀐 실행에서 `sb_products` 다시 넣기(브라우저 선택 맞춤) · 「그래프 그리기」 누른 실행은 숫자 맞추기 다시 실행 안 함
+- **LOG 63**: 품질 Trend 극단값 그래프에서만 빼기 `_trend_fence`(`TREND_FENCE_K`=3.0) · `_show_fenced` · 규격선 켜면 이탈 점 유지 `_fence_keep_spec` · 「이상치 숨기기」와 묶음
+- **LOG 62**: 사이드바 기간 `key="sb_dates"` + 범위 밖 잘라 맞춤 · 품질 Trend 점 그래프 `_month_axis`(매월 눈금선, 기간 따라 1·2·3개월) · 클릭 기준선 `_ref_line_layers`(최대 `REF_LINE_MAX`=5)
+- **사이드바 제품 칸(LOG 61)**: 「제품 (로트 수)」 · 많은 순 · `_product_lot_counts` · `key="sb_products"` · 공장 · 기간 바뀌면 한 번만 다시 실행
+- **품질 Trend(LOG 60)**: `_settings` · `_draw` · 「그래프 그리기」 버튼 그래프마다 하나(`_trend_block` · `trend_g1_draw`/`trend_g2_draw`, session_state `trend_g1_applied`/`trend_g2_applied`) · `_apply_filters` 공용 · `_trend_scope` · 사이드바 기간 기본 `DEFAULT_DATE_FROM`(2026-01-01) · `TREND_DEFAULT_G1/G2`
 
 ## 현재 상태 (2026-11-30)
 

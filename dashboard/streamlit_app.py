@@ -103,6 +103,8 @@ _BRICK_ICON = (
 st.markdown(
     f"""<style>
     [data-testid="stStatusWidgetRunningManIcon"] {{ display: none !important; }}
+    /* 그래프 안 Shift + 클릭(기준선 더하기) 때 브라우저가 글자를 선택해 파란 상자가 덮이지 않게(2026-12-01) */
+    .vega-embed {{ user-select: none; -webkit-user-select: none; }}
     [data-testid="stStatusWidgetRunningIcon"] {{
         background-image: url("{_BRICK_ICON}");
         background-size: contain;
@@ -151,6 +153,11 @@ POINT_GRAINS = ["월 평균", "점 · 로트", "점 · 혼련 배치", "점 · �
 # 중앙값이라 이상치 하나에 끌려가지 않는다. 2026-11-09 사용자 지시(기본 60일 · 최소 5점 · 창 선택).
 TREND_WINDOWS = [30, 60, 90]
 TREND_DEFAULT_WINDOW = 60
+# 품질 Trend 기본 지표(2026-12-01 사용자 확정)
+TREND_DEFAULT_G1 = ["압축강도_평균", "상대충진", "Mixer모터전류_평균"]
+TREND_DEFAULT_G2 = ["압축강도_평균", "부피비중_평균", "기공률_평균"]  # 2026-12-01 사용자 변경(이전: 고압측정 · 기공률 · 압축강도)
+# 사이드바 기간 기본 시작일(2026-12-01 사용자 결정)
+DEFAULT_DATE_FROM = __import__("datetime").date(2026, 1, 1)
 TREND_MIN_PTS = 5
 TREND_EVAL_MAX = 1500   # 추세선 중앙값을 구하는 점 수 상한(계열마다) — 화면 폭(약 1,200 픽셀)보다 조금 많게
 
@@ -262,6 +269,140 @@ POINT_CANVAS_MIN = 5000  # 점이 이보다 많으면 canvas 로 그린다
 # 같은 시간축에 겹친다: 배치 배출 값이 같은 혼련기의 다음 배치 배출까지 유지된다. 배치 사이가
 # STEP_GAP_H 를 넘으면 선을 끊는다(비가동 구간을 잇지 않는다). 시간 근사라 '이 타의 혼련 값' 이 아니다.
 STEP_GAP_H = 4.0
+TREND_FENCE_K = 3.0  # 품질 Trend 극단값 = 지표별 Q1 − 3×IQR 미만 · Q3 + 3×IQR 초과(2026-12-01 사용자 결정 — 1.5배는 가장자리 값까지 빠져 3배로)
+
+
+def _trend_fence(frame, label_col="지표", value_col="값"):
+    """품질 Trend 그래프에서만 뺄 극단값 표시(불리언 Series). 지표마다, 지금 그리는 점 안에서 계산한다.
+    원본 · Dataset · 판정 · 통계 · 모델 값은 바꾸지 않는다 — 그래프 눈금이 튀는 값 몇 개에 끌려가지 않게 하려는 것."""
+    mask = pd.Series(False, index=frame.index)
+    if frame.empty or value_col not in frame.columns:
+        return mask
+    v = pd.to_numeric(frame[value_col], errors="coerce")
+    for _, idx in frame.groupby(label_col).groups.items():
+        x = v.loc[idx].dropna()
+        if len(x) < 8:
+            continue
+        q1, q3 = x.quantile([0.25, 0.75])
+        iqr = q3 - q1
+        if iqr <= 0:
+            continue
+        lo, hi = q1 - TREND_FENCE_K * iqr, q3 + TREND_FENCE_K * iqr
+        mask.loc[x.index] = (x < lo) | (x > hi)
+    return mask
+
+
+def _fence_keep_spec(gone_mask, frame):
+    """규격선을 켠 그래프에서는 규격 이탈 점을 극단값으로 빼지 않는다 — 이탈 점이 그래프에서 사라지면 규격선을 켠 뜻이 없다."""
+    if "_이탈" in frame.columns:
+        return gone_mask & ~frame["_이탈"].fillna(False).astype(bool)
+    return gone_mask
+
+
+def _show_fenced(out, gone, cols, title_col="지표"):
+    """뺀 극단값 표 — 그래프 바로 아래에 접어서 둔다."""
+    if gone is None or gone.empty:
+        return
+    by_lab = gone[title_col].value_counts().to_dict()
+    with out.expander(f"⚠ 극단값 {len(gone):,}개는 그래프에서 뺐습니다(원본 값 그대로) — "
+                      + " · ".join(f"{k} {v:,}" for k, v in by_lab.items())):
+        st.caption(f"지표마다 그린 점의 사분위로 판정: Q1 − {TREND_FENCE_K:g}×IQR 미만 또는 Q3 + {TREND_FENCE_K:g}×IQR 초과. "
+                   "원본 · Dataset · 판정 · 통계 · 모델에는 그대로 들어 있습니다. 설정 줄의 「이상치 숨기기」를 끄면 그래프에 함께 그립니다.")
+        show = gone[[c for c in cols if c in gone.columns]].copy()
+        st.dataframe(show, hide_index=True, use_container_width=True)
+
+
+def _count_legend(counts, **kw):
+    """범례 글자 옆에 개수 「이름 (n)」 — 데이터 값 · 색 순서는 그대로 두고 범례 글자만 바꾼다(2026-12-01 사용자 지시).
+    counts = {범례 값: 개수}. Vega 표현식(labelExpr)으로 붙이므로 계열 색 눈금(domain)이 바뀌지 않는다."""
+    def _q(s):
+        return "'" + str(s).replace("\\", "\\\\").replace("'", "\\'") + "'"
+    expr = "datum.label"
+    for k, n in counts.items():
+        expr = f"datum.label == {_q(k)} ? {_q(f'{k} ({int(n):,})')} : ({expr})"
+    return alt.Legend(labelLimit=0, labelExpr=expr, **kw)
+
+
+def _month_axis(dates):
+    """품질 Trend 점 그래프 가로축 — 눈금 · 세로 눈금선을 매월 1일에 고정한다(2026-12-01 사용자 지시).
+    기간 1년 이하 = 1개월 · 2년 이하 = 2개월 · 그 밖 = 3개월 간격(자동). 같은 달이 두 번 찍히지 않는다."""
+    d = pd.to_datetime(dates, errors="coerce").dropna()
+    span = (d.max() - d.min()).days if len(d) else 0
+    step = 1 if span <= 366 else 2 if span <= 731 else 3
+    return alt.Axis(format="%Y-%m", grid=True, tickCount={"interval": "month", "step": step}, labelOverlap=True)
+
+
+REF_LINE_MAX = 5      # 클릭 기준선 최대 개수(2026-12-01 사용자 결정)
+REF_LINE_CELLS = 400  # 클릭을 받는 보이지 않는 높이 칸 수 — 선은 클릭한 높이에서 가장 가까운 칸 값에 그어진다
+REF_LINE_NOTE = (f"**기준선** — 그래프를 클릭하면 그 높이에 점선을 긋습니다. **Shift + 클릭**으로 최대 {REF_LINE_MAX}개까지 더합니다"
+                 f"({REF_LINE_MAX}개가 되면 Shift + 클릭은 무시). 그냥 클릭하면 그 선 하나만 남기고, 빈 곳을 두 번 클릭하면 모두 지웁니다. "
+                 "브라우저에서만 그려 저장되지 않습니다(「그래프 그리기」로 다시 그리면 사라짐). "
+                 "정규화를 켜면 선 값도 0~1 눈금입니다.")
+
+
+def _ref_line_layers(chart, pt, steps, key):
+    """클릭 기준선 — 보이지 않는 높이 칸(REF_LINE_CELLS)을 깔고 클릭한 높이에 가로 점선 + 값을 그린다.
+    서버로 보내지 않는다(Streamlit 재실행 없음). Shift 를 누른 채 클릭하면 더하기 · 빼기, 최대 REF_LINE_MAX 개."""
+    vals = []
+    for frame, col in ((pt, "값"), (steps, "값")):
+        if frame is not None and not frame.empty and col in frame.columns:
+            vals.append(pd.to_numeric(frame[col], errors="coerce"))
+    if not vals:
+        return chart
+    v = pd.concat(vals).dropna()
+    if v.empty or v.max() <= v.min():
+        return chart
+    dts = pd.concat([pt["_날짜"]] + ([steps["_날짜"]] if steps is not None and not steps.empty else [])).dropna()
+    if dts.empty:
+        return chart
+    cells = pd.DataFrame({"값": np.linspace(float(v.min()), float(v.max()), REF_LINE_CELLS)})
+    cells["_날짜"] = dts.min() + (dts.max() - dts.min()) / 2
+    name = f"ref_{key}"
+    # 5개 제한은 클릭 자체를 거른다 — toggle 조건으로 막으면 6번째 Shift+클릭이 「바꾸기」가 되어 선이 1개로 되돌아간다(12-01 브라우저 시험).
+    sel = alt.selection_point(name=name, fields=["값"], nearest=True, empty=False, clear="dblclick", toggle="event.shiftKey",
+                              on=f"click[!event.shiftKey || length(data('{name}_store')) < {REF_LINE_MAX}]")
+    # 클릭 받는 칸은 **맨 아래 층**(2026-12-01 사용자 발견으로 바꿈) — 맨 위에 두면 보이지 않는 칸이 마우스를 먼저 잡아
+    # 점 툴팁이 하나도 안 떴다(브라우저 1,500곳 훑어 0). 맨 아래여도 nearest 선택이라 클릭은 그대로 받고(시험 앱에서 기준선 3개 확인),
+    # 점 위에서는 점 툴팁이 뜬다. 첫 판에서 「클릭이 2개만 그어짐」은 toggle 조건 문제였고(아래 on= 으로 고침) 층 순서 탓이 아니었다.
+    # 색은 고정값(value) — 계열 색 눈금을 물려받지 않게 한다.
+    # 툴팁은 encoding 에서 None 으로 끈다 — mark 의 tooltip=False 는 Streamlit 테마의 툴팁 설정에 덮여 숨긴 칸이 마우스에 잡혔다
+    # (12-01 사용자 발견: 그래프 가운데 날짜에 「_날짜 · 값」 툴팁이 떠 그 날짜에 없는 점처럼 보임).
+    hit = alt.Chart(cells).mark_point(opacity=0, size=1).encode(
+        x="_날짜:T", y="값:Q", color=alt.value("#333333"), tooltip=alt.value(None)).add_params(sel)
+    rule = alt.Chart(cells).mark_rule(strokeDash=[5, 3], strokeWidth=1.4).encode(
+        y="값:Q", color=alt.value("#333333"), tooltip=alt.value(None)).transform_filter(sel)
+    lab = alt.Chart(cells).mark_text(align="left", dx=4, dy=-6, fontSize=11).encode(
+        y="값:Q", x=alt.value(0), text=alt.Text("값:Q", format=".4g"), color=alt.value("#333333"),
+        tooltip=alt.value(None)).transform_filter(sel)
+    return alt.layer(hit, chart, rule, lab)
+
+
+def _product_lot_counts(basis):
+    """제품 → 로트 수(공장 · 기간 기준). basis = (공장 튜플, (시작, 끝)) — 끝이 None 이면 데이터 마지막 날까지.
+    기간 규칙은 사이드바 필터와 같다(생산시각이 빈 로트는 기간과 관계없이 든다)."""
+    plants, (d0, d1) = basis
+    fr = df
+    if plants and "공장" in fr:
+        fr = fr[fr["공장"].isin(plants)]
+    if d0:
+        lo = pd.Timestamp(d0)
+        hi = pd.Timestamp(d1) + pd.Timedelta(days=1) if d1 else None
+        m = fr["_생산시각"] >= lo
+        if hi is not None:
+            m &= fr["_생산시각"] < hi
+        fr = fr[fr["_생산시각"].isna() | m]
+    return fr["제품"].value_counts().to_dict() if "제품" in fr else {}
+
+
+# 혼련 배치 표시에서 한 지표가 여러 원본 열에 대응할 때 무엇을 그릴지(설정 줄 칸 · 기본값 · 도움말)
+BATCH_SUB_PICK = {
+    "바인더온도_평균": ("바인더온도 표시", ["바인더온도(1)", "바인더온도(2)"],
+                  "(1)·(2) = 혼련기 원본의 두 센서 값 그대로. "
+                  "평균 = 같은 배치에 둘 다 있을 때만 (1+2)/2, 하나라도 없으면 비움."),
+    "공장온도_종합": ("기온 표시", [DAILY_WEATHER_COLS[0]],
+                "혼련 배치에는 공장온도가 없어 배치의 작업일(오전 8시~다음날 8시) "
+                "기상청 포항(138) 기온으로 잇는다. 24시간이 다 있는 날만 값을 낸다."),
+}
 # Dataset 지표 → 혼련 배치·벽돌 1매 지표 (같은 뜻의 원본 열). 없는 지표는 그 단위에서 못 그린다.
 GRAIN_MAP = {
     "점 · 혼련 배치": {
@@ -632,12 +773,31 @@ with st.sidebar:
     # 규격(quality_specs)은 제품별로 다르므로, 2개 이상 고르면 규격 판정을 하지 않고
     # 측정값만 보여준다 — 서로 다른 규격을 한 판정선에 섞으면 적합률이 뜻을 잃는다.
     default_products = [DEFAULT_PRODUCT] if DEFAULT_PRODUCT in products else []
+    # 제품 이름 옆 (n) = 지금 고른 공장 · 기간에 든 로트 수, 많은 순 정렬(2026-12-01 사용자 결정 · 0개도 남김).
+    # 공장 · 기간 칸은 제품 칸 아래에 있어 지난 실행 값을 쓴다 — 바뀌면 아래에서 한 번 더 실행해 숫자를 맞춘다.
+    cnt_basis = st.session_state.get("_product_cnt_basis") or (
+        (DEFAULT_PLANT,) if "공장" in df and DEFAULT_PLANT in set(df["공장"].dropna()) else (),
+        (str(DEFAULT_DATE_FROM), None))
+    product_cnt = _product_lot_counts(cnt_basis)
+    products = sorted(products, key=lambda p: (-product_cnt.get(p, 0), p))
+    # 괄호 숫자(라벨)가 바뀐 실행에서는 고른 값을 다시 넣어 브라우저 쪽 선택을 새 라벨로 맞춘다(2026-12-01 사용자 발견).
+    # 브라우저는 선택을 「라벨 글자」로 기억하는데, 라벨이 「M-25FR (262)」→「M-25FR (707)」로 바뀌어도 서버가 값을
+    # 다시 보내지 않으면 브라우저는 옛 라벨을 쥐고 있다가 다음 조작(그래프 그리기 등) 때 그 옛 라벨을 보내고,
+    # 서버는 새 라벨 목록에서 그 글자를 못 찾아 선택을 비운다 → 제품 칸이 비고 전체 데이터로 그려졌다.
+    _cnt_sig = tuple(sorted(product_cnt.items()))
+    if st.session_state.get("_product_cnt_sig") not in (None, _cnt_sig) and "sb_products" in st.session_state:
+        st.session_state["sb_products"] = [p for p in st.session_state["sb_products"] if p in products]
+    st.session_state["_product_cnt_sig"] = _cnt_sig
     sel_products = st.multiselect(
         "제품", products, default=default_products,
+        format_func=lambda p: f"{p} ({product_cnt.get(p, 0):,})",
+        # key 고정 — 없으면 괄호 숫자 · 순서가 바뀔 때마다 새 칸으로 여겨 기본값(M-25FR)으로 되돌아간다(12-01 시험에서 발견)
+        key="sb_products",
         help=(f"기본 {DEFAULT_PRODUCT}. 제품별 자재코드 체계로 구분 (config.products). "
               "비우면 전체입니다. 여러 제품을 고르면 규격이 서로 달라 "
               "적합 판정을 하지 않고 측정값만 표시합니다. "
-              + (f"통계 제외 대상: {', '.join(excluded)}" if excluded else "")),
+              + (f"통계 제외 대상: {', '.join(excluded)}" if excluded else "")
+              + " 괄호 = 지금 고른 공장 · 기간의 로트 수(로트+shape 1개 = 1). 많은 순으로 정렬합니다."),
     )
     # 아래 화면들이 쓰는 단일 라벨 — 1개 선택이면 그 제품, 그 밖에는 (전체)
     sel_product = sel_products[0] if len(sel_products) == 1 else "(전체)"
@@ -699,7 +859,52 @@ with st.sidebar:
     valid_dates = shape_pool["_생산시각"].dropna()
     dmin = valid_dates.min().date() if not valid_dates.empty else None
     dmax = valid_dates.max().date() if not valid_dates.empty else None
-    date_range = st.date_input("기간", value=(dmin, dmax), min_value=dmin, max_value=dmax) if dmin else None
+    # 기본 기간 = 2026-01-01 ~ 데이터 마지막 날(2026-12-01 사용자 결정 · 모든 메뉴에 걸린다).
+    # 고른 재질 · 공장에 2026 데이터가 없으면 전체 기간을 기본으로 둔다.
+    dstart = max(dmin, DEFAULT_DATE_FROM) if dmin and dmax and dmax >= DEFAULT_DATE_FROM else dmin
+    # key 고정(2026-12-01) — 없으면 공장 · 혼련기를 바꿔 데이터 범위(min · max)가 달라질 때마다 새 칸으로 여겨
+    # 고른 기간을 버리고 기본값(2026-01-01~)으로 되돌린다. 고른 기간이 새 범위 밖이면 범위 안으로 잘라 맞춘다.
+    if dmin:
+        prev = st.session_state.get("sb_dates")
+        if isinstance(prev, (list, tuple)) and prev:
+            p0 = prev[0]
+            p1 = prev[1] if len(prev) == 2 else prev[0]
+            c0, c1 = min(max(p0, dmin), dmax), min(max(p1, dmin), dmax)
+            if p1 < dmin or p0 > dmax:
+                # 고른 기간이 새 데이터 범위와 전혀 겹치지 않으면 하루로 짜부라뜨리지 않고 그 조건의 기본 기간으로
+                c0, c1 = dstart, dmax
+            if (c0, c1) != (p0, p1) and len(prev) == 2:
+                st.session_state["sb_dates"] = (c0, c1)
+                st.session_state["_date_clip_note"] = ((c0, c1),
+                                                       f"기간을 데이터 범위({dmin} ~ {dmax})에 맞췄습니다: {p0} ~ {p1} → {c0} ~ {c1}")
+            elif len(prev) == 1 and p0 != c0:
+                st.session_state["sb_dates"] = (c0,)
+    date_range = st.date_input("기간", value=(dstart, dmax), min_value=dmin, max_value=dmax, key="sb_dates",
+                               help="기본은 2026-01-01 부터 데이터 마지막 날까지입니다(그 재질에 2026 데이터가 없으면 전체 기간). "
+                                    "전체 기간을 보려면 시작일을 앞으로 옮기세요. 공장 · 제품을 바꿔도 고른 기간은 유지되고, "
+                                    "새 데이터 범위 밖이면 범위 안으로 잘라 맞춥니다.") if dmin else None
+    # 맞춘 기간이 그대로인 동안만 안내를 보인다(사용자가 기간을 다시 고르면 사라짐 · 제품 칸 숫자 맞추기 다시 실행에도 남음)
+    _clip = st.session_state.get("_date_clip_note")
+    if _clip and isinstance(date_range, (list, tuple)) and tuple(date_range) == tuple(_clip[0]):
+        st.caption("📅 " + _clip[1])
+    elif _clip:
+        st.session_state.pop("_date_clip_note", None)
+    # 제품 칸 (n) 의 기준(공장 · 기간)이 이번 실행에서 바뀌었으면 한 번 더 실행해 숫자를 맞춘다(한 번만 — 값이 같아지면 멈춘다)
+    _dr = tuple(str(x) for x in date_range) if isinstance(date_range, (list, tuple)) else ()
+    # 기간을 고르는 중(시작일만 고름)이면 그대로 둔다. 숫자가 실제로 달라질 때만 다시 실행한다.
+    # 다시 실행은 사용자 조작 한 번에 **한 번만** — 기간 칸은 고른 제품에 따라 기본값 · 범위가 바뀌어 새 칸으로 다시 만들어지므로,
+    # 제품을 바꾸면 기간 값이 흔들려 맞추기를 끝없이 되풀이할 수 있다(12-01 시험에서 발견). 숫자가 한 번 늦게 맞을 수는 있어도 멈추지 않는다.
+    _just_reran = st.session_state.pop("_product_cnt_rerun", False)
+    if len(_dr) == 2:
+        _basis_now = (tuple(sel_plants), (_dr[0], _dr[1]))
+        if _basis_now != cnt_basis:
+            st.session_state["_product_cnt_basis"] = _basis_now
+            # 「그래프 그리기」를 누른 실행에서는 다시 실행하지 않는다 — 다시 실행하면 버튼 누름이 사라져
+            # 첫 번째 누름이 헛누름이 된다(12-01 브라우저 시험). 숫자는 다음 조작 때 맞춰진다.
+            _pressed = any(bool(st.session_state.get(k)) for k in ("trend_g1_draw", "trend_g2_draw"))
+            if not _just_reran and not _pressed and _product_lot_counts(_basis_now) != product_cnt:
+                st.session_state["_product_cnt_rerun"] = True
+                st.rerun()
 
     shapes = sorted(shape_pool["표준shape"].dropna().unique().tolist())
     sel_shapes = st.multiselect("Shape (형상)", shapes, default=[])
@@ -755,31 +960,106 @@ with st.sidebar:
     st.caption(f"Dataset: {meta['path'].split('outputs')[-1]}")
 
 # ---------------------------------------------------------------- 필터 적용
-f = df.copy()
-if sel_products:
-    f = f[f["제품"].isin(sel_products)]
-    if hide_excluded and "통계제외" in f and not set(sel_products) & set(excluded):
-        # 통계제외 제품을 명시적으로 고른 경우가 아니면 숨긴다
-        f = f[f["통계제외"] != "Y"]
-elif hide_excluded and "통계제외" in f:
-    # 전체 보기에서도 '확인필요' 제품은 기본 제외 (수치 통계 오염 방지)
-    f = f[f["통계제외"] != "Y"]
-if sel_binders:
-    f = f[f["바인더유형"].isin(sel_binders)]
-if sel_mixers:
-    f = f[f["혼련기"].isin(sel_mixers)]
-if sel_plants:
-    f = f[f["공장"].isin(sel_plants)]
-if date_range and isinstance(date_range, (list, tuple)) and len(date_range) == 2 and date_range[0]:
-    lo, hi = pd.Timestamp(date_range[0]), pd.Timestamp(date_range[1]) + pd.Timedelta(days=1)
-    f = f[(f["_생산시각"].isna()) | ((f["_생산시각"] >= lo) & (f["_생산시각"] < hi))]
-if sel_shapes:
-    f = f[f["표준shape"].isin(sel_shapes)]
-if sel_recipes:
-    f = f[f["배합"].isin(sel_recipes)]
-if sel_states:
-    f = f[f["연결상태"].isin(sel_states)]
-f = f[f["데이터품질점수"].fillna(0) >= min_quality]
+def _apply_filters(frame, products, binders, mixers, plants, dates, shapes, recipes, states, minq, hide_ex):
+    """사이드바 필터 → 로트 Dataset. 품질 Trend 가 「그래프 그리기」 때 저장한 필터로 다시 거를 때도 쓴다."""
+    out = frame
+    if products:
+        out = out[out["제품"].isin(products)]
+        if hide_ex and "통계제외" in out and not set(products) & set(excluded):
+            # 통계제외 제품을 명시적으로 고른 경우가 아니면 숨긴다
+            out = out[out["통계제외"] != "Y"]
+    elif hide_ex and "통계제외" in out:
+        # 전체 보기에서도 '확인필요' 제품은 기본 제외 (수치 통계 오염 방지)
+        out = out[out["통계제외"] != "Y"]
+    if binders:
+        out = out[out["바인더유형"].isin(binders)]
+    if mixers:
+        out = out[out["혼련기"].isin(mixers)]
+    if plants:
+        out = out[out["공장"].isin(plants)]
+    if dates and isinstance(dates, (list, tuple)) and len(dates) == 2 and dates[0]:
+        lo, hi = pd.Timestamp(dates[0]), pd.Timestamp(dates[1]) + pd.Timedelta(days=1)
+        out = out[(out["_생산시각"].isna()) | ((out["_생산시각"] >= lo) & (out["_생산시각"] < hi))]
+    if shapes:
+        out = out[out["표준shape"].isin(shapes)]
+    if recipes:
+        out = out[out["배합"].isin(recipes)]
+    if states:
+        out = out[out["연결상태"].isin(states)]
+    return out[out["데이터품질점수"].fillna(0) >= minq]
+
+
+f = _apply_filters(df.copy(), sel_products, sel_binders, sel_mixers, sel_plants, date_range, sel_shapes,
+                   sel_recipes, sel_states, min_quality, hide_excluded)
+
+# 품질 Trend — 「그래프 그리기」 때 저장하는 사이드바 필터(이 이름들이 그대로 모듈 전역 이름이다)
+TREND_FILTER_NAMES = ("sel_products", "sel_binders", "sel_mixers", "sel_plants", "date_range", "sel_shapes",
+                      "sel_recipes", "sel_states", "min_quality", "hide_excluded")
+
+
+def _trend_filter_state():
+    g = globals()
+    st_ = {}
+    for n in TREND_FILTER_NAMES:
+        v = g.get(n)
+        if n == "date_range" and isinstance(v, (list, tuple)):
+            v = tuple(str(x) for x in v)
+        elif isinstance(v, list):
+            v = tuple(v)
+        st_[n] = v
+    return st_
+
+
+def _trend_filter_text(fl):
+    def _l(v):
+        return " · ".join(map(str, v)) if v else "전체"
+    dr = fl.get("date_range")
+    dtxt = f"{dr[0]} ~ {dr[1]}" if isinstance(dr, (list, tuple)) and len(dr) == 2 else (str(dr[0]) if dr else "전체")
+    parts = [f"제품 {_l(fl.get('sel_products'))}", f"공장 {_l(fl.get('sel_plants'))}", f"기간 {dtxt}"]
+    for n, lab in (("sel_shapes", "Shape"), ("sel_recipes", "Recipe"), ("sel_binders", "바인더"), ("sel_mixers", "혼련기")):
+        if fl.get(n):
+            parts.append(f"{lab} {_l(fl[n])}")
+    if set(fl.get("sel_states") or ()) != set(STATE_LABELS):
+        parts.append(f"Lot 상태 {_l(fl.get('sel_states'))}")
+    if fl.get("min_quality"):
+        parts.append(f"품질 점수 ≥ {fl['min_quality']}")
+    return " / ".join(parts)
+
+
+def _trend_frame(fl):
+    dr = fl.get("date_range")
+    dates = tuple(pd.Timestamp(x).date() for x in dr) if isinstance(dr, (list, tuple)) else dr
+    return _apply_filters(df.copy(), list(fl["sel_products"] or []), list(fl["sel_binders"] or []),
+                          list(fl["sel_mixers"] or []), list(fl["sel_plants"] or []), dates,
+                          list(fl["sel_shapes"] or []), list(fl["sel_recipes"] or []), list(fl["sel_states"] or []),
+                          fl["min_quality"], fl["hide_excluded"])
+
+
+class _trend_scope:
+    """그리는 동안만 모듈 전역(f · 사이드바 필터)을 저장된 값으로 바꿔 끼운다 — 품질 Trend 그리기 코드
+    (_points · _pi_view · _step_lines …)는 전역을 읽으므로, 저장된 필터로 그리려면 이 방법이 가장 적게 고친다.
+    끝나면(오류가 나도) 원래 값으로 되돌린다."""
+
+    def __init__(self, frame, fl):
+        self.frame, self.fl, self.saved = frame, fl, {}
+
+    def __enter__(self):
+        g = globals()
+        for n in ("f",) + TREND_FILTER_NAMES:
+            self.saved[n] = g.get(n)
+        g["f"] = self.frame
+        for n in TREND_FILTER_NAMES:
+            v = self.fl.get(n)
+            if n == "date_range" and isinstance(v, (list, tuple)):
+                v = tuple(pd.Timestamp(x).date() for x in v)
+            elif isinstance(v, tuple):
+                v = list(v)
+            g[n] = v
+        return self
+
+    def __exit__(self, *exc):
+        globals().update(self.saved)
+        return False
 
 
 # ---------------------------------------------------------------- 로트 판정 = Dataset 판정 열 (2026-12-01 ③-B)
@@ -1008,11 +1288,13 @@ SPEC_LINE_GRAINS = {"점 · 로트", "점 · 벽돌 1매", "점 · 제품검사 
 SPEC_RED = "#d62728"
 
 
-def _pi_view():
+def _pi_view(include_unknown=False):
     """제품검사 시료 → 사이드바 공통 필터(제품 · 공장 · 기간 · Shape) 적용. (DataFrame, 안내문 목록).
 
     로트 Dataset 필터(f)를 쓰지 않는다 — 로트 미연결 시료까지 보려는 화면이라 시료 자신의 값으로 거른다.
     Recipe · 바인더 · 혼련기 · Lot 상태 · 품질 점수는 로트 속성이라 걸지 않는다(걸면 미연결 시료가 전부 빠진다).
+    include_unknown = 공장 필터를 걸 때 공장 「미상」 시료도 남긴다(제품검사 조회 체크, 기본 꺼짐 — 사용자 결정 2026-12-01).
+    미상 시료는 어느 공장인지 근거가 없다 — 파일 이름이 B7 이어도 B5 · B6 시료가 섞여 있다.
     """
     pi = _pi()
     if not pi:
@@ -1024,11 +1306,19 @@ def _pi_view():
     if hide_excluded and excluded and not set(sel_products) & set(excluded):
         s = s[~s["제품"].isin(excluded)]
     if sel_plants:
-        n_unk = int((s["공장"] == "미상").sum())
-        s = s[s["공장"].isin(sel_plants)]
-        if n_unk:
-            notes.append(f"공장 「미상」 시료 {n_unk:,}건은 공장 필터에 걸리지 않아 빠졌습니다"
-                         "(성형설비 · 연결 로트 둘 다 없음). 공장을 비우면 보입니다.")
+        unk = s["공장"] == "미상"
+        n_unk = int(unk.sum())
+        n_unk_dev = int((pd.to_numeric(s.loc[unk, "이탈항목수"], errors="coerce").fillna(0) > 0).sum())
+        if include_unknown:
+            s = s[s["공장"].isin(sel_plants) | unk]
+            if n_unk:
+                notes.append(f"공장 「미상」 시료 {n_unk:,}건을 함께 보입니다 — 성형설비 · 연결 로트가 없어 공장을 모르는 시료로, "
+                             "다른 공장 시료가 섞여 있을 수 있습니다.")
+        else:
+            s = s[s["공장"].isin(sel_plants)]
+            if n_unk:
+                notes.append(f"공장 「미상」 시료 {n_unk:,}건(규격 이탈 {n_unk_dev:,}건)은 공장 필터에 걸리지 않아 빠졌습니다"
+                             "(성형설비 · 연결 로트 둘 다 없음). 「공장 미상 시료 포함」을 켜거나 공장을 비우면 보입니다.")
     if date_range and isinstance(date_range, (list, tuple)) and len(date_range) == 2 and date_range[0]:
         lo, hi = pd.Timestamp(date_range[0]), pd.Timestamp(date_range[1]) + pd.Timedelta(days=1)
         s = s[s["채취일"].isna() | ((s["채취일"] >= lo) & (s["채취일"] < hi))]
@@ -1225,8 +1515,8 @@ def _quality_trend():
             lbl_map[c] = lab
             used[lab] = c
 
-    def _points(use, by, norm, grain, key, hide_bad=True, trend=False, window=TREND_DEFAULT_WINDOW,
-                spec_on=False):
+    def _points(out, use, by, norm, grain, key, hide_bad=True, trend=False, window=TREND_DEFAULT_WINDOW,
+                spec_on=False, sub_sel=None, draw_all=False):
         """평균 없이 값을 점으로 모두 찍는다. 가로축 = 실제 날짜.
 
         로트 = 필터된 Dataset 그대로. 혼련 배치·벽돌 1매 = 필터에 걸린 로트의 행만 남긴다
@@ -1245,7 +1535,7 @@ def _quality_trend():
             # 로트 연결 여부와 관계없이 모든 시료 — 로트 필터 대신 시료 자신의 제품 · 공장 · 채취일로 거른다
             src, pi_notes = _pi_view()
             if src.empty:
-                st.info("제품검사 1시료 산출물이 없거나 필터에 걸린 시료가 없습니다.")
+                out.info("제품검사 1시료 산출물이 없거나 필터에 걸린 시료가 없습니다.")
                 return
             src = src.copy()
             src["_날짜"] = src["채취일"]
@@ -1263,7 +1553,7 @@ def _quality_trend():
             raw = (_batch_points() if grain == "점 · 혼련 배치" else
                    _shot_points() if grain == "점 · 성형 1타" else _sample_points())
             if raw.empty:
-                st.info(f"{grain} 산출물이 없습니다(현재 run).")
+                out.info(f"{grain} 산출물이 없습니다(현재 run).")
                 return
             src = raw[raw["로트번호"].isin(lots)].copy()
             # 혼련 배치는 혼련기가 원본에 직접 있다. 사이드바 혼련기 필터는 로트가 아니라
@@ -1278,19 +1568,10 @@ def _quality_trend():
             if grain == "점 · 성형 1타":
                 step_use = [c for c in use if c in SHOT_STEP_MAP and c not in cols]
             if grain == "점 · 혼련 배치":
-                # 바인더온도 (1)·(2)·평균, 기상청 일기온 평균·최고·최저 중 무엇을 그릴지
-                sub_pick = {
-                    "바인더온도_평균": ("바인더온도 표시", ["바인더온도(1)", "바인더온도(2)"],
-                                  "(1)·(2) = 혼련기 원본의 두 센서 값 그대로. "
-                                  "평균 = 같은 배치에 둘 다 있을 때만 (1+2)/2, 하나라도 없으면 비움."),
-                    "공장온도_종합": ("기온 표시", [DAILY_WEATHER_COLS[0]],
-                                "혼련 배치에는 공장온도가 없어 배치의 작업일(오전 8시~다음날 8시) "
-                                "기상청 포항(138) 기온으로 잇는다. 24시간이 다 있는 날만 값을 낸다."),
-                }
-                for c, (title, dflt, hlp) in sub_pick.items():
+                # 세부 선택 칸은 설정 줄에 있다(_trend_settings — 「그래프 그리기」를 눌러야 반영, 2026-12-01)
+                for c, (title, dflt, hlp) in BATCH_SUB_PICK.items():
                     if c in cols and len(cols[c]) > 1:
-                        chosen = st.multiselect(title, cols[c], default=[d for d in dflt if d in cols[c]],
-                                                key=f"{key}_{c}_sub", help=hlp)
+                        chosen = [x for x in (sub_sel or {}).get(c, dflt) if x in cols[c]]
                         if chosen:
                             cols[c] = chosen
                         else:
@@ -1304,9 +1585,9 @@ def _quality_trend():
                 src[by] = src["로트번호"].map(lot_attr)
         missing = [lbl_map.get(c, c) for c in use if c not in cols and c not in step_use]
         if missing:
-            st.caption(f"⚠ {grain.replace('점 · ', '')} 단위에 없는 지표는 뺐습니다: {', '.join(missing)}")
+            out.caption(f"⚠ {grain.replace('점 · ', '')} 단위에 없는 지표는 뺐습니다: {', '.join(missing)}")
         if not cols and not step_use:
-            st.info(f"선택한 지표가 {grain.replace('점 · ', '')} 단위에 없습니다. "
+            out.info(f"선택한 지표가 {grain.replace('점 · ', '')} 단위에 없습니다. "
                     "혼련 배치 = 혼련 변수(바인더온도·혼련물온도·모터전류 등), "
                     "벽돌 1매 = 성형·물성(소지비중·부피비중·기공률·압축강도 등), "
                     "성형 1타 = 충진비율·충진깊이·성형치수·고압측정(혼련 변수는 계단선으로 겹침).")
@@ -1361,22 +1642,26 @@ def _quality_trend():
             tmax = pd.concat([r["_날짜"] for r in recs]).max() if recs else f["_생산시각"].max()
             steps, step_hidden = _step_lines(_batch_points(), lots, st_cols, tmin, tmax, hide_bad, sel_mixers)
         if not recs and steps.empty:
-            st.info("표시할 값이 없습니다.")
+            out.info("표시할 값이 없습니다.")
             return
         pt = pd.concat(recs, ignore_index=True) if recs else pd.DataFrame(columns=["_날짜", "로트번호", "값", "지표"])
         if by and by in pt.columns:
             pt = pt.dropna(subset=[by])
             pt[by] = pt[by].astype(str)
+        # 극단값은 그래프에서만 뺀다(「이상치 숨기기」와 같이 켜고 끈다, 2026-12-01 사용자 결정) — 정규화 · 추세선 · 칸 집계도 뺀 점으로
+        fenced = None
+        if hide_bad and not pt.empty:
+            fm = _fence_keep_spec(_trend_fence(pt), pt)
+            if fm.any():
+                fenced = pt.loc[fm].copy()
+                pt = pt.loc[~fm].reset_index(drop=True)
         n_pts = len(pt) + len(steps)
         binned = False
         if n_pts > POINT_BIN_FROM:
-            draw_all = st.checkbox(
-                f"모든 점 그리기(느림 · {POINT_ALL_MAX:,}개까지)", value=False, key=f"{key}_allpts",
-                help=f"점이 {POINT_BIN_FROM:,}개를 넘으면 칸 집계로 빠르게 그린다(모양은 같고 점 하나하나의 툴팁은 없다). "
-                     f"켜면 모든 점을 그린다 — 10만 점마다 약 3.5초 더 걸린다. {POINT_ALL_MAX:,}개가 넘으면 브라우저가 멈출 수 있어 켜도 칸 집계로 그린다.")
+            # 「모든 점 그리기」 칸은 설정 줄에 있다(_trend_settings)
             binned = not (draw_all and n_pts <= POINT_ALL_MAX)
             if draw_all and n_pts > POINT_ALL_MAX:
-                st.caption(f"⚠ 점이 {n_pts:,}개로 {POINT_ALL_MAX:,}개를 넘어 칸 집계로 그렸습니다. 모든 점을 보려면 사이드바에서 기간 · 혼련기를 좁혀 주세요.")
+                out.caption(f"⚠ 점이 {n_pts:,}개로 {POINT_ALL_MAX:,}개를 넘어 칸 집계로 그렸습니다. 모든 점을 보려면 사이드바에서 기간 · 혼련기를 좁혀 주세요.")
         if norm:
             # 원본이 정수뿐인 지표(혼련물온도·총혼련시간 등)는 '값' 이 int64 라 0~1 소수를 제자리에 못 쓴다 — 실수로 바꾼다
             pt["값"] = pd.to_numeric(pt["값"], errors="coerce").astype(float)
@@ -1404,15 +1689,17 @@ def _quality_trend():
         # 브라우저 그리기가 느려진다(30만 점 12.4 → 9.4초 실측). 숨긴 점 세기 · 배치 중복 제거는 위에서 이미 끝났다.
         pt = pt.drop(columns=[k for k in ("의뢰번호", "원본파일", "엑셀행") if k in pt.columns])
         color_field = by if by and by in pt.columns else "지표"
+        # 범례 (n) = 그 계열에서 그린 점 수(이상치 · 극단값으로 뺀 점 제외 · 칸 집계여도 원래 점 수)
+        n_color = pt[color_field].astype(str).value_counts().to_dict()
         enc = {
-            "x": alt.X("_날짜:T", title=None, axis=alt.Axis(format="%Y-%m")),
+            "x": alt.X("_날짜:T", title=None, axis=_month_axis(pt["_날짜"])),
             "y": alt.Y("값:Q", title="정규화 (0~1)" if norm else None, scale=alt.Scale(zero=False)),
-            "color": alt.Color(f"{color_field}:N", title=None, legend=alt.Legend(labelLimit=0),
+            "color": alt.Color(f"{color_field}:N", title=None, legend=_count_legend(n_color),
                                **({"scale": sc} if (sc := _series_scale(pt[color_field])) else {})),
             "tooltip": tip,
         }
         if color_field != "지표" and pt["지표"].nunique() > 1:
-            enc["shape"] = alt.Shape("지표:N", title=None)
+            enc["shape"] = alt.Shape("지표:N", title=None, legend=_count_legend(pt["지표"].value_counts().to_dict()))
         # 점이 겹치는 그래프라 너무 투명하면 색이 섞여 흐려진다 — 불투명도 0.45 → 0.7.
         # 추세선을 켜면 점을 흐리게(0.25) 해 선이 앞에 보이게 한다.
         # 로트 미연결 시료(제품검사 1시료)는 속 빈 점 — 같은 색 · 같은 모양에 속만 비운다.
@@ -1450,8 +1737,10 @@ def _quality_trend():
             mix_vals = sorted(steps["혼련기"].astype(str).unique())
             sc_m = alt.Scale(domain=["혼련 " + m for m in mix_vals],
                              range=[MIXER_COLORS.get(m, "#888888") for m in mix_vals])
+            # 범례 (n) = 그 혼련기의 배치 수(배치 배출 시각 기준 — 계단선의 끝점 중복은 세지 않는다)
+            n_mix = (steps.drop_duplicates(["혼련기", "_날짜"]).groupby("계열").size().to_dict())
             senc = {"x": alt.X("_날짜:T"), "y": alt.Y("값:Q"),
-                    "color": alt.Color("계열:N", title=None, scale=sc_m, legend=alt.Legend(labelLimit=0)), "detail": alt.Detail("_선:N"),
+                    "color": alt.Color("계열:N", title=None, scale=sc_m, legend=_count_legend(n_mix)), "detail": alt.Detail("_선:N"),
                     "tooltip": [alt.Tooltip("_날짜:T", title="배치 배출", format="%Y-%m-%d %H:%M"),
                                 alt.Tooltip("혼련기:N"), alt.Tooltip("지표:N"), "로트번호",
                                 alt.Tooltip("값:Q", format=".4g")]}
@@ -1486,31 +1775,39 @@ def _quality_trend():
                 trend_note = (f"**추세선** = {window}일 이동 중앙값(각 점 기준 앞뒤 {window // 2}일) · "
                               f"창 안 점 {TREND_MIN_PTS}개 미만이거나 점 사이가 {window // 2}일 넘게 빈 곳은 "
                               f"선을 끊었습니다 · 선이 걸친 점 {cover * 100:.0f}%")
+        chart = _ref_line_layers(chart, pt, steps, key)
         chart = chart.properties(height=TREND_POINT_H)
         if len(pt) > POINT_CANVAS_MIN:
             # 점이 많으면 SVG 대신 canvas 로 그린다 — SVG 는 점 하나가 화면 요소 하나라 3만 점이면
             # 브라우저가 3만 개 요소를 관리해 마우스 반응이 끊긴다(2026-11-09 실측).
             chart = chart.properties(usermeta={"embedOptions": {"renderer": "canvas"}})
-        st.altair_chart(chart, use_container_width=True)
+        out.altair_chart(chart, use_container_width=True)
+        if fenced is not None:
+            fenced = fenced.sort_values(["지표", "_날짜"])
+            fenced["날짜"] = pd.to_datetime(fenced["_날짜"]).dt.strftime("%Y-%m-%d %H:%M")
+            if "의뢰번호" not in fenced.columns and "로트번호" in fenced.columns:
+                pass
+            _show_fenced(out, fenced, ["지표", "로트번호", "날짜", "값"] + ([by] if by and by in fenced.columns else []))
+        out.caption(REF_LINE_NOTE)
         if bin_note:
-            st.caption(bin_note)
+            out.caption(bin_note)
         if trend_note:
-            st.caption(trend_note)
+            out.caption(trend_note)
         if spec_note:
-            st.caption(spec_note)
+            out.caption(spec_note)
         if grain == "점 · 제품검사 1시료":
             n_un = int(pt["_미연결"].sum()) if "_미연결" in pt.columns else 0
-            st.caption(f"점 {len(pt):,}개 · 제품검사 시료 1건(의뢰번호+자재코드+검사차수) = 점 하나 · 가로축 = **채취일** · "
+            out.caption(f"점 {len(pt):,}개 · 제품검사 시료 1건(의뢰번호+자재코드+검사차수) = 점 하나 · 가로축 = **채취일** · "
                        f"**속 빈 점 = 로트 미연결 시료 {n_un:,}개**(로트 통계에는 빠지는 시료) · 기간 필터도 채취일로 겁니다.")
             for nt in pi_notes:
-                st.caption(nt)
+                out.caption(nt)
         else:
-            st.caption(f"점 {len(pt):,}개 · 평균 없이 값 그대로 · "
+            out.caption(f"점 {len(pt):,}개 · 평균 없이 값 그대로 · "
                        + ("원본 행 하나 = 점 하나(여러 로트가 함께 쓴 배치도 한 번)" if grain == "점 · 혼련 배치"
                           else "성형 원본 1행 = 점 하나(비가동 0행·조정품 제외)" if grain == "점 · 성형 1타"
                           else "필터에 걸린 로트의 값만 표시"))
         if not steps.empty:
-            st.caption(f"**혼련 지표 = 계단선**(혼련기별) — 배치 배출 시점의 값을 같은 혼련기의 다음 배치 배출까지 이어 그렸습니다. "
+            out.caption(f"**혼련 지표 = 계단선**(혼련기별) — 배치 배출 시점의 값을 같은 혼련기의 다음 배치 배출까지 이어 그렸습니다. "
                        f"배치 사이가 {STEP_GAP_H:g}시간을 넘으면 끊었습니다. **시간 근사**라 그 시각 성형 타가 그 배치를 썼다는 뜻이 "
                        "아닙니다(배출→성형 중앙 약 1시간 시차, 1:1 짝짓기 아님). 단위가 다르면 정규화를 켜세요."
                        + (" · 이상치 숨김: " + " · ".join(f"{k} {v:,}배치" for k, v in step_hidden.items()) if step_hidden else ""))
@@ -1525,20 +1822,22 @@ def _quality_trend():
                     part_txt.append(f"{TEMP_DISPLAY_CAP:g}℃ 초과 {n_cap:,}점")
                 segs.append(f"{label_of.get(k, lbl_map.get(k, k))} " + " · ".join(part_txt))
             fill_only = all("충진" in k for k in hidden)
-            st.caption("**이상치 숨김** — " + " / ".join(segs)
+            out.caption("**이상치 숨김** — " + " / ".join(segs)
                        + (" — 충진비율 이상치는 같은 제품·형상 중앙값 대비 ×1.3 초과·×0.77 미만이며 **그래프에서만** 숨깁니다"
                           "(로트 평균·Dataset 에는 그대로). '이상치 숨기기' 를 끄면 보입니다." if fill_only else
                           f" — 계측실패는 평균에서도 빠지고, {TEMP_DISPLAY_CAP:g}℃ 초과·충진비율 형상 대비 이상치는 **그래프에서만** 숨깁니다"
                           "(평균·Dataset·모델에는 그대로). '이상치 숨기기' 를 끄면 보입니다."))
         elif not hide_bad:
-            st.caption("이상치 표시 중 — 계측실패·상한 초과 값도 그대로 찍었습니다 "
+            out.caption("이상치 표시 중 — 계측실패·상한 초과 값도 그대로 찍었습니다 "
                        "(혼련물온도 0℃ 이하 · 바인더온도(1) 150℃ 초과 · 바인더온도(2) 0℃ · 모터전류 0A · 총혼련시간 0초 · "
                        f"혼련물·바인더온도 {TEMP_DISPLAY_CAP:g}℃ 초과).")
         if wx_days:
-            st.caption(f"기온은 **기상청 포항(138) 관측값**이고 공장 안 온도가 아닙니다 — 혼련 배치가 있는 "
+            out.caption(f"기온은 **기상청 포항(138) 관측값**이고 공장 안 온도가 아닙니다 — 혼련 배치가 있는 "
                        f"작업일(오전 8시~다음날 8시) {wx_days:,}일에 하루 1점씩 찍었습니다.")
 
-    def _one(default, key, note=None, grain_default="월 평균", norm_default=False, trend_default=False):
+    def _settings(default, key, grain_default="월 평균", norm_default=False, trend_default=False):
+        """그래프 1개의 설정 칸 — 값만 읽어 dict 로 돌려준다. 그리기는 「그래프 그리기」 버튼을 눌러야 한다(2026-12-01 사용자 지시).
+        서로 잠기는 칸(추세선 → 창, 표시 방식 · 제품 수 → 규격선)은 바로 반응한다."""
         default = [c for c in default if c in pool]
         cc1, cc2, cc4, cc3, cc5, cc6, cc7, cc8 = st.columns([3, 1.3, 1.3, 1.1, 1.2, 0.9, 1.0, 1.0])
         picked = cc1.multiselect("표시 지표", pool, default=default, format_func=lambda c: lbl_map.get(c, c),
@@ -1556,7 +1855,8 @@ def _quality_trend():
                                      "바인더온도(1) 150℃ 초과 · 바인더온도(2) 0℃ · Mixer모터전류 0A · 총혼련시간 0초. "
                                      "② 표시 상한(그래프에서만): 혼련물온도·바인더온도(1)(2)(평균) 80℃ 초과 · "
                                      "충진비율(성형 1타) 같은 형상 중앙값 대비 ×1.3 초과·×0.77 미만. "
-                                     "데이터는 지우지 않고, 숨긴 점 수를 그래프 아래에 적는다.")
+                                     "③ 극단값(그래프에서만): 지표마다 그린 점의 Q1 − 3×IQR 미만 · Q3 + 3×IQR 초과 — 그래프 아래 표에 따로 적는다. "
+                                     "데이터는 지우지 않고, 숨긴 점 수를 그래프 아래에 적는다. 월 평균도 극단 로트를 빼고 평균한다.")
         trend = cc6.checkbox("추세선", value=trend_default, key=f"{key}_trend",
                              help=f"점 그래프 위에 이동 중앙값 선을 겹친다. 창 안 점이 {TREND_MIN_PTS}개 미만인 "
                                   "구간은 선을 끊어 데이터가 없는 곳을 잇지 않는다. 중앙값이라 이상치에 끌려가지 않는다. "
@@ -1577,19 +1877,44 @@ def _quality_trend():
                                     "기간 중 규격이 바뀌면 계단선이 된다. 점 · 로트 / 벽돌 1매 / 제품검사 1시료에서만.")
         spec_on = spec_on and spec_ok
         use = picked or default
-        if not use:
-            st.caption("표시할 지표를 선택하세요.")
-            return
+        sub_sel = {}
+        if grain == "점 · 혼련 배치":
+            gm = GRAIN_MAP[grain]
+            for c, (title, dflt, hlp) in BATCH_SUB_PICK.items():
+                opts = gm.get(c, [])
+                if c in use and len(opts) > 1:
+                    sub_sel[c] = st.multiselect(title, opts, default=[d for d in dflt if d in opts],
+                                                key=f"{key}_{c}_sub", help=hlp)
+        draw_all = False
+        if grain != "월 평균":
+            draw_all = st.checkbox(
+                f"모든 점 그리기(느림 · {POINT_ALL_MAX:,}개까지)", value=False, key=f"{key}_allpts",
+                help=f"점이 {POINT_BIN_FROM:,}개를 넘으면 칸 집계로 빠르게 그린다(모양은 같고 점 하나하나의 툴팁은 없다). "
+                     f"켜면 모든 점을 그린다 — 10만 점마다 약 3.5초 더 걸린다. {POINT_ALL_MAX:,}개가 넘으면 브라우저가 멈출 수 있어 "
+                     f"켜도 칸 집계로 그린다. 점이 {POINT_BIN_FROM:,}개 이하면 이 칸과 관계없이 모든 점을 그린다.")
+        return {"use": tuple(use), "split": split, "norm": bool(norm), "hide_bad": bool(hide_bad),
+                "trend": bool(trend), "window": window, "grain": grain, "spec_on": bool(spec_on),
+                "sub_sel": {k: tuple(v) for k, v in sub_sel.items()}, "draw_all": bool(draw_all)}
 
+    def _draw(out, cfg, key, note=None):
+        """저장된 설정(cfg)으로 그래프 1개를 그린다. 출력은 모두 out(그릇)에."""
+        use, split, norm, hide_bad = list(cfg["use"]), cfg["split"], cfg["norm"], cfg["hide_bad"]
+        trend, window, grain, spec_on = cfg["trend"], cfg["window"], cfg["grain"], cfg["spec_on"]
+        if not use:
+            out.caption("표시할 지표를 선택하세요.")
+            return
         by = None if split == "평균(합산)" else split
+        if by and by not in f.columns:
+            by = None
         # #4 혼련기 바인더온도 (1)·(2) 불일치 — 바인더온도를 그리고 #4 데이터가 화면에 있으면 경고
         if any(c in BINDER_LABELS for c in use) and "혼련기" in f.columns \
                 and f["혼련기"].astype(str).str.contains("#4").any():
-            st.warning(BINDER_MIXER4_NOTE, icon="🔍")
+            out.warning(BINDER_MIXER4_NOTE, icon="🔍")
         if grain != "월 평균":
-            _points(use, by, norm, grain, key, hide_bad, trend, window, spec_on)
+            _points(out, use, by, norm, grain, key, hide_bad, trend, window, spec_on,
+                    sub_sel=cfg["sub_sel"], draw_all=cfg["draw_all"])
             if note:
-                st.caption(note)
+                out.caption(note)
             return
         base = f.dropna(subset=["_월"])
         dropped_note = None
@@ -1609,11 +1934,21 @@ def _quality_trend():
         recs = []
         miss_m = [lbl_map.get(c, c) for c in use if c not in base.columns]
         if miss_m:
-            st.caption(f"⚠ 월 평균(로트) 단위에 없는 지표는 뺐습니다: {', '.join(miss_m)}")
+            out.caption(f"⚠ 월 평균(로트) 단위에 없는 지표는 뺐습니다: {', '.join(miss_m)}")
+        fenced_rows = []
         for c in use:
             if c not in base.columns:
                 continue
             sub = base.dropna(subset=[c])
+            if hide_bad and len(sub):
+                # 월 평균도 극단 로트를 빼고 낸다(그래프에서만 — Dataset 평균은 그대로)
+                tmp = pd.DataFrame({"지표": lbl_map.get(c, c), "값": pd.to_numeric(sub[c], errors="coerce")}, index=sub.index)
+                fm = _trend_fence(tmp)
+                if fm.any():
+                    g = sub.loc[fm]
+                    fenced_rows.append(pd.DataFrame({"지표": lbl_map.get(c, c), "로트번호": g["로트번호"].astype(str),
+                                                     "날짜": g["_생산시각"].dt.strftime("%Y-%m-%d %H:%M"), "값": g[c]}))
+                    sub = sub.loc[~fm]
             keys = ["_월"] + ([by] if by else [])
             grp = sub.groupby(keys)[c]
             m, n = grp.mean(), grp.count()
@@ -1626,12 +1961,12 @@ def _quality_trend():
                              "값": float(m[idx]), "n": int(n[idx])})
         tr = pd.DataFrame(recs)
         if tr.empty:
-            st.caption("월별 데이터가 없습니다.")
+            out.caption("월별 데이터가 없습니다.")
             return
         if dropped_note:
-            st.caption(dropped_note)
+            out.caption(dropped_note)
         elif by and tr["계열"].nunique() > MAX_TREND_SERIES:
-            st.caption(f"계열 {tr['계열'].nunique()}개 — 읽기 어려우면 지표 수를 줄여 주세요.")
+            out.caption(f"계열 {tr['계열'].nunique()}개 — 읽기 어려우면 지표 수를 줄여 주세요.")
         # 공장 온·습도는 전부 기상청 값이다(2026-11-25 — 검사 파일 기록값은 쓰지 않는다).
         # 분리해 보면 계열 차이는 그 지표의 차이가 아니라 '그 계열이 어느 날 생산됐나' 의 차이다.
         if by:
@@ -1641,7 +1976,7 @@ def _quality_trend():
                         if "온습도_출처" in f.columns else {})
                 est = int(sum(v for k, v in srcs.items() if str(k).startswith("기상청")))
                 tot = int(sum(srcs.values())) or 1
-                st.warning(
+                out.warning(
                     f"**{' · '.join(wx)}** 은(는) 현재 필터에서 {est:,}/{tot:,}행"
                     f"({est / tot * 100:.0f}%)이 **기상청 기온·습도**입니다(공장 실측 온·습도는 아직 수집하지 않습니다). "
                     f"'{by}' 별로 나눠 보이는 차이는 공장 안 온도 차이가 아니라 "
@@ -1679,11 +2014,14 @@ def _quality_trend():
         x = alt.X("_월:N", title=None, sort=months)
         y = alt.Y("값:Q", title="정규화 (0~1)" if norm else None, scale=alt.Scale(zero=False))
         sc = _series_scale(tr["계열"])
-        color = alt.Color("계열:N", title=None, legend=alt.Legend(labelLimit=0), **({"scale": sc} if sc else {}))
+        # 범례 (n) = 그 계열의 월 평균에 들어간 로트 수 합(월 점 개수가 아님 — 2026-12-01 사용자 결정)
+        n_ser = tr.groupby("계열")["n"].sum().to_dict()
+        color = alt.Color("계열:N", title=None, legend=_count_legend(n_ser), **({"scale": sc} if sc else {}))
         enc = {"x": x, "y": y, "color": color}
         if by and len(use) > 1:
             # 지표가 여러 개면 선 모양으로도 구분해 색만으로 읽지 않게 한다
-            enc["strokeDash"] = alt.StrokeDash("지표:N", title=None)
+            enc["strokeDash"] = alt.StrokeDash("지표:N", title=None,
+                                               legend=_count_legend(tr.groupby("지표")["n"].sum().to_dict()))
         line = alt.Chart(tr).mark_line().encode(**enc)
         pts = alt.Chart(tr.dropna(subset=["값"])).mark_point(filled=True).encode(
             x=x, y=y, color=color,
@@ -1692,23 +2030,48 @@ def _quality_trend():
             size=alt.Size("표본:N", scale=alt.Scale(domain=["n≥3", "n<3"], range=[50, 16]), legend=None),
             tooltip=tooltip,
         )
-        st.altair_chart((line + pts).properties(height=TREND_LINE_H), use_container_width=True)
+        out.altair_chart((line + pts).properties(height=TREND_LINE_H), use_container_width=True)
+        if fenced_rows:
+            _show_fenced(out, pd.concat(fenced_rows, ignore_index=True), ["지표", "로트번호", "날짜", "값"])
         if note:
-            st.caption(note)
+            out.caption(note)
+
+    def _trend_block(title, dflt_txt, dflt, key, note):
+        _trend_block_impl(title, dflt_txt, dflt, key, note, _settings, _draw)
 
     NOTE = ("스케일이 다른 지표를 함께 보려면 **정규화(0\\~1)** 를 켜세요 (지표별 최소\\~최대 → 0\\~1, 경향만 비교). "
             "커버리지 낮은 지표(열간곡강도·제품화학·일부 원료·건조로)는 그 달 표본 n<3 이면 작고 흐린 점으로 표시.")
-    # 기본 구성 (2026-11-09 사용자 확정) — 로트 단위 상관분석에서 관계가 가장 강한 두 갈래(LOG 45절).
-    # 그래프 1 = 혼련 갈래: 미분율 → 모터전류 → 상대충진 → 압축강도
-    # 그래프 2 = 성형 갈래: 고압측정(성형압)·상대충진 → 기공률
-    st.markdown("**그래프 1 · 혼련 갈래** &nbsp; <small>(기본: 상대충진·Mixer모터전류·압축강도·입도 0.075mm이하 — "
-                "미분율 → 모터전류 → 상대충진 → 압축강도 · 지표 추가/제거 가능)</small>", unsafe_allow_html=True)
-    _one(["상대충진", "Mixer모터전류_평균", "압축강도_평균", "혼련입도_0.075mm이하_평균"], "trend_g1", note=NOTE,
-         grain_default="점 · 로트", norm_default=True, trend_default=True)
-    st.markdown("**그래프 2 · 성형 갈래** &nbsp; <small>(기본: 고압측정·기공률·상대충진 — "
-                "성형압과 충진이 기공률을 정한다 · 지표 추가/제거 가능)</small>", unsafe_allow_html=True)
-    _one(["고압측정_평균", "기공률_평균", "상대충진"], "trend_g2", note=NOTE,
-         grain_default="점 · 로트", norm_default=True, trend_default=True)
+    # 기본 구성 (2026-12-01 사용자 확정) — 그래프 1 = 압축강도 · 상대충진 · Mixer모터전류 / 그래프 2 = 압축강도 · 부피비중 · 기공률.
+    # (예전 11-09 구성: 그래프 1 혼련 갈래 상대충진·모터전류·압축강도·입도 0.075mm이하 / 그래프 2 성형 갈래 고압측정·기공률·상대충진 — LOG 45절)
+    # 「그래프 그리기」는 그래프마다 하나(2026-12-01 사용자 지시 — 설정 · 버튼 · 그래프를 한 묶음으로 붙여 놓는다).
+    _trend_block("그래프 1", "압축강도·상대충진·Mixer모터전류", TREND_DEFAULT_G1, "trend_g1", NOTE)
+    st.markdown("")
+    _trend_block("그래프 2", "압축강도·부피비중·기공률", TREND_DEFAULT_G2, "trend_g2", NOTE)
+
+
+def _trend_block_impl(title, dflt_txt, dflt, key, note, settings, draw):
+    """그래프 1개 = 설정 줄 → 「그래프 그리기」 → 그래프. 설정 칸 · 사이드바를 바꿔도 바로 다시 그리지 않는다.
+    버튼을 누른 순간의 설정(그래프 설정 + 사이드바 필터)을 session_state 에 저장하고 그 설정으로 그린다.
+    처음 들어오면 기본 설정으로 한 번 그린다. 설정이 바뀌면 이전 그래프를 그대로 두고 알린다.
+    서버는 그림이 아니라 설정만 기억한다 — 다시 그릴 때는 저장된 설정으로 다시 계산한다."""
+    st.markdown(f"**{title}** &nbsp; <small>(기본: {dflt_txt} · 지표 추가/제거 가능)</small>", unsafe_allow_html=True)
+    cfg = settings(dflt, key, grain_default="점 · 로트", norm_default=True, trend_default=True)
+    cur = {"g": cfg, "filters": _trend_filter_state()}
+    sk, tk = f"{key}_applied", f"{key}_applied_at"
+    b1, b2 = st.columns([1, 6])
+    if b1.button("▶ 그래프 그리기", type="primary", key=f"{key}_draw") or sk not in st.session_state:
+        st.session_state[sk] = cur
+        st.session_state[tk] = pd.Timestamp.now().strftime("%H:%M:%S")
+    applied = st.session_state[sk]
+    if applied != cur:
+        b2.warning("설정이 바뀌었습니다 — 아래는 이전 설정의 그래프입니다. **「그래프 그리기」** 를 누르면 새 설정으로 그립니다.",
+                   icon="✏️")
+    else:
+        b2.caption(f"그린 시각 {st.session_state.get(tk, '')} · 아래 그래프는 지금 설정과 같습니다.")
+    fl = applied["filters"]
+    st.caption("그린 설정 · 사이드바: " + _trend_filter_text(fl))
+    with _trend_scope(_trend_frame(fl), fl):
+        draw(st.container(), applied["g"], key, note=note)
 
 
 def _spec_pass_ratio(frame, spec_cols=None):
@@ -2285,7 +2648,12 @@ def render_inspection_query():
     if not pi:
         st.warning("현재 run 에 제품검사 시료 산출물(product_inspection/product_inspection.json)이 없습니다.")
         return
-    s, notes = _pi_view()
+    inc_unk = st.checkbox(
+        "공장 미상 시료 포함", value=False, key="pi_include_unknown",
+        help="사이드바에서 공장을 골랐을 때 공장 「미상」 시료(성형설비 · 연결 로트 둘 다 없음)도 함께 봅니다. "
+             "미상 시료는 어느 공장인지 근거가 없고, 파일 이름이 B7 이어도 B5 · B6 시료가 섞여 있습니다. "
+             "공장을 비우면 이 체크와 관계없이 모두 보입니다. (기본 꺼짐 — 사용자 결정 2026-12-01)")
+    s, notes = _pi_view(include_unknown=inc_unk)
     scope = pi.get("scope", {})
     st.caption(f"제품검사 시료 1건(의뢰번호 + 자재코드 + 검사차수) = 1행 · 전체 {scope.get('시료', len(pi['samples'])):,}건 중 "
                f"사이드바 필터(제품 · 공장 · 기간=채취일 · Shape) 적용 {len(s):,}건 · "
@@ -2293,6 +2661,14 @@ def render_inspection_query():
     for nt in notes:
         st.caption(nt)
 
+    tab_q, tab_s = st.tabs(["시료 조회", "시료 통계"])
+    with tab_s:
+        _render_sample_stats(s)
+    with tab_q:
+        _render_sample_query(pi, s)
+
+
+def _render_sample_query(pi, s):
     c1, c2, c3, c4 = st.columns([2.2, 1, 1, 1])
     q = c1.text_input("검색 (의뢰번호 · 로트번호 · 자재코드 · 원본 LotNo, 부분일치)", "").strip()
     only_dev = c2.checkbox("규격 이탈만", value=False, help="측정 항목 중 하나라도 그 시료 규격 밖인 시료(이탈항목수 ≥ 1).")
@@ -2342,8 +2718,10 @@ def render_inspection_query():
         st.caption("규격없음(측정됨) = 값은 있는데 그 시료에 규격이 없는 경우(예: F.C 는 새 재질 규격에서 뺐다 — 기록만). "
                    "판정 기준: 측정값 < 하한 또는 > 상한 → 이탈(산출물 값 그대로).")
 
+    # 고객제출(12-01 사용자 지시 — C단계는 이 열만) = 생산 LotNo 칸에 로트가 적힌 시료 중 TEST · 실로 TEST 아님. 산출물 값 그대로.
     base_cols = ["채취일", "의뢰번호", "자재코드", "제품", "표준shape", "검사차수", "공장", "로트번호", "로트연결",
-                 "평가", "검사유형", "이탈항목"]
+                 "고객제출", "평가", "검사유형", "이탈항목"]
+    base_cols = [c for c in base_cols if c in s.columns]
     view = s[base_cols + items].copy()
     view["로트번호"] = view["로트번호"].where(view["로트연결"] != "미연결", "(미연결)")
     view["채취일"] = view["채취일"].dt.strftime("%Y-%m-%d %H:%M")
@@ -2363,10 +2741,11 @@ def render_inspection_query():
     sty = shown.style.apply(_style, axis=None).format({it: "{:g}" for it in items}, na_rep="")
     st.dataframe(sty, hide_index=True, use_container_width=True, height=460)
     st.caption(f"**빨간 글자 = 그 시료 규격을 벗어난 값** · 로트번호 「(미연결)」 = 로트를 찾지 못한 시료(주황 칸) · "
+               "고객제출 「Y」 = 생산 LotNo 칸에 로트가 적힌 시료 중 TEST · 실로 TEST 가 아닌 것(고객사 판정 대상) · "
                f"채취일 최근 순" + (f" · 표는 {PI_TABLE_MAX:,}행까지만 — 전체 {n:,}행은 CSV 로 받으세요." if n > PI_TABLE_MAX else ""))
 
     # CSV — 규격 하한 · 상한 · 판정까지 시료 행 그대로(원본 값 · 빈칸 보존)
-    csv_cols = (["의뢰번호", "자재코드", "제품", "표준shape", "검사차수", "고객사", "배합명", "원본LotNo", "로트번호", "로트연결",
+    csv_cols = (["의뢰번호", "자재코드", "제품", "표준shape", "검사차수", "고객사", "배합명", "원본LotNo", "로트번호", "로트연결", "고객제출",
                  "성형설비", "공장", "의뢰일시", "채취일", "검사일", "평가", "검사유형", "재검사", "비고", "판정근거", "이탈항목", "이탈항목수"]
                 + [c for it in INSPECTION_ITEMS for c in (it, f"{it}_하한", f"{it}_상한", f"{it}_판정")] + ["원본파일", "원본행"])
     csv = s[[c for c in csv_cols if c in s.columns]].to_csv(index=False).encode("utf-8-sig")
@@ -2393,6 +2772,69 @@ def render_inspection_query():
         src_cnt = s["판정근거"].value_counts().to_dict()
         st.caption("판정근거(현재 조회): " + " · ".join(f"{k} {v:,}" for k, v in src_cnt.items()))
 
+
+
+def _sample_position(memo):
+    """비고 → 채취 부위(가동 · 비가동 · 중간 · 잔바리 · 그 밖 · 비고 없음). 낱말이 둘 이상이면 「그 밖」.
+    「비가동」 안의 「가동」은 가동으로 세지 않는다. 원본 비고는 바꾸지 않는다(표시용 분류)."""
+    t = str(memo or "").strip()
+    if not t or t.lower() == "nan":
+        return "비고 없음"
+    hits = [k for k, pat in (("비가동", r"비가동"), ("가동", r"(?<!비)가동"), ("중간", r"중간"), ("잔바리", r"잔바리"))
+            if re.search(pat, t)]
+    return hits[0] if len(hits) == 1 else "그 밖"
+
+
+SAMPLE_STAT_BASES = {"연결 여부": "_연결여부", "채취 부위": "_채취부위", "검사유형": "검사유형", "공장": "공장"}
+
+
+def _render_sample_stats(s):
+    st.info("**시료 단위 통계** — 제품검사 시료 1건을 1개로 센다. 로트 통계(대시보드 · 규격 적합 분석 · 통계 분석)와 다르다: "
+            "시료가 많이 찍힌 로트가 크게 반영되고, 로트에 연결되지 않은 시료도 들어간다. "
+            "검사 관행(연결 · 채취 부위 · 검사유형) 진단용이며 공정 조건 상관 · 모델에는 쓰지 않는다.")
+    if s.empty:
+        st.info("조건에 맞는 시료가 없습니다.")
+        return
+    s = s.copy()
+    s["_연결여부"] = s["로트연결"].map(lambda v: "미연결" if v == "미연결" else ("로트 제외(LotNo비정형)" if v == "LotNo비정형" else "연결"))
+    s["_채취부위"] = s["비고"].map(_sample_position)
+    items = [it for it in INSPECTION_ITEMS if f"{it}_판정" in s.columns and s[it].notna().any()]
+    c1, c2 = st.columns([1, 2])
+    base = c1.radio("나누는 기준", list(SAMPLE_STAT_BASES), horizontal=False, key="pi_stat_base")
+    core = [it for it in ("기공률", "부피비중", "압축강도") if it in items]
+    sel = c2.multiselect("항목", items, default=core or items[:3], key="pi_stat_items")
+    col = SAMPLE_STAT_BASES[base]
+    grp = s[col].fillna("(빈칸)").replace("", "(빈칸)")
+
+    dev_any = pd.to_numeric(s["이탈항목수"], errors="coerce").fillna(0) > 0
+    head = (pd.DataFrame({"g": grp, "dev": dev_any}).groupby("g")
+            .agg(시료=("dev", "size"), 이탈시료=("dev", "sum")).sort_values("시료", ascending=False))
+    head["이탈시료율"] = (head["이탈시료"] / head["시료"] * 100).map(lambda v: f"{v:.1f} %")
+    head = head.reset_index().rename(columns={"g": base})
+    st.markdown(f"**{base}별 시료 수 · 이탈 시료**(항목 하나라도 그 시료 규격 밖)")
+    st.dataframe(head, hide_index=True, use_container_width=True)
+
+    out = []
+    for it in sel:
+        v = pd.to_numeric(s[it], errors="coerce")
+        jd = s[f"{it}_판정"]
+        for g, idx in grp.groupby(grp).groups.items():
+            vv = v.loc[idx].dropna()
+            j = jd.loc[idx]
+            judged = int(j.isin(["적합", "이탈"]).sum())
+            k = int((j == "이탈").sum())
+            out.append({base: g, "항목": it, "n": int(len(vv)),
+                        "평균": round(vv.mean(), 4) if len(vv) else None,
+                        "표준편차": round(vv.std(ddof=1), 4) if len(vv) > 1 else None,
+                        "이탈": k, "이탈률(판정 대비)": f"{k / judged * 100:.1f} %" if judged else "—",
+                        "규격없음(측정됨)": int((v.loc[idx].notna() & (j == "규격없음")).sum())})
+    if out:
+        st.markdown(f"**{base} × 항목별 n · 평균 · 표준편차 · 이탈률**")
+        st.dataframe(pd.DataFrame(out), hide_index=True, use_container_width=True)
+    st.caption("n = 측정값이 있는 시료 · 표준편차 = 표본 표준편차(n−1) · 이탈률 = 이탈 ÷ (적합 + 이탈) — 규격없음 시료는 분모에서 뺀다. "
+               "판정 · 규격은 산출물 값 그대로(시료마다 그 시료에 적용된 규격). "
+               "채취 부위 = 비고 글자 분류(가동 · 비가동 · 중간 · 잔바리 — 둘 이상이거나 해당 없으면 「그 밖」, 비고 빈칸은 「비고 없음」). "
+               "공장 「미상」 = 성형설비 · 연결 로트 둘 다 없는 시료(어느 공장인지 근거 없음).")
 
 
 def render_data_mgmt():
@@ -3184,9 +3626,9 @@ def render_spec_analysis():
         out.columns = [col, "판정대상", "부적합 건수"]
         out = out[out["판정대상"] >= gmin].copy()
         out["부적합률(%)"] = (out["부적합 건수"] / out["판정대상"] * 100).round(1)
-        out["적합률 하한(%)"] = out.apply(
-            lambda r: round((_wilson_lower(int(r["판정대상"] - r["부적합 건수"]),
-                                           int(r["판정대상"])) or 0) * 100, 1), axis=1)
+        # 표본 기준을 넘는 그룹이 없으면 apply 가 DataFrame 을 돌려줘 열 대입이 실패한다(12-01 MY-H52) — 빈 표는 건너뛴다
+        out["적합률 하한(%)"] = [round((_wilson_lower(int(n - k), int(n)) or 0) * 100, 1)
+                               for n, k in zip(out["판정대상"], out["부적합 건수"])]
         return out.sort_values("부적합률(%)", ascending=False)
 
     if len(gdd) == 0:
