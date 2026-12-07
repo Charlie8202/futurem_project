@@ -27,9 +27,16 @@
 | 품질관리 혼련 입도(불소성) | 끝 · 검증(1b All 실제 누락 0) — 25,505행 · `data/qm_knead_psd.db` |
 | 품질관리 원료 입고검사(P100 · CFMG/H/R) | 끝 · 검증(엑셀 4파일 누락 0) — 11,373 Lot · `data/qm_material_inbound.db` |
 | MES 성형 모니터링(B7 #1~#4) | 수집 끝 4,248,293행 — **검증 전** |
-| MES 1c 사용자재(B6 #1~#3 · B7 #1~#4) | **받는 중**(12-07 저녁) — 열쇠 교정(ROW_NUM 은 조회마다 다시 매기는 순번 → 내용 열쇠) 뒤 이어 받기 |
+| MES 1c 사용자재(B6 #1~#3 · B7 #1~#4) | **받는 중**(12-07 18:49 재시작 · 2026-01~03 받음) — 열쇠 교정(ROW_NUM 은 조회마다 다시 매기는 순번 → 내용 열쇠) 뒤 이어 받기. 한 달 약 9분(매달 주 단위 잘림 확인까지) → 약 7시간 |
 | MES 건조로(B7) | 1c 뒤 차례 |
 - 코드 `analysis_pipeline/collect/collect_qm_screen.py <화면>`(이어 받기) · 원본 `raw/qm/<화면>/` · DB `data/qm_<화면>.db`(커밋 안 함 — 원본에서 다시 지음).
+- **MES 체인은 Claude Code 와 따로 돈다**(12-07 18:49 · `%TEMP%\liq\wd\mes_chain_launch.ps1` 로 띄움 → `raw/qm/run_mes_chain2.sh` = 1c → 건조로).
+  **자동 재시작 감시는 없다**(작업 스케줄러 등록이 권한 분류기에 막힘). 확인: `raw/qm/mes_chain.log` 마지막 줄(`CHAIN DONE` · `CHAIN ALL DONE` · `CHAIN STOP`) ·
+  각 화면 `raw/qm/<화면>/status.log`(`STOP` 이면 멈춘 까닭). 수집 프로세스 확인 = `netstat -ano | grep 192.168.100.125:80`(연결의 PID).
+  PC 재부팅 · 세션 끊김으로 멈췄으면 `powershell -NoProfile -ExecutionPolicy Bypass -File %TEMP%\liq\wd\mes_chain_launch.ps1` 로 다시 띄운다(끝난 달은 건너뜀).
+  **이미 돌고 있으면 두 번 띄우지 않는다**(같은 DB 에 둘이 쓰게 됨). 세션 끊김이면 먼저 `ep-login`.
+- 1c 잘못된 열쇠로 지은 DB `data/qm_mes_knead_usage_badkey_20261207.db` · `raw/qm/mes_knead_usage/progress_badkey.json` — 지워도 됨(원본 응답으로 다시 지음 확인).
+- 남은 정리: `raw/qm/product_inspect/`(전 재질 수집 원래 폴더 · `_allprod_20261207` 복사본과 같음) · `outputs/_drm_probe/`(DRM 시험 파일) · 이전 run `run_20261201_172656` — 사용자 확인 뒤 지움.
 - **다음(승인됨)**: MES 세 화면 검증 → 다른 공정 하나씩 파이프라인 입력을 DB 로(S3 와 같은 방식, 화면마다 비교 보고) → 그 뒤 **S4 매일 1회 수집**(승인 요청) · **대시보드 기본 기간 2023-01~**(다른 공정 다 반영 뒤 · 사용자 결정 (나)).
 
 ### ⚠ 실행 · 운영
