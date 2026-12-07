@@ -30,3 +30,10 @@ dashboard/__pycache__/
 /logs/
 # DRM 원본 추출값(Excel 읽기 전용 → .json) — 원본 사본이라 커밋하지 않는다 (2026-11-25)
 outputs/_drm_extract/
+
+# 품질관리 수집 DB — raw/qm 원본에서 다시 만든다 (2026-12-04 사용자 결정 1). 원본(raw/qm)은 커밋 대상.
+/data/quality.db
+/data/quality.db-journal
+/data/quality_allprod_20261207.db
+/data/qm_*.db
+/data/qm_*.db-journal

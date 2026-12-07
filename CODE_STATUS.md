@@ -276,6 +276,14 @@
 
 전부 원본을 고치지 않는다. 산출물은 stdout 요약 또는 별도 파일.
 
+## 품질관리(QM) 직접 조회 수집 (2026-12-04 ~ 07, LOG 74) — 파이프라인 밖
+
+- `analysis_pipeline/collect/qm_client.py` — 품질관리 조회 손(읽기 전용, `&sso · &init · &find*` 만 허용). 스킬 refractory-mes-data 의 `mes.py` 세션 바탕을 빌림
+- `collect_product_inspect.py` — 제품검사(q110207140) 불소성(`v_strProdGr=20`) 수집. 달 → 주 → 하루 → ORA-01427 날 건너뜀 · `progress.json` 이어 받기 · 원본 `raw/qm/product_inspect_unfired/<연도>/*.xml.gz` · DB `data/quality.db`(`fetch_log` · `qm_inspect` · `qm_inspect_change` · `qm_columns`)
+- `verify_product_inspect.py` — 해마다 5기준(완결성 · 엑셀 대조 · 열 대응 · 보존 · DRM). 엑셀 = 검사 All 추출본(`core/g4_all.to_legacy_rows`) + 커밋 G4(git 에서 바로 읽음). 결과 `verify_<연도>.json`
+- `retry_skipped_by_material.py` — 건너뛴 날을 재질별(`<재질>*`)로 다시 조회
+- 검증: 2023~2026 34,384행 5기준 통과(LOG 74). **파이프라인 · Dataset 은 아직 이 DB 를 읽지 않는다**(S3 승인 전)
+
 ## 현재 상태 (2026-12-01) — 이 절이 최신
 
 - 현재 run `outputs/run_20261201_172656` — **40단계: 38 PASS + 2 SKIP**. Dataset **7,083 × 256**. 2026-01~11 전 공정 반영(LOG 58)
