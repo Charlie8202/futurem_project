@@ -1,0 +1,372 @@
+{
+ "done": {
+  "20260101_20260131": {
+   "mode": "month",
+   "rows": 184,
+   "split": {
+    "same": true,
+    "weeks": 184,
+    "month": 184
+   },
+   "skipped": [],
+   "at": "2026-12-07T16:36:26"
+  },
+  "20260201_20260228": {
+   "mode": "month",
+   "rows": 58,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:36:37"
+  },
+  "20260301_20260331": {
+   "mode": "month",
+   "rows": 66,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:36:48"
+  },
+  "20260401_20260430": {
+   "mode": "month",
+   "rows": 36,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:37:00"
+  },
+  "20260501_20260531": {
+   "mode": "month",
+   "rows": 57,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:37:11"
+  },
+  "20260601_20260630": {
+   "mode": "month",
+   "rows": 75,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:37:22"
+  },
+  "20260701_20260731": {
+   "mode": "month",
+   "rows": 68,
+   "split": {
+    "same": true,
+    "weeks": 68,
+    "month": 68
+   },
+   "skipped": [],
+   "at": "2026-12-07T16:38:29"
+  },
+  "20260801_20260831": {
+   "mode": "month",
+   "rows": 68,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:38:41"
+  },
+  "20260901_20260930": {
+   "mode": "month",
+   "rows": 74,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:38:53"
+  },
+  "20261001_20261031": {
+   "mode": "month",
+   "rows": 57,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:39:04"
+  },
+  "20261101_20261130": {
+   "mode": "month",
+   "rows": 31,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:39:16"
+  },
+  "20261201_20261207": {
+   "mode": "month",
+   "rows": 10,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:39:27"
+  },
+  "20250101_20250131": {
+   "mode": "month",
+   "rows": 303,
+   "split": {
+    "same": true,
+    "weeks": 303,
+    "month": 303
+   },
+   "skipped": [],
+   "at": "2026-12-07T16:40:38"
+  },
+  "20250201_20250228": {
+   "mode": "month",
+   "rows": 501,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:40:51"
+  },
+  "20250301_20250331": {
+   "mode": "month",
+   "rows": 337,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:41:04"
+  },
+  "20250401_20250430": {
+   "mode": "month",
+   "rows": 354,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:41:17"
+  },
+  "20250501_20250531": {
+   "mode": "month",
+   "rows": 374,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:41:30"
+  },
+  "20250601_20250630": {
+   "mode": "month",
+   "rows": 549,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:41:43"
+  },
+  "20250701_20250731": {
+   "mode": "month",
+   "rows": 308,
+   "split": {
+    "same": true,
+    "weeks": 308,
+    "month": 308
+   },
+   "skipped": [],
+   "at": "2026-12-07T16:42:52"
+  },
+  "20250801_20250831": {
+   "mode": "month",
+   "rows": 295,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:43:05"
+  },
+  "20250901_20250930": {
+   "mode": "month",
+   "rows": 194,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:43:16"
+  },
+  "20251001_20251031": {
+   "mode": "month",
+   "rows": 172,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:43:28"
+  },
+  "20251101_20251130": {
+   "mode": "month",
+   "rows": 100,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:43:39"
+  },
+  "20251201_20251231": {
+   "mode": "month",
+   "rows": 210,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:43:51"
+  },
+  "20240101_20240131": {
+   "mode": "month",
+   "rows": 325,
+   "split": {
+    "same": true,
+    "weeks": 325,
+    "month": 325
+   },
+   "skipped": [],
+   "at": "2026-12-07T16:45:01"
+  },
+  "20240201_20240229": {
+   "mode": "month",
+   "rows": 158,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:45:14"
+  },
+  "20240301_20240331": {
+   "mode": "month",
+   "rows": 357,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:45:29"
+  },
+  "20240401_20240430": {
+   "mode": "month",
+   "rows": 293,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:45:41"
+  },
+  "20240501_20240531": {
+   "mode": "month",
+   "rows": 372,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:45:54"
+  },
+  "20240601_20240630": {
+   "mode": "month",
+   "rows": 215,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:46:06"
+  },
+  "20240701_20240731": {
+   "mode": "month",
+   "rows": 268,
+   "split": {
+    "same": true,
+    "weeks": 268,
+    "month": 268
+   },
+   "skipped": [],
+   "at": "2026-12-07T16:47:15"
+  },
+  "20240801_20240831": {
+   "mode": "month",
+   "rows": 249,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:47:28"
+  },
+  "20240901_20240930": {
+   "mode": "month",
+   "rows": 316,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:47:40"
+  },
+  "20241001_20241031": {
+   "mode": "month",
+   "rows": 215,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:47:52"
+  },
+  "20241101_20241130": {
+   "mode": "month",
+   "rows": 252,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:48:04"
+  },
+  "20241201_20241231": {
+   "mode": "month",
+   "rows": 351,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:48:18"
+  },
+  "20230101_20230131": {
+   "mode": "month",
+   "rows": 452,
+   "split": {
+    "same": true,
+    "weeks": 452,
+    "month": 452
+   },
+   "skipped": [],
+   "at": "2026-12-07T16:49:31"
+  },
+  "20230201_20230228": {
+   "mode": "month",
+   "rows": 266,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:49:43"
+  },
+  "20230301_20230331": {
+   "mode": "month",
+   "rows": 313,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:49:56"
+  },
+  "20230401_20230430": {
+   "mode": "month",
+   "rows": 390,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:50:09"
+  },
+  "20230501_20230531": {
+   "mode": "month",
+   "rows": 262,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:50:22"
+  },
+  "20230601_20230630": {
+   "mode": "month",
+   "rows": 136,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:50:33"
+  },
+  "20230701_20230731": {
+   "mode": "month",
+   "rows": 367,
+   "split": {
+    "same": true,
+    "weeks": 367,
+    "month": 367
+   },
+   "skipped": [],
+   "at": "2026-12-07T16:51:44"
+  },
+  "20230801_20230831": {
+   "mode": "month",
+   "rows": 401,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:51:56"
+  },
+  "20230901_20230930": {
+   "mode": "month",
+   "rows": 221,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:52:09"
+  },
+  "20231001_20231031": {
+   "mode": "month",
+   "rows": 251,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:52:22"
+  },
+  "20231101_20231130": {
+   "mode": "month",
+   "rows": 221,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:52:34"
+  },
+  "20231201_20231231": {
+   "mode": "month",
+   "rows": 241,
+   "split": null,
+   "skipped": [],
+   "at": "2026-12-07T16:52:47"
+  }
+ }
+}

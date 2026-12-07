@@ -44,6 +44,30 @@ def _psd_cond(a: dt.date, b: dt.date, extra: dict) -> dict:
             "v_strMkgFacCd": "", "v_strEqpAsmblyCd": "", "v_strProdGr": "20", "v_strLotNo": "", "v_strMixCd": ""}
 
 
+def _inbound_cond(a: dt.date, b: dt.date, extra: dict) -> dict:
+    """원부재료 입고검사실적 조회(q110d01110) — 녹화본: 공장 P100 · 자재 패턴(사용자 결정 12-07: CFMG · CFMH · CFMR 세 가지)."""
+    return {"p_strLotNo": "", "p_strMtrlCd": extra["material"], "p_strFromDt": a.strftime("%Y%m%d"),
+            "p_strToDt": b.strftime("%Y%m%d"), "p_strPlnt": "P100", "p_strInsptItemTp": "", "p_strEbeln": ""}
+
+
+def _mes_molding_cond(a: dt.date, b: dt.date, extra: dict) -> dict:
+    """MES 성형일품실적 모니터링(m310100400) — 녹화본: 공장 103(B67불소성) · 공정 F(성형) · 설비 하나."""
+    return {"P_FROM_WK_DAY": a.strftime("%Y%m%d"), "P_TO_WK_DAY": b.strftime("%Y%m%d"), "P_PLNT_TP": "P100",
+            "P_PRDN_FAC_CD": "103", "P_MKG_OP_CD": "F", "P_EQP_CD": extra["eqp"]}
+
+
+def _mes_usage_cond(a: dt.date, b: dt.date, extra: dict) -> dict:
+    """MES 내화물 조업실적 조회(m310100110 · find4 = 사용자재) — 녹화본: 공장 103 · 공정 M(혼련) · 설비 하나 · P_CHK T."""
+    return {"P_FROM_WK_DAY": a.strftime("%Y%m%d"), "P_TO_WK_DAY": b.strftime("%Y%m%d"), "P_MKG_FAC": "103",
+            "P_MKG_OP": "M", "P_EQP_CD": extra["eqp"], "P_CHK": "T"}
+
+
+def _mes_dry_cond(a: dt.date, b: dt.date, extra: dict) -> dict:
+    """MES 건조로 온도실적 조회(m310100630) — 녹화본: 공장 103 · 공정 D · B7 건조로."""
+    return {"P_FROM_WK_DAY": a.strftime("%Y%m%d"), "P_TO_WK_DAY": b.strftime("%Y%m%d"), "P_PLNT_TP": "P100",
+            "P_PRDN_FAC_CD": "103", "P_MKG_OP_CD": "D", "P_EQP_CD": extra["eqp"]}
+
+
 SCREENS = {
     "molding_inspect": {"screen": "q110206120", "service": "q110206120-service&find=1", "cond": _molding_cond,
                         "dataset": "findResult", "key": ("RQST_NO", "INSPT_SEQ"), "date_col": "RQST_DT",
@@ -51,7 +75,76 @@ SCREENS = {
     "knead_psd": {"screen": "q110204130", "service": "q110204130-service&find=1", "cond": _psd_cond,
                   "dataset": "findResult", "key": ("RQST_NO", "INSPT_SEQ"), "date_col": "INSPT_DT",
                   "title": "혼련 관리절목 검사실적조회(입도) · 불소성"},
+    # 원료 입고검사 — 응답이 세 표(Lot 목록 findResult · 항목표 findItemResult · 값 findValResult). 자재 패턴마다 따로 조회.
+    # 열쇠: Lot 목록 = LOT_NO + INSPT_SEQ, 값 = + INSPT_ITEM_CD(녹화본에서 겹침 0 확인).
+    "material_inbound": {"screen": "q110d01110", "service": "q110d01110-service&findRaw=1", "cond": _inbound_cond,
+                         "dataset": "findResult", "key": ("LOT_NO", "INSPT_SEQ"), "date_col": "ENSTEHDAT",
+                         "extra_sets": {"findValResult": ("LOT_NO", "INSPT_SEQ", "INSPT_ITEM_CD"), "findItemResult": ("COL_ID",)},
+                         "variants": [{"material": "*CFMG*"}, {"material": "*CFMH*"}, {"material": "*CFMR*"}],
+                         "title": "원부재료 입고검사실적 조회 · P100 · CFMG/CFMH/CFMR"},
+    # ── MES(pn.poscochemical.com) — 설비마다 따로 조회(설비 칸 필수). 설비는 기존 원본과 같게 B7(1c 는 B6 · B7 혼련기)만(12-07 사용자).
+    "mes_molding_monitor": {"system": "MES", "screen": "m310100400", "service": "m310100400-service&find=1",
+                            "cond": _mes_molding_cond, "dataset": "rk_findResult", "key": ("WK_DT", "EQP_CD", "PRES_SEQ"),
+                            "variants": [{"eqp": "103727"}, {"eqp": "103728"}, {"eqp": "103729"}, {"eqp": "103735"}],
+                            "big": True, "title": "MES 성형일품실적 모니터링 · B7 성형 #1~#4"},
+    "mes_knead_usage": {"system": "MES", "screen": "m310100110", "service": "m310100110-service&find4=1",
+                        "cond": _mes_usage_cond, "dataset": "oprtRsltResult",
+                        # ROW_NUM 은 조회 범위마다 다시 매기는 순번이라 열쇠가 될 수 없다(12-07 — 달 · 주 조회에서 같은 줄의 순번이 달랐다).
+                        # 내용으로 짓는다: 설비 · 혼련 Pallet · 혼련시작 · 작업일 · 사용자재 · 중량 · 수량 · 평량세팅 · 사용저장위치(2026 71,156행 겹침 0)
+                        "key": ("EQP_CD", "MTRL_NO", "LVL2_RCV_STRT_DT", "WK_DT", "USE_MTRL_CD", "USE_MTRL_WGT",
+                                "ACTL_RST_QTY", "ESBTM_QTY", "USE_STR_WRHS_CD"),
+                        "volatile": ("ROW_NUM",),
+                        "variants": [{"eqp": "102319"}, {"eqp": "103702"}, {"eqp": "102320"},
+                                     {"eqp": "103705"}, {"eqp": "103706"}, {"eqp": "103725"}, {"eqp": "103726"}],
+                        "title": "MES 내화물 조업실적(혼련 사용자재) · B6 #1~#3 · B7 #1~#4"},
+    "mes_dry_furnace": {"system": "MES", "screen": "m310100630", "service": "m310100630-service&find=1",
+                        "cond": _mes_dry_cond, "dataset": "rk_findResult", "key": ("EQP_CD", "MSRM_DT", "MSRM_TIME"),
+                        "variants": [{"eqp": "103730"}], "title": "MES 건조로 온도실적 · B7 건조로"},
 }
+
+
+class MesReader:
+    """MES 손(스킬 refractory-mes-data 의 mes.Mes)을 품질관리 손과 같은 꼴로 쓴다 — 응답 원본(raw)도 남긴다. 읽기 호출만."""
+
+    def __init__(self):
+        from analysis_pipeline.collect.qm_client import mes as _mes
+        import re as _re
+        import urllib.error
+        import urllib.request
+
+        class _Keep(_mes.Mes):
+            last_raw = b""
+
+            def _post(self, service, params, tables=None):
+                req = urllib.request.Request(_mes.SERVICE_URL + service, _mes.request_xml(params, tables).encode("utf-8"))
+                req.add_header("Content-Type", "text/xml; charset=UTF-8")
+                try:
+                    raw = self.agent_opener(_mes.LAUNCHER_UA, self.jar).open(req, timeout=900).read()
+                except (urllib.error.URLError, OSError) as exc:
+                    raise _mes.AppError(f"MES 에 못 닿았다({service}): {exc}") from exc
+                self.last_raw = raw
+                return _mes.parse_answer(raw)
+
+        self._re = _re
+        self._m = _Keep()
+
+    @property
+    def user(self):
+        return self._m.user
+
+    def alive(self) -> bool:
+        return bool(self._m.user)
+
+    def login(self):
+        return self._m.login()
+
+    def read(self, service: str, params: dict, screen: str) -> dict:
+        if not self._re.search(r"&(find\w*|init\w*)=1$", service):
+            raise ValueError(f"읽기 호출만 보낸다: {service}")
+        got = self._m.read(service, params)
+        if str(got.get("code")) not in ("0", "None"):
+            raise RuntimeError(f"{service}: {got.get('code')} {got.get('message')}")
+        return {"raw": self._m.last_raw, **got}
 
 
 class Run:
@@ -104,7 +197,8 @@ class Run:
                                  (k, json.dumps(r, ensure_ascii=False, sort_keys=True), fetch_id, fetch_id))
                 continue
             cur = json.loads(old[0])
-            diff = [(c, cur.get(c), r.get(c)) for c in r if c in cur and cur.get(c) != r.get(c)]
+            skip = set(self.spec.get("volatile") or ())   # 조회마다 다시 매기는 칸(순번) — 값 변경으로 보지 않는다
+            diff = [(c, cur.get(c), r.get(c)) for c in r if c in cur and c not in skip and cur.get(c) != r.get(c)]
             if diff:
                 self.con.executemany("INSERT INTO row_change VALUES(?,?,?,?,?,?)",
                                      [(k, c, o, n, old[1], fetch_id) for c, o, n in diff])
@@ -113,10 +207,21 @@ class Run:
                              (json.dumps(cur, ensure_ascii=False, sort_keys=True), fetch_id, k))
 
     def fetch(self, q: qm_client.Qm, a: dt.date, b: dt.date) -> dict:
-        """조회 하나 → 원본 보관 · 조회 기록 · DB. 반환 {rows, keys, dup}."""
+        """기간 하나 — 화면에 조건 변형(자재 패턴 등)이 있으면 변형마다 조회해 합친다. 반환 {rows, keys, dup}."""
+        out = {"rows": 0, "keys": set(), "dup": 0}
+        for v in self.spec.get("variants") or [{}]:
+            r = self._fetch_one(q, a, b, v)
+            out["rows"] += r["rows"]
+            out["dup"] += r["dup"] + len(out["keys"] & r["keys"])
+            out["keys"] |= r["keys"]
+        return out
+
+    def _fetch_one(self, q: qm_client.Qm, a: dt.date, b: dt.date, extra: dict) -> dict:
+        """조회 하나 → 원본 보관 · 조회 기록 · DB."""
         sp = self.spec
-        fetch_id = f"{self.name}_{a:%Y%m%d}_{b:%Y%m%d}"
-        params = sp["cond"](a, b, {})
+        tag = "".join(ch for ch in "_".join(str(v) for v in extra.values()) if ch.isalnum() or ch == "_")
+        fetch_id = f"{self.name}_{a:%Y%m%d}_{b:%Y%m%d}" + (f"_{tag}" if tag else "")
+        params = sp["cond"](a, b, extra)
         got = q.read(sp["service"], params, sp["screen"])
         res = got["datasets"].get(sp["dataset"]) or {"columns": [], "rows": []}
         rows, cols = res["rows"], res["columns"]
@@ -132,6 +237,18 @@ class Run:
                           p.relative_to(self.raw).as_posix(), hashlib.sha256(p.read_bytes()).hexdigest(),
                           json.dumps(params, ensure_ascii=False)))
         self.merge(fetch_id, rows, cols)
+        for ds, keycols in (sp.get("extra_sets") or {}).items():
+            er = (got["datasets"].get(ds) or {}).get("rows", [])
+            self.con.execute(f"CREATE TABLE IF NOT EXISTS set_{ds}(row_key TEXT PRIMARY KEY, data_json TEXT, last_fetch TEXT)")
+            for r in er:
+                k = "|".join(str(r.get(c) or "") for c in keycols)
+                old = self.con.execute(f"SELECT data_json FROM set_{ds} WHERE row_key=?", (k,)).fetchone()
+                if old and json.loads(old[0]) != r:
+                    cur = json.loads(old[0])
+                    self.con.executemany("INSERT INTO row_change VALUES(?,?,?,?,?,?)",
+                                         [(f"{ds}:{k}", c, cur.get(c), r.get(c), "", fetch_id) for c in r if cur.get(c) != r.get(c)])
+                self.con.execute(f"INSERT OR REPLACE INTO set_{ds} VALUES(?,?,?)",
+                                 (k, json.dumps(r, ensure_ascii=False, sort_keys=True), fetch_id))
         self.con.commit()
         time.sleep(PAUSE)
         return {"rows": len(rows), "keys": set(keys), "dup": len(keys) - len(set(keys))}
@@ -180,7 +297,7 @@ class Run:
 
     def main(self, years: list[int], today: dt.date) -> int:
         prog = json.loads(self.progress.read_text(encoding="utf-8")) if self.progress.exists() else {"done": {}}
-        q = qm_client.Qm()
+        q = MesReader() if self.spec.get("system") == "MES" else qm_client.Qm()
         try:
             if not q.alive():
                 q.login()
@@ -192,6 +309,15 @@ class Run:
                     if pid in prog["done"]:
                         continue
                     mode, split, skipped = "month", None, []
+                    if self.spec.get("big"):
+                        # 한 설비 하루 1,000~1,300줄 — 한 달이면 응답이 수만 줄. 처음부터 주 단위(규칙 「한 달 → 주」의 주 단위)
+                        keys, skipped = self.by_weeks(q, a, b)
+                        mode, n = ("week+day" if skipped else "week"), len(keys)
+                        prog["done"][pid] = {"mode": mode, "rows": n, "split": None, "skipped": skipped,
+                                             "at": dt.datetime.now().isoformat(timespec="seconds")}
+                        self.progress.write_text(json.dumps(prog, ensure_ascii=False, indent=1), encoding="utf-8")
+                        self.log(f"{pid} {mode} 행 {n}")
+                        continue
                     try:
                         r = self.fetch(q, a, b)
                         if r["dup"]:

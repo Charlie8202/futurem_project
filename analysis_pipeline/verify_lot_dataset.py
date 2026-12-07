@@ -489,6 +489,12 @@ def _check_lot_specs(cfg, data, H):
             continue
         rows = _json.loads((project / "outputs" / "_drm_extract" / (p.name + ".json")).read_text(encoding="utf-8"))["rows"]
         rows = [r["value"] if isinstance(r, dict) and "value" in r else r for r in rows]
+        # 조건 ②(2026-12-07): 아래는 열 번호로 읽는다 — 양식이 기대한 53열과 다르면 엉뚱한 칸을 보므로 멈춘다.
+        # 본체(core/g4_all.check_all_heads)를 쓰지 않고 따로 확인한다(독립 검증).
+        h0 = [" ".join(str(v).split()) if v is not None else "" for v in rows[0]]
+        if len(h0) < 53 or (h0[1], h0[4], h0[11], h0[19], h0[43], h0[45], h0[52]) != (
+                "의뢰번호", "생산 LotNo.", "물성", "성분", "제품구분", "의뢰일시", "비고"):
+            raise SystemExit(f"검사 All 양식이 기대한 53열과 다르다: {p.name} — 독립 검증의 열 번호를 확인")
         i = 2
         while i < len(rows) - 1:
             top = rows[i]

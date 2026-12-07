@@ -156,12 +156,17 @@ def build_expected(cfg, data):
     g3 = read_inspections(cfg, wanted, "group3", "sample_time")
     g4 = read_inspections(cfg, wanted, "group4", "sample_date")
     by3, by4 = defaultdict(list), defaultdict(list)
+    # 제품을 알 수 없는(config.products 밖) 검사 행은 G2 에 붙이지 않는다 — 본체(lot_feature_pipeline.aggregate)는 빈 shape 를
+    # 결측(None)으로 두어 G2 의 빈 shape("")와 같다고 보지 않는다. 2026-12-07 config 에서 17재질을 지운 뒤 M-25FS 로트
+    # 260721P0035 에서 본체 · 검증이 어긋났다(사용자 결정 (가) — 검증을 본체에 맞춤, 뺀 재질의 검사는 섞지 않는다).
     for item in g3:
         prod, shp = split_code(cfg, item["code"])
-        by3[(item["lot"], prod, shp)].append(item)
+        if shp:
+            by3[(item["lot"], prod, shp)].append(item)
     for item in g4:
         prod, shp = split_code(cfg, item["code"])
-        by4[(item["lot"], prod, shp)].append(item)
+        if shp:
+            by4[(item["lot"], prod, shp)].append(item)
 
     mapping_by_code = {
         row[0]: {"shape": row[4], "status": row[11], "product": row[1]}

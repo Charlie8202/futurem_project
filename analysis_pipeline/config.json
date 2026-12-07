@@ -22,9 +22,7 @@
       "3_성형_B7_검사실적_All_*.xlsx"
     ],
     "group4": [
-      "4_검사_B7_M-25FR.xlsx",
-      "4_검사_B7_MY-H53.xlsx",
-      "4_검사_B7_All_*.xlsx"
+      "4_검사_QMDB_All_불소성.xlsx"
     ],
     "weather": [
       "202308-202406_weather_data.csv",
@@ -60,7 +58,10 @@
     ],
     "reference": [
       "3_성형_B7_검사실적.xlsx",
-      "3_성형_B7_검사실적_MY-H53.xlsx"
+      "3_성형_B7_검사실적_MY-H53.xlsx",
+      "4_검사_B7_M-25FR.xlsx",
+      "4_검사_B7_MY-H53.xlsx",
+      "4_검사_B7_All_*.xlsx"
     ],
     "material_inbound": [
       "0_원료_CFMG.xlsx",
@@ -215,21 +216,6 @@
       "psd": "MMY-H29",
       "knead": "MMY-H29_2"
     },
-    "RDB-63FL": {
-      "g34": "RDB-63FL",
-      "psd": "MRDB-63FL",
-      "knead": "MRDB-63FL_2"
-    },
-    "DBH-F2T": {
-      "g34": "DBH-F2T",
-      "psd": "MDBH-F2T",
-      "knead": "MDBH-F2T_2"
-    },
-    "RDB-71C": {
-      "g34": "RDB-71C",
-      "psd": "MRDB-71C",
-      "knead": "MRDB-71C_2"
-    },
     "M-21": {
       "g34": "M-21",
       "psd": "MM-21",
@@ -250,21 +236,6 @@
       "psd": "MM-26G",
       "knead": "MM-26G_2"
     },
-    "SHM-2": {
-      "g34": "SHM-2",
-      "psd": "MSHM-2",
-      "knead": "MSHM-2_2"
-    },
-    "NDB-65A": {
-      "g34": "NDB-65A",
-      "psd": "MNDB-65A",
-      "knead": "MNDB-65A_2"
-    },
-    "DB-10": {
-      "g34": "DB-10",
-      "psd": "MDB-10",
-      "knead": "MDB-10_2"
-    },
     "MY-G3A": {
       "g34": "MY-G3A",
       "psd": "MMY-G3A",
@@ -276,25 +247,10 @@
       "psd": "MMY-G3B",
       "knead": "MMY-G3B_2"
     },
-    "RDB-75C": {
-      "g34": "RDB-75C",
-      "psd": "MRDB-75C",
-      "knead": "MRDB-75C_2"
-    },
-    "DB-8": {
-      "g34": "DB-8",
-      "psd": "MDB-8",
-      "knead": "MDB-8_2"
-    },
     "MY-H33": {
       "g34": "MY-H33",
       "psd": "MMY-H33",
       "knead": "MMY-H33_2"
-    },
-    "SRB-6": {
-      "g34": "SRB-6",
-      "psd": "MSRB-6",
-      "knead": "MSRB-6_2"
     },
     "MY-H14": {
       "g34": "MY-H14",
@@ -306,11 +262,6 @@
       "g2": "FM25SB",
       "psd": "MM-25SB",
       "knead": "MM-25SB_2"
-    },
-    "DBH-4-2": {
-      "g34": "DBH-4-2",
-      "psd": "MDBH-4-2",
-      "knead": "MDBH-4-2_2"
     },
     "M-24B": {
       "g34": "M-24B",
@@ -333,16 +284,6 @@
       "psd": "MMY-G9N",
       "knead": "MMY-G9N_2"
     },
-    "SRB-6C": {
-      "g34": "SRB-6C",
-      "psd": "MSRB-6C",
-      "knead": "MSRB-6C_2"
-    },
-    "SRB-71C": {
-      "g34": "SRB-71C",
-      "psd": "MSRB-71C",
-      "knead": "MSRB-71C_2"
-    },
     "M-25BL": {
       "g34": "M-25BL",
       "psd": "MM-25BL",
@@ -358,11 +299,6 @@
       "psd": "MM-25P",
       "knead": "MM-25P_2"
     },
-    "M-25FS": {
-      "g34": "M-25FS",
-      "psd": "MM-25FS",
-      "knead": "MM-25FS_2"
-    },
     "MN-S1": {
       "g34": "MN-S1",
       "psd": "MMN-S1",
@@ -373,11 +309,6 @@
       "psd": "MDBH-4-2L",
       "knead": "MDBH-4-2L_2"
     },
-    "RDB-55C": {
-      "g34": "RDB-55C",
-      "psd": "MRDB-55C",
-      "knead": "MRDB-55C_2"
-    },
     "MY-G6LD": {
       "g34": "MY-G6LD",
       "psd": "MMY-G6LD",
@@ -387,21 +318,6 @@
       "g34": "MY-H39",
       "psd": "MMY-H39",
       "knead": "MMY-H39_2"
-    },
-    "DB-7": {
-      "g34": "DB-7",
-      "psd": "MDB-7",
-      "knead": "MDB-7_2"
-    },
-    "DBE-1": {
-      "g34": "DBE-1",
-      "psd": "MDBE-1",
-      "knead": "MDBE-1_2"
-    },
-    "NDB-8": {
-      "g34": "NDB-8",
-      "psd": "MNDB-8",
-      "knead": "MNDB-8_2"
     },
     "MAC-7": {
       "g34": "MAC-7",
@@ -435,6 +351,11 @@
   },
   "dataset_grain": "lot_shape",
   "source_hashes_file": "SOURCE_HASHES.sha256",
+  "qm_product_inspection": {
+    "db": "data/quality.db",
+    "raw_dir": "raw/qm/product_inspect_unfired"
+  },
+  "_qm_note": "qm_product_inspection = S3(2026-12-07 사용자 승인): 제품검사 입력 = 품질관리 직접 조회 DB(data/quality.db, 불소성). run_pipeline 이 DB → 검사 All 양식(53열 + 추가 3칸: 대차번호 · 성형 조건 · 재검사, core/qm_g4)으로 펼쳐 group4 자리에 둔다. 범위 (가-1) — M-25FR · MY-H53 2023-07-07~ · 그 밖 재질 2026-01-01~. 겹친 시료는 DB(서버) 값. 기존 커밋 G4 2개 · 검사 All 43개는 reference(해시 확인 · 회귀 대조에만). 원본 확인 = raw_dir 원본 응답을 조회 기록과 대조(바뀌거나 없으면 멈춤).",
   "knead_from_usage": [
     "1c_혼련_사용자재_B7_?호_All_*.xlsx"
   ],

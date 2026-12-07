@@ -47,6 +47,31 @@ def _blank(v) -> bool:
     return v is None or (isinstance(v, str) and not v.strip())
 
 
+# 검사 All 53열 머리글(정규화 뒤) — 2026-12-07 받은 All 43개 모두 이 꼴 하나. 독립 검증(verify_lot_dataset)이 열 번호로 읽으므로
+# 양식이 바뀌면(열 하나라도 늘거나 줄거나 자리가 바뀌면) 멈춘다(조건 ②). 뒤에 붙은 「추가__」 칸은 53열 밖이라 허용.
+ALL_HEADS = ['No', '의뢰번호', '자재코드', '고객사', '생산 LotNo.', 'CHK_VAL', '배합명', '검사 차수', '중량', '소지 비중 (Max)',
+             '건조 시간', '물성__기공율', '물성', '물성__부피비중', '물성__2', '물성__압축강도', '물성__3', '물성__열간곡강도 (at 1400℃)',
+             '물성__4', '성분__MgO', '성분', '성분__F.C', '성분__2', '성분__T.C', '성분__3', '성분__Al2O3', '성분__4', '성분__SiO2',
+             '성분__5', '성분__CaO', '성분__6', '성분__Fe2O3', '성분__7', '성분__Ig-loss', '성분__8', '온도(℃)', '혼련물 온도(℃)',
+             '습도(%)', '평가', '검사유형', '의뢰구분', '재검사 의뢰횟수', '재검사', '제품구분', '성형설비명', '의뢰일시', '채취일자',
+             '접수일자', '검사일자', '요청자', '검사자', '검사 소요 일수', '비고']
+# (가) 추가 칸 → 기존 G4 양식 칸(2026-12-07). 품질관리 DB 를 펼친 All(core/qm_g4)에만 있다. 없으면 지금처럼 빈칸.
+EXTRA_TO_LEGACY = {"추가__대차번호": "대차번호", "추가__성형 조건": "성형 조건", "추가__재검사": "재검사"}
+
+
+def check_all_heads(rows) -> list:
+    """All 머리글 2행이 기대한 53열 그대로인지(조건 ②). 반환 = 뒤에 붙은 추가 칸 이름. 다르면 ValueError."""
+    heads = core_sources.combine_headers([rows[0], rows[1]])
+    if heads[:len(ALL_HEADS)] != ALL_HEADS:
+        diff = [(i, a, b) for i, (a, b) in enumerate(zip(heads, ALL_HEADS)) if a != b][:5]
+        raise ValueError(f"G4 All 머리글이 기대한 53열과 다르다(앞 5개 차이 {diff} · 열 수 {len(heads)}) — 양식이 바뀌었는지 확인")
+    extra = heads[len(ALL_HEADS):]
+    bad = [h for h in extra if h not in EXTRA_TO_LEGACY]
+    if bad:
+        raise ValueError(f"G4 All 53열 뒤에 모르는 칸 {bad}")
+    return extra
+
+
 def _legacy_index() -> dict:
     heads = core_sources.combine_headers([LEGACY_TOP, LEGACY_SUB])
     return {h: i for i, h in enumerate(heads)}
@@ -94,6 +119,7 @@ def pairs(rows):
 
 def to_legacy_rows(rows):
     """All 양식 행 → 기존 G4 양식 행(머리글 2행 포함). 반환 (행 목록, 건수 표)."""
+    extra = check_all_heads(rows)
     a = _all_index(rows)
     l_idx = _legacy_index()
     width = len(LEGACY_TOP)
@@ -105,7 +131,11 @@ def to_legacy_rows(rows):
             row[l_idx[core_sources.norm(name)]] = top[a[core_sources.norm(name)]]
         for blk, item in MEASURES:
             row[l_idx[f"{blk}__{core_sources.norm(item)}"]] = bot[a[f"{blk}__{core_sources.norm(item)}"]]
+        for h in extra:
+            row[l_idx[core_sources.norm(EXTRA_TO_LEGACY[h])]] = top[a[h]] if a[h] < len(top) else None
         out.append(row)
+    if extra:
+        count["추가칸"] = len(extra)
     if count["번호없는행"]:
         raise ValueError(f"G4 All: 번호 없는 값 행 {count['번호없는행']}개 — 양식 확인 필요")
     return out, count

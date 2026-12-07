@@ -284,7 +284,15 @@
 - `retry_skipped_by_material.py` — 건너뛴 날을 재질별(`<재질>*`)로 다시 조회
 - 검증: 2023~2026 34,384행 5기준 통과(LOG 74). **파이프라인 · Dataset 은 아직 이 DB 를 읽지 않는다**(S3 승인 전)
 
-## 현재 상태 (2026-12-01) — 이 절이 최신
+## S3 — 제품검사 입력을 품질관리 DB 로 (2026-12-07, LOG 75) — 이 절이 최신
+
+- 현재 run `outputs/run_20261207_165721` — **41단계: 39 PASS + 2 SKIP** · Dataset **7,104 × 256**
+- `core/qm_g4.py` DB → 검사 All 53열 + 추가 3칸 · `core/g4_all.py` 추가 칸 · 53열 머리글 확인 · `run_pipeline.py` DB 복사 · 원본 응답 대조 · `--resume-group2-verify`
+- `verify_raw_pilot.py` 제품 모르는 검사 행은 G2 에 안 붙임(본체와 같게) · `verify_lot_dataset.py` 53열 확인
+- `collect/collect_qm_screen.py` 화면 6개(품질관리 3 · MES 3) · MES 손 `MesReader`(원본 응답 보관) · 1c 열쇠 = 내용(ROW_NUM 은 순번)
+- config: products 48 · group4 = `4_검사_QMDB_All_불소성.xlsx` · `qm_product_inspection`(db · raw_dir) · 기존 G4 · All 은 reference
+
+## 현재 상태 (2026-12-01)
 
 - 현재 run `outputs/run_20261201_172656` — **40단계: 38 PASS + 2 SKIP**. Dataset **7,083 × 256**. 2026-01~11 전 공정 반영(LOG 58)
 - **신규**: `core/psd_all.py`(입도 All → 1b 양식 · 규격 행 · 겹침 제거) · `core/lot_infer.py`(연속추정, LOG 57) · `core/knead_from_usage.drop_committed_batches`(1c All 겹침 배치) ·

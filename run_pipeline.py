@@ -65,7 +65,12 @@ def main():
     parser.add_argument("--skip-export", action="store_true", help="Excel 생성 생략")
     parser.add_argument("--skip-models", action="store_true", help="예측 모델 학습 생략")
     parser.add_argument("--run-dir", help="출력 폴더 지정 (기본: outputs/run_<timestamp>)")
+    parser.add_argument("--resume-group2-verify", action="store_true",
+                        help="(2026-12-07 사용자 승인 (다)) --run-dir 의 실패한 run 을 「Group 2 독립 재현 검증」부터 잇는다 — "
+                             "스냅숏 · 원본 해시 · G2 집계는 그 run 에서 이미 PASS 한 것을 그대로 쓴다(outputs/_source_snapshot 이 그 run 것이어야 함)")
     args = parser.parse_args()
+    if args.resume_group2_verify and not args.run_dir:
+        parser.error("--resume-group2-verify 는 --run-dir 와 함께 쓴다")
 
     cfg = core_config.load_config(args.config)
     project = Path(cfg["project_dir"])
@@ -78,172 +83,236 @@ def main():
 
     man = core_manifest.RunManifest(run_dir, cfg)
 
-    # 0-a. 원본 스냅숏 -------------------------------------------------------
-    # 작업 폴더 원본은 사내 DRM 이 수시로 다시 감싼다. git 커밋본은 평문이고 기준선과
-    # 바이트가 같으므로 커밋본을 outputs/_source_snapshot/ 에 풀어 그것을 읽는다.
-    # 하위 단계는 환경변수를 물려받아 core.config.source_files() 가 스냅숏을 본다.
-    source_keys = ("group1", "group2", "group3", "group4", "weather",
-                   "knead_psd", "material_cfmg", "material_inbound", "material_usage", "dry_furnace", "binder_type",
-                   # 분석에는 쓰지 않고 해시 확인 · 회귀 대조에만 두는 기준 원본(2026-11-25 — G3 를 All 로 바꾼 뒤의 커밋본)
-                   "reference")
-    work_files = []
-    for key in source_keys:
-        if key in cfg["sources"]:
-            work_files.extend(core_config.source_files(cfg, key))
-    rel = sorted({p.relative_to(project).as_posix() for p in work_files})
-    snap_root, origin = core_snapshot.build_snapshot(project, rel)
-    os.environ["FUTUREM_SOURCE_ROOT"] = str(snap_root)
-    # 후공정 검사: 커밋본(2026-08 이전 기준 원본)에 있는 시료는 All 사본에서 뺀다(2026-11-25 사용자 결정)
-    g4_files = core_config.source_files(cfg, "group4") if "group4" in cfg["sources"] else []
-    g4_all_files = [p for p in g4_files if "_All_" in p.name]
-    g2_files = core_config.source_files(cfg, "group2") if "group2" in cfg["sources"] else []
-    g2_all_files = [p for p in g2_files if "_All_" in p.name]
-    if g2_all_files:
-        from analysis_pipeline.core import g2_all as core_g2_all
-        dedup2 = core_g2_all.drop_committed(g2_all_files, [p for p in g2_files if "_All_" not in p.name])
-        tot2 = [sum(v[i] for v in dedup2.values()) for i in range(3)]
-        fill = Counter()
-        for k, v in core_snapshot.transform_counts.items():
-            if "_All_" in k and k.startswith("2_"):
-                fill.update(v)
-        print(f"  성형 All: 타 {tot2[0]:,} 중 커밋본과 겹침 {tot2[1]:,} 뺌 → {tot2[2]:,} 더함 · "
-              f"MES 충진비율 = 계산 충진비율 일치 {fill['MES충진비율_일치']:,} · 불일치 {fill['MES충진비율_불일치']:,} · "
-              f"비교불가(성형치수 0 이하) {fill['성형치수0이하_비교불가']:,}")
-        man.data["g2_all_dedup"] = {"타": tot2[0], "커밋본과_겹쳐_뺌": tot2[1], "더함": tot2[2],
-                                    "MES충진비율_검증": dict(fill)}
-        if fill["MES충진비율_불일치"]:
-            man.step("g2-fill-ratio-check", "FAIL", f"MES 충진비율 불일치 {fill['MES충진비율_불일치']}")
+    if args.resume_group2_verify:
+        # 이어 받기 — 이전 시도의 manifest 에서 G2 집계까지 PASS 한 단계와 기록을 그대로 옮긴다(재계산하지 않음)
+        import json as _json
+        prev = _json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+        keep_until = "group2-aggregate"
+        for st in prev.get("steps", []):
+            if st.get("status") not in ("PASS", "OK", "SKIP"):
+                raise SystemExit(f"이어 받기 불가: 이전 단계 {st.get('name')} 이 {st.get('status')}")
+            man.data["steps"].append(st)
+            if st.get("name") == keep_until:
+                break
+        else:
+            raise SystemExit("이어 받기 불가: 이전 run 에 group2-aggregate PASS 가 없다")
+        for k, v in prev.items():
+            if k not in ("steps", "run_at") and k not in man.data:
+                man.data[k] = v
+            elif k in ("sources", "qm_product_inspection", "g4_all_dedup", "psd_all_dedup", "mu_all_dedup", "knead_from_usage",
+                       "drm_extract_cell_hashes"):
+                man.data[k] = v
+        man.data["resumed"] = {"from_step": "group2-verify", "at": datetime.now().isoformat(timespec="seconds"),
+                               "previous_run_at": prev.get("run_at"), "사유": "Group 2 독립 검증 수정(사용자 결정 (가)+(다))"}
+        snap_root = project / "outputs" / core_snapshot.SNAPSHOT_DIRNAME
+        os.environ["FUTUREM_SOURCE_ROOT"] = str(snap_root)
+        g2_json = run_dir / "group2" / "group2_lot_features.json"
+        g1_json = run_dir / "group1" / "group1_lot_features.json"
+        if not g2_json.exists():
+            raise SystemExit("이어 받기 불가: G2 집계 결과가 없다")
+        print(f"=== 이어 받기: {run_dir.name} 의 Group 2 독립 재현 검증부터 (스냅숏 {snap_root}) ===")
+    else:
+        # 0-0. 품질관리 DB → 검사 All 양식 (S3, 2026-12-07 사용자 승인) -------------------------------------
+        # config.qm_product_inspection 이 있으면: data/quality.db 를 run 폴더로 복사(조건 ④ — 수집과 안 겹치게) → 원본 응답을
+        # 조회 기록과 대조(조건 ③ — 이미 받은 원본이 바뀌거나 없으면 멈춤, 늘어난 것은 기록만) → All 양식(53열 + 추가 3칸)을
+        # outputs/_drm_extract/ 에 추출본으로 쓴다(All 읽기 · 독립 검증이 이것을 읽는다). 실행용 G4 양식 사본은 스냅숏 뒤에 쓴다.
+        qcfg = cfg.get("qm_product_inspection")
+        qm_rows = None
+        if qcfg:
+            import shutil as _sh
+            from analysis_pipeline.core import qm_g4 as core_qm_g4
+            db_src = project / qcfg["db"]
+            db_copy = run_dir / "qm" / db_src.name
+            db_copy.parent.mkdir(parents=True, exist_ok=True)
+            _sh.copy2(db_src, db_copy)
+            try:
+                dig = core_qm_g4.raw_digest(project / qcfg["raw_dir"], db_copy)
+                info = core_qm_g4.write_extract(db_copy, project / "outputs" / "_drm_extract")
+                qm_rows, _ = core_qm_g4.build_rows(db_copy)
+            except Exception as exc:  # noqa: BLE001 — 원본 손상 · 서버 열 바뀜 → 멈춤
+                man.step("qm-product-inspection", "FAIL", str(exc)[:500])
+                man.save()
+                print(f"\n중단: 품질관리 제품검사 DB 확인 실패 — {exc}")
+                raise SystemExit(2)
+            man.data["qm_product_inspection"] = {**{k: v for k, v in info.items() if k != "file"}, **dig, "db_copy": str(db_copy)}
+            print("=== 품질관리 제품검사 DB → All 양식 ===")
+            print("  " + " · ".join(f"{k} {v}" for k, v in info.items() if k not in ("file", "sha256")))
+            print(f"  원본 응답 {dig['원본_응답_수']:,}개 조회 기록과 같음")
+            man.step("qm-product-inspection", "PASS", f"넣음 {info['넣음']:,} · 원본 응답 {dig['원본_응답_수']:,}")
+
+        # 0-a. 원본 스냅숏 -------------------------------------------------------
+        # 작업 폴더 원본은 사내 DRM 이 수시로 다시 감싼다. git 커밋본은 평문이고 기준선과
+        # 바이트가 같으므로 커밋본을 outputs/_source_snapshot/ 에 풀어 그것을 읽는다.
+        # 하위 단계는 환경변수를 물려받아 core.config.source_files() 가 스냅숏을 본다.
+        source_keys = ("group1", "group2", "group3", "group4", "weather",
+                       "knead_psd", "material_cfmg", "material_inbound", "material_usage", "dry_furnace", "binder_type",
+                       # 분석에는 쓰지 않고 해시 확인 · 회귀 대조에만 두는 기준 원본(2026-11-25 — G3 를 All 로 바꾼 뒤의 커밋본)
+                       "reference")
+        work_files = []
+        for key in source_keys:
+            if key in cfg["sources"] and not (qcfg and key == "group4"):
+                work_files.extend(core_config.source_files(cfg, key))
+        rel = sorted({p.relative_to(project).as_posix() for p in work_files})
+        snap_root, origin = core_snapshot.build_snapshot(project, rel)
+        os.environ["FUTUREM_SOURCE_ROOT"] = str(snap_root)
+        if qcfg:
+            # 실행용 사본 = 기존 G4 양식(1행 = 1시료) — 검사 All 추출본이 스냅숏에서 바뀌는 것과 같은 변환(core/g4_all.to_legacy_rows)
+            from analysis_pipeline.core import drm_extract as core_dx0, g4_all as core_g4q
+            legacy, tcount = core_g4q.to_legacy_rows(qm_rows)
+            core_dx0.write_xlsx(legacy, snap_root / core_qm_g4.OUT_NAME)
+            origin[core_qm_g4.OUT_NAME] = "품질관리 DB(S3) · 양식변환"
+            core_snapshot.transform_counts[core_qm_g4.OUT_NAME] = dict(tcount)
+        # 후공정 검사: 커밋본(2026-08 이전 기준 원본)에 있는 시료는 All 사본에서 뺀다(2026-11-25 사용자 결정)
+        g4_files = core_config.source_files(cfg, "group4") if "group4" in cfg["sources"] else []
+        g4_all_files = [p for p in g4_files if "_All_" in p.name]
+        g2_files = core_config.source_files(cfg, "group2") if "group2" in cfg["sources"] else []
+        g2_all_files = [p for p in g2_files if "_All_" in p.name]
+        if g2_all_files:
+            from analysis_pipeline.core import g2_all as core_g2_all
+            dedup2 = core_g2_all.drop_committed(g2_all_files, [p for p in g2_files if "_All_" not in p.name])
+            tot2 = [sum(v[i] for v in dedup2.values()) for i in range(3)]
+            fill = Counter()
+            for k, v in core_snapshot.transform_counts.items():
+                if "_All_" in k and k.startswith("2_"):
+                    fill.update(v)
+            print(f"  성형 All: 타 {tot2[0]:,} 중 커밋본과 겹침 {tot2[1]:,} 뺌 → {tot2[2]:,} 더함 · "
+                  f"MES 충진비율 = 계산 충진비율 일치 {fill['MES충진비율_일치']:,} · 불일치 {fill['MES충진비율_불일치']:,} · "
+                  f"비교불가(성형치수 0 이하) {fill['성형치수0이하_비교불가']:,}")
+            man.data["g2_all_dedup"] = {"타": tot2[0], "커밋본과_겹쳐_뺌": tot2[1], "더함": tot2[2],
+                                        "MES충진비율_검증": dict(fill)}
+            if fill["MES충진비율_불일치"]:
+                man.step("g2-fill-ratio-check", "FAIL", f"MES 충진비율 불일치 {fill['MES충진비율_불일치']}")
+                man.save()
+                raise SystemExit(2)
+            man.step("g2-fill-ratio-check", "PASS",
+                     f"MES 「충진깊이/성형치수」 = 충진깊이÷성형치수 {fill['MES충진비율_일치']:,}타 일치 · 비교불가 {fill['성형치수0이하_비교불가']:,}")
+        # 혼련 사용자재 1c All: 커밋본(G1 · 1c M-25FR 2308-2608)과 겹치는 배치를 뺀다(2026-12-01 — 2026-01~08 All 반영, 값 차이 0).
+        # 이 사본이 사용자재 집계와 아래 혼련 조건(G1) 사본 둘 다의 원천이라 여기서 한 번만 뺀다.
+        mu_files = core_config.source_files(cfg, "material_usage") if "material_usage" in cfg["sources"] else []
+        mu_all = [p for p in mu_files if "_All_" in p.name]
+        if mu_all:
+            from analysis_pipeline.core import knead_from_usage as core_kfu0
+            import openpyxl
+            base = [p for p in mu_files if "_All_" not in p.name]
+            g1_base = [p for p in (core_config.source_files(cfg, "group1") if "group1" in cfg["sources"] else [])
+                       if "_derived" not in str(p)]
+            keys = core_kfu0.committed_batch_keys(base + g1_base)
+            dropped = kept = 0
+            for src in mu_all:
+                wb = openpyxl.load_workbook(src, read_only=True, data_only=True)
+                rows = [list(r) for r in wb.active.iter_rows(values_only=True)]
+                wb.close()
+                rows2, d, k = core_kfu0.drop_committed_batches(rows, keys)
+                dropped += d; kept += k
+                if d:
+                    out = openpyxl.Workbook(write_only=True)
+                    ws = out.create_sheet("Sheet1")
+                    for r in rows2:
+                        ws.append(r)
+                    out.save(src)
+            print(f"  혼련 사용자재 1c All: 배치 {dropped + kept:,} 중 커밋본(G1 · 1c)과 겹쳐 뺌 {dropped:,} → 더함 {kept:,}")
+            man.data["mu_all_dedup"] = {"배치": dropped + kept, "커밋본과_겹쳐_뺌": dropped, "더함": kept, "커밋본_배치키": len(keys)}
+        # 혼련 조건(G1) 2026-09~ : 1c All 의 배치 머리행을 G1 양식으로 옮긴 사본을 스냅숏 안에 만든다(2026-11-25 사용자 결정 (나) — B7 만)
+        if cfg.get("knead_from_usage"):
+            from analysis_pipeline.core import knead_from_usage as core_kfu
+            import openpyxl
+            derived = snap_root / "_derived"
+            derived.mkdir(parents=True, exist_ok=True)
+            kcount = Counter()
+            prefixes = cfg.get("knead_condition_equipment") or ["B7"]
+            for src in sorted({q for pat in cfg["knead_from_usage"] for q in snap_root.glob(pat)}):
+                wb = openpyxl.load_workbook(src, read_only=True, data_only=True)
+                rows = [list(r) for r in wb.active.iter_rows(values_only=True)]
+                wb.close()
+                g1_rows, c = core_kfu.to_g1_rows(rows, prefixes)
+                kcount.update(c)
+                if c["배치"]:
+                    out = openpyxl.Workbook(write_only=True)
+                    ws = out.create_sheet("Sheet1")
+                    for r in g1_rows:
+                        ws.append(r)
+                    out.save(derived / ("1_혼련_from1c_" + src.name))
+            print(f"  혼련 조건(1c 머리행 → G1 양식): 배치 {kcount['배치']:,} · 대상외 설비 배치 {kcount['배치_대상외설비']:,} "
+                  f"(대상 {', '.join(prefixes)}) · 자재행 {kcount['자재행']:,}")
+            man.data["knead_from_usage"] = {"대상설비": prefixes, **dict(kcount)}
+        if g4_all_files:
+            from analysis_pipeline.core import g4_all as core_g4_all
+            g4_base = [p for p in g4_files if "_All_" not in p.name]
+            dedup = core_g4_all.drop_committed(g4_all_files, g4_base)
+            tot = [sum(v[i] for v in dedup.values()) for i in range(3)]
+            print(f"  후공정 검사 All: 시료 {tot[0]:,} 중 커밋본과 겹침 {tot[1]:,} 뺌 → {tot[2]:,} 더함")
+            man.data["g4_all_dedup"] = {"시료": tot[0], "커밋본과_겹쳐_뺌": tot[1], "더함": tot[2],
+                                        "양식변환": dict(sorted(core_snapshot.transform_counts.items()))}
+        counts = Counter(origin.values())
+        print("=== 원본 스냅숏 (git 커밋본) ===")
+        print("  " + " · ".join(f"{k} {v}" for k, v in sorted(counts.items())))
+        for name, src in sorted(origin.items()):
+            if src != "커밋본":
+                print(f"  {src}: {name}")
+        if core_snapshot.cell_hashes:
+            # 미커밋 DRM 원본은 파일 바이트가 DRM 재적용마다 바뀌므로 셀 값 해시로 기록한다.
+            man.data["drm_extract_cell_hashes"] = dict(sorted(core_snapshot.cell_hashes.items()))
+        bad_origin = [n for n, src in origin.items() if "추출본 없음" in src or "추출본 오래됨" in src]
+        if bad_origin:
+            man.step("source-snapshot", "FAIL", "DRM 원본 추출본 없음/오래됨: " + ", ".join(bad_origin))
             man.save()
+            print("\n중단: 미커밋 DRM 원본의 추출본이 없거나 원본보다 오래됐습니다. 다시 추출:")
+            print("  powershell -File analysis_pipeline/drm_extract.ps1 -ListFile <목록> -OutDir outputs/_drm_extract")
             raise SystemExit(2)
-        man.step("g2-fill-ratio-check", "PASS",
-                 f"MES 「충진깊이/성형치수」 = 충진깊이÷성형치수 {fill['MES충진비율_일치']:,}타 일치 · 비교불가 {fill['성형치수0이하_비교불가']:,}")
-    # 혼련 사용자재 1c All: 커밋본(G1 · 1c M-25FR 2308-2608)과 겹치는 배치를 뺀다(2026-12-01 — 2026-01~08 All 반영, 값 차이 0).
-    # 이 사본이 사용자재 집계와 아래 혼련 조건(G1) 사본 둘 다의 원천이라 여기서 한 번만 뺀다.
-    mu_files = core_config.source_files(cfg, "material_usage") if "material_usage" in cfg["sources"] else []
-    mu_all = [p for p in mu_files if "_All_" in p.name]
-    if mu_all:
-        from analysis_pipeline.core import knead_from_usage as core_kfu0
-        import openpyxl
-        base = [p for p in mu_files if "_All_" not in p.name]
-        g1_base = [p for p in (core_config.source_files(cfg, "group1") if "group1" in cfg["sources"] else [])
-                   if "_derived" not in str(p)]
-        keys = core_kfu0.committed_batch_keys(base + g1_base)
-        dropped = kept = 0
-        for src in mu_all:
-            wb = openpyxl.load_workbook(src, read_only=True, data_only=True)
-            rows = [list(r) for r in wb.active.iter_rows(values_only=True)]
-            wb.close()
-            rows2, d, k = core_kfu0.drop_committed_batches(rows, keys)
-            dropped += d; kept += k
-            if d:
-                out = openpyxl.Workbook(write_only=True)
-                ws = out.create_sheet("Sheet1")
-                for r in rows2:
-                    ws.append(r)
-                out.save(src)
-        print(f"  혼련 사용자재 1c All: 배치 {dropped + kept:,} 중 커밋본(G1 · 1c)과 겹쳐 뺌 {dropped:,} → 더함 {kept:,}")
-        man.data["mu_all_dedup"] = {"배치": dropped + kept, "커밋본과_겹쳐_뺌": dropped, "더함": kept, "커밋본_배치키": len(keys)}
-    # 혼련 조건(G1) 2026-09~ : 1c All 의 배치 머리행을 G1 양식으로 옮긴 사본을 스냅숏 안에 만든다(2026-11-25 사용자 결정 (나) — B7 만)
-    if cfg.get("knead_from_usage"):
-        from analysis_pipeline.core import knead_from_usage as core_kfu
-        import openpyxl
-        derived = snap_root / "_derived"
-        derived.mkdir(parents=True, exist_ok=True)
-        kcount = Counter()
-        prefixes = cfg.get("knead_condition_equipment") or ["B7"]
-        for src in sorted({q for pat in cfg["knead_from_usage"] for q in snap_root.glob(pat)}):
-            wb = openpyxl.load_workbook(src, read_only=True, data_only=True)
-            rows = [list(r) for r in wb.active.iter_rows(values_only=True)]
-            wb.close()
-            g1_rows, c = core_kfu.to_g1_rows(rows, prefixes)
-            kcount.update(c)
-            if c["배치"]:
-                out = openpyxl.Workbook(write_only=True)
-                ws = out.create_sheet("Sheet1")
-                for r in g1_rows:
-                    ws.append(r)
-                out.save(derived / ("1_혼련_from1c_" + src.name))
-        print(f"  혼련 조건(1c 머리행 → G1 양식): 배치 {kcount['배치']:,} · 대상외 설비 배치 {kcount['배치_대상외설비']:,} "
-              f"(대상 {', '.join(prefixes)}) · 자재행 {kcount['자재행']:,}")
-        man.data["knead_from_usage"] = {"대상설비": prefixes, **dict(kcount)}
-    if g4_all_files:
-        from analysis_pipeline.core import g4_all as core_g4_all
-        g4_base = [p for p in g4_files if "_All_" not in p.name]
-        dedup = core_g4_all.drop_committed(g4_all_files, g4_base)
-        tot = [sum(v[i] for v in dedup.values()) for i in range(3)]
-        print(f"  후공정 검사 All: 시료 {tot[0]:,} 중 커밋본과 겹침 {tot[1]:,} 뺌 → {tot[2]:,} 더함")
-        man.data["g4_all_dedup"] = {"시료": tot[0], "커밋본과_겹쳐_뺌": tot[1], "더함": tot[2],
-                                    "양식변환": dict(sorted(core_snapshot.transform_counts.items()))}
-    counts = Counter(origin.values())
-    print("=== 원본 스냅숏 (git 커밋본) ===")
-    print("  " + " · ".join(f"{k} {v}" for k, v in sorted(counts.items())))
-    for name, src in sorted(origin.items()):
-        if src != "커밋본":
-            print(f"  {src}: {name}")
-    if core_snapshot.cell_hashes:
-        # 미커밋 DRM 원본은 파일 바이트가 DRM 재적용마다 바뀌므로 셀 값 해시로 기록한다.
-        man.data["drm_extract_cell_hashes"] = dict(sorted(core_snapshot.cell_hashes.items()))
-    bad_origin = [n for n, src in origin.items() if "추출본 없음" in src or "추출본 오래됨" in src]
-    if bad_origin:
-        man.step("source-snapshot", "FAIL", "DRM 원본 추출본 없음/오래됨: " + ", ".join(bad_origin))
-        man.save()
-        print("\n중단: 미커밋 DRM 원본의 추출본이 없거나 원본보다 오래됐습니다. 다시 추출:")
-        print("  powershell -File analysis_pipeline/drm_extract.ps1 -ListFile <목록> -OutDir outputs/_drm_extract")
-        raise SystemExit(2)
-    man.step("source-snapshot", "PASS", " · ".join(f"{k} {v}" for k, v in sorted(counts.items())))
+        man.step("source-snapshot", "PASS", " · ".join(f"{k} {v}" for k, v in sorted(counts.items())))
 
-    # 0. 원본 해시 확인 -----------------------------------------------------
-    source_files = []
-    for key in source_keys:
-        if key in cfg["sources"]:
-            source_files.extend(core_config.source_files(cfg, key))
-    ok, report = hashing.check_sources(
-        sorted(set(source_files)), project / cfg["source_hashes_file"],
-        allow_change=args.allow_source_change,
-    )
-    man.record_sources(report)
-    print("=== 원본 해시 확인 ===")
-    print(f"  일치 {len(report['matched'])} · 신규 {len(report['new'])} · 변경 {len(report['changed'])} · 누락 {len(report['missing'])}")
-    for n in report["new"]:
-        print(f"  신규(기준선 없음): {n}")
-    if not ok:
-        for n in report["changed"]:
-            print(f"  변경됨: {n}")
-        for n in report["missing"]:
-            print(f"  누락됨: {n}")
-        man.step("source-hash", "FAIL", "원본이 기준선과 다름")
-        man.save()
-        print("\n중단: 원본이 기준선과 다릅니다. 갱신이 맞으면:")
-        print("  python analysis_pipeline/rebaseline_hashes.py --config", args.config)
-        print("  이후 --allow-source-change 로 재실행")
-        raise SystemExit(2)
-    man.step("source-hash", "PASS", f"{len(report['matched'])}개 일치")
+        # 0. 원본 해시 확인 -----------------------------------------------------
+        source_files = []
+        for key in source_keys:
+            if key in cfg["sources"] and not (qcfg and key == "group4"):
+                source_files.extend(core_config.source_files(cfg, key))
+        ok, report = hashing.check_sources(
+            sorted(set(source_files)), project / cfg["source_hashes_file"],
+            allow_change=args.allow_source_change,
+        )
+        man.record_sources(report)
+        print("=== 원본 해시 확인 ===")
+        print(f"  일치 {len(report['matched'])} · 신규 {len(report['new'])} · 변경 {len(report['changed'])} · 누락 {len(report['missing'])}")
+        for n in report["new"]:
+            print(f"  신규(기준선 없음): {n}")
+        if not ok:
+            for n in report["changed"]:
+                print(f"  변경됨: {n}")
+            for n in report["missing"]:
+                print(f"  누락됨: {n}")
+            man.step("source-hash", "FAIL", "원본이 기준선과 다름")
+            man.save()
+            print("\n중단: 원본이 기준선과 다릅니다. 갱신이 맞으면:")
+            print("  python analysis_pipeline/rebaseline_hashes.py --config", args.config)
+            print("  이후 --allow-source-change 로 재실행")
+            raise SystemExit(2)
+        man.step("source-hash", "PASS", f"{len(report['matched'])}개 일치")
 
-    # 혼련물 입도: All(전 재질 · 2023~) 과 겹치는 검사는 **새 파일 값**(2026-12-01 사용자 결정 — 입도만). 커밋본 사본에서 뺀다.
-    # 커밋본 사본을 고치므로 **원본 해시 확인 뒤**에 한다(2026-12-01 — 먼저 하면 기준선 해시가 달라져 실행이 멈춘다)
-    psd_files = core_config.source_files(cfg, "knead_psd") if "knead_psd" in cfg["sources"] else []
-    psd_all_files = [p for p in psd_files if "_All_" in p.name]
-    if psd_all_files:
-        from analysis_pipeline.core import psd_all as core_psd_all
-        dpsd = core_psd_all.drop_committed_psd([p for p in psd_files if "_All_" not in p.name], psd_all_files)
-        totp = [sum(v[i] for v in dpsd.values()) for i in range(3)]
-        tcp = Counter()
-        for k, v in core_snapshot.transform_counts.items():
-            if k.startswith("1b_") and "_All_" in k:
-                tcp.update(v)
-        print(f"  혼련물 입도 All: 검사 {tcp['검사']:,}(요약행 {tcp['요약행']:,} 제외) · 커밋본 {totp[0]:,} 중 All 과 겹쳐 뺌 {totp[1]:,} → 남김 {totp[2]:,}")
-        man.data["psd_all_dedup"] = {"All_검사": tcp["검사"], "All_요약행": tcp["요약행"], "커밋본": totp[0],
-                                     "커밋본_겹쳐_뺌": totp[1], "커밋본_남김": totp[2], "규칙": "겹치면 새 파일(All) 값"}
+        # 혼련물 입도: All(전 재질 · 2023~) 과 겹치는 검사는 **새 파일 값**(2026-12-01 사용자 결정 — 입도만). 커밋본 사본에서 뺀다.
+        # 커밋본 사본을 고치므로 **원본 해시 확인 뒤**에 한다(2026-12-01 — 먼저 하면 기준선 해시가 달라져 실행이 멈춘다)
+        psd_files = core_config.source_files(cfg, "knead_psd") if "knead_psd" in cfg["sources"] else []
+        psd_all_files = [p for p in psd_files if "_All_" in p.name]
+        if psd_all_files:
+            from analysis_pipeline.core import psd_all as core_psd_all
+            dpsd = core_psd_all.drop_committed_psd([p for p in psd_files if "_All_" not in p.name], psd_all_files)
+            totp = [sum(v[i] for v in dpsd.values()) for i in range(3)]
+            tcp = Counter()
+            for k, v in core_snapshot.transform_counts.items():
+                if k.startswith("1b_") and "_All_" in k:
+                    tcp.update(v)
+            print(f"  혼련물 입도 All: 검사 {tcp['검사']:,}(요약행 {tcp['요약행']:,} 제외) · 커밋본 {totp[0]:,} 중 All 과 겹쳐 뺌 {totp[1]:,} → 남김 {totp[2]:,}")
+            man.data["psd_all_dedup"] = {"All_검사": tcp["검사"], "All_요약행": tcp["요약행"], "커밋본": totp[0],
+                                         "커밋본_겹쳐_뺌": totp[1], "커밋본_남김": totp[2], "규칙": "겹치면 새 파일(All) 값"}
 
-    g2_json = run_dir / "group2" / "group2_lot_features.json"
-    g1_json = run_dir / "group1" / "group1_lot_features.json"
+        g2_json = run_dir / "group2" / "group2_lot_features.json"
+        g1_json = run_dir / "group1" / "group1_lot_features.json"
 
-    # 1. Group 2 -----------------------------------------------------------
-    r = run([PY, str(PIPELINE / "lot_feature_pipeline.py"), "--config", args.config,
-             "--output-json", str(g2_json), "--all-lots"], "Group 2 성형 특성 집계")
-    man.step("group2-aggregate", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
-    if r.returncode != 0:
-        man.save(); raise SystemExit(1)
+        # 1. Group 2 -----------------------------------------------------------
+        r = run([PY, str(PIPELINE / "lot_feature_pipeline.py"), "--config", args.config,
+                 "--output-json", str(g2_json), "--all-lots"], "Group 2 성형 특성 집계")
+        man.step("group2-aggregate", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+        if r.returncode != 0:
+            man.save(); raise SystemExit(1)
 
     r = run([PY, str(PIPELINE / "verify_raw_pilot.py"), "--config", args.config,
              "--input-json", str(g2_json)], "Group 2 독립 재현 검증")
