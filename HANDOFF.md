@@ -11,6 +11,18 @@
 
 원본이 바뀌지 않았는지는 `python run_pipeline.py` 가 자동 확인한다.
 
+## ★ 프로젝트 폴더 C → D 이전 (2026-12-08 14:3x ~ 14:5x · 사용자 승인)
+
+새 위치 **`D:\GitHub\futurem_project`** (이전 `C:\Users\POSCOFUTUREM\Documents\GitHub\futurem_project` — 확인 뒤 사용자가 직접 지움, 그때까지 그대로 둠).
+- robocopy 2회(2차 = 대시보드 끈 뒤 바뀐 것 0) · 9,546파일 · 13,654,108,738바이트 C = D · git HEAD `9cb82f5` · status 197줄 같음 · 큰 DB 3개 해시 같음 · 원본 27개 C = D.
+- D 드라이브 DRM 시험(xlsx · csv · json · db · xml.gz 새로 만듦 · 복사) — 표식 안 생김. **원본 27개는 C 에서와 같이 지금 DRM 상태**(`SOURCE_HASHES` 와 다름 — 이전 탓 아님).
+- `.venv` D 에서 새로 지음(패키지 44개 C 와 같음). 고친 경로: `config.project_dir` · `outputs/current.txt` · `raw/qm/run_mes_chain*.sh` · CLAUDE.md · 이 파일 ·
+  저장소 밖 `%TEMP%\liq\wd\watchdog.ps1` · `mes_chain_launch.ps1`(BOM 붙임, 백업 `*.backup_c_1208.ps1`) · 작업 스케줄러 `Futurem_Dashboard`(D 경로).
+- 대시보드 D 에서 뜸(8502 · 8503) · Dataset 7,104행 읽음. `Futurem_Dashboard_Watch` 다시 켬. `Futurem_Stage1_Watchdog` 작업은 지금 등록돼 있지 않다(파이프라인 실행 때 다시 건다).
+- 옮기지 않은 것: 보고서 공유 서버(8765 · `%TEMP%\liq\share` · C 의 `.venv` · `outputs/share`) — 감시 스크립트가 12-08 까지라 C 에 둠.
+- Claude Code 메모리를 `~/.claude/projects/d--GitHub-futurem-project/memory/` 로 복사(새 대화에서 실제 폴더 이름 확인).
+- **다음**: 새 대화에서 B(MES DB 직접 읽기) · C(날씨 API · 기간 확대 · 매일 수집) **계획안을 다시 보고하고 승인받는다**(사용자 지시 12-08).
+
 ## ★ 지금 이어서 할 일 (2026-12-08 · 새 대화 시작점)
 
 **공장 공정 원본 직접 조회 수집 끝(품질관리 3 · MES 3화면, 2023-01 ~ 2026-12) · 제품검사는 파이프라인 연결까지 끝(S3)**(LOG 74 · 75 · 76절).
@@ -165,7 +177,7 @@
 (이전: 2,012 × 147 — 2026-11-24)
 **최종물성 커버리지 99.6%** (2,001/2,010) — 10-21 후공정 검사 원본 교체로 40.3% 에서 올랐다.
 
-> **작업 환경이 바뀌었다.** 경로는 `C:\Users\POSCOFUTUREM\Documents\GitHub\futurem_project`,
+> **작업 환경이 바뀌었다.** 경로는 `D:\GitHub\futurem_project`(2026-12-08 C → D 이전, 이전 경로 `C:\Users\POSCOFUTUREM\Documents\GitHub\futurem_project`),
 > 실행은 프로젝트 `.venv` 의 python 이다 (구 codex-runtime python 아님).
 > `PYTHONIOENCODING=utf-8 .venv\Scripts\python.exe run_pipeline.py ...`
 > 사내 Fasoo DRM 이 원본 Excel 을 수시로 다시 잠근다 — 작업 전 DRM 상태를 확인하고,

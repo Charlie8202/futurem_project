@@ -1,5 +1,5 @@
 {
-  "project_dir": "C:/Users/POSCOFUTUREM/Documents/GitHub/futurem_project",
+  "project_dir": "D:/GitHub/futurem_project",
   "output_root": "outputs",
   "weather_station": "138",
   "_sources_note": "sources = 분석에 쓰는 원본. 커밋본 원본은 파일 이름으로 고정, 2026-11 새 MES 다운로드(DRM · outputs/_drm_extract 추출본)는 승인 후 여기로 옮긴다(1단계: group4·group2·group3·material_usage·dry_furnace·weather). reference = 분석에 쓰지 않고 해시 확인·회귀 대조에만 두는 커밋본(G3 를 All 로 바꾼 뒤의 기존 G3). sources_new = 아직 승인 전(2단계).",
