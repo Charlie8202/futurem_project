@@ -1,0 +1,544 @@
+{
+ "done": {
+  "20260101_20260131": {
+   "mode": "month",
+   "rows": 31481,
+   "split": {
+    "same": true,
+    "weeks": 31481,
+    "month": 31481,
+    "note": "12-07 열쇠 교정(ROW_NUM → 내용) 뒤 원본 응답으로 다시 지어 확인 — 달 31,481 = 주 합 31,481"
+   },
+   "skipped": [],
+   "at": "2026-12-07T18:27:25"
+  },
+  "20260201_20260228": {
+   "mode": "month",
+   "rows": 25674,
+   "split": {
+    "same": true,
+    "weeks": 25674,
+    "month": 25674
+   },
+   "skipped": [],
+   "at": "2026-12-07T18:36:52"
+  },
+  "20260301_20260331": {
+   "mode": "month",
+   "rows": 29394,
+   "split": {
+    "same": true,
+    "weeks": 29394,
+    "month": 29394
+   },
+   "skipped": [],
+   "at": "2026-12-07T18:43:27"
+  },
+  "20260401_20260430": {
+   "mode": "month",
+   "rows": 27889,
+   "split": {
+    "same": true,
+    "weeks": 27889,
+    "month": 27889
+   },
+   "skipped": [],
+   "at": "2026-12-07T18:55:37"
+  },
+  "20260501_20260531": {
+   "mode": "month",
+   "rows": 26959,
+   "split": {
+    "same": true,
+    "weeks": 26959,
+    "month": 26959
+   },
+   "skipped": [],
+   "at": "2026-12-07T19:02:19"
+  },
+  "20260601_20260630": {
+   "mode": "month",
+   "rows": 25634,
+   "split": {
+    "same": true,
+    "weeks": 25634,
+    "month": 25634
+   },
+   "skipped": [],
+   "at": "2026-12-07T19:08:32"
+  },
+  "20260701_20260731": {
+   "mode": "month",
+   "rows": 27967,
+   "split": {
+    "same": true,
+    "weeks": 27967,
+    "month": 27967
+   },
+   "skipped": [],
+   "at": "2026-12-07T19:16:10"
+  },
+  "20260801_20260831": {
+   "mode": "month",
+   "rows": 27912,
+   "split": {
+    "same": true,
+    "weeks": 27912,
+    "month": 27912
+   },
+   "skipped": [],
+   "at": "2026-12-07T19:23:05"
+  },
+  "20260901_20260930": {
+   "mode": "month",
+   "rows": 29970,
+   "split": {
+    "same": true,
+    "weeks": 29970,
+    "month": 29970
+   },
+   "skipped": [],
+   "at": "2026-12-07T19:30:20"
+  },
+  "20261001_20261031": {
+   "mode": "month",
+   "rows": 25470,
+   "split": {
+    "same": true,
+    "weeks": 25470,
+    "month": 25470
+   },
+   "skipped": [],
+   "at": "2026-12-07T19:36:56"
+  },
+  "20261101_20261130": {
+   "mode": "month",
+   "rows": 25767,
+   "split": {
+    "same": true,
+    "weeks": 25767,
+    "month": 25767
+   },
+   "skipped": [],
+   "at": "2026-12-07T19:43:14"
+  },
+  "20261201_20261207": {
+   "mode": "month",
+   "rows": 5653,
+   "split": {
+    "same": true,
+    "weeks": 5653,
+    "month": 5653
+   },
+   "skipped": [],
+   "at": "2026-12-07T19:44:27"
+  },
+  "20250101_20250131": {
+   "mode": "month",
+   "rows": 35776,
+   "split": {
+    "same": true,
+    "weeks": 35776,
+    "month": 35776
+   },
+   "skipped": [],
+   "at": "2026-12-07T19:52:47"
+  },
+  "20250201_20250228": {
+   "mode": "month",
+   "rows": 31708,
+   "split": {
+    "same": true,
+    "weeks": 31708,
+    "month": 31708
+   },
+   "skipped": [],
+   "at": "2026-12-07T20:00:47"
+  },
+  "20250301_20250331": {
+   "mode": "month",
+   "rows": 37585,
+   "split": {
+    "same": true,
+    "weeks": 37585,
+    "month": 37585
+   },
+   "skipped": [],
+   "at": "2026-12-07T20:11:36"
+  },
+  "20250401_20250430": {
+   "mode": "month",
+   "rows": 37222,
+   "split": {
+    "same": true,
+    "weeks": 37222,
+    "month": 37222
+   },
+   "skipped": [],
+   "at": "2026-12-07T20:21:24"
+  },
+  "20250501_20250531": {
+   "mode": "month",
+   "rows": 36792,
+   "split": {
+    "same": true,
+    "weeks": 36792,
+    "month": 36792
+   },
+   "skipped": [],
+   "at": "2026-12-07T20:31:08"
+  },
+  "20250601_20250630": {
+   "mode": "month",
+   "rows": 37563,
+   "split": {
+    "same": true,
+    "weeks": 37563,
+    "month": 37563
+   },
+   "skipped": [],
+   "at": "2026-12-07T20:40:59"
+  },
+  "20261201_20261208": {
+   "mode": "month",
+   "rows": 6125,
+   "split": {
+    "same": true,
+    "weeks": 6125,
+    "month": 6125
+   },
+   "skipped": [],
+   "at": "2026-12-08T07:10:41"
+  },
+  "20250701_20250731": {
+   "mode": "month",
+   "rows": 37954,
+   "split": {
+    "same": true,
+    "weeks": 37954,
+    "month": 37954
+   },
+   "skipped": [],
+   "at": "2026-12-08T07:22:06"
+  },
+  "20250801_20250831": {
+   "mode": "month",
+   "rows": 34560,
+   "split": {
+    "same": true,
+    "weeks": 34560,
+    "month": 34560
+   },
+   "skipped": [],
+   "at": "2026-12-08T07:31:09"
+  },
+  "20250901_20250930": {
+   "mode": "month",
+   "rows": 30255,
+   "split": {
+    "same": true,
+    "weeks": 30255,
+    "month": 30255
+   },
+   "skipped": [],
+   "at": "2026-12-08T07:39:28"
+  },
+  "20251001_20251031": {
+   "mode": "month",
+   "rows": 29561,
+   "split": {
+    "same": true,
+    "weeks": 29561,
+    "month": 29561
+   },
+   "skipped": [],
+   "at": "2026-12-08T07:46:48"
+  },
+  "20251101_20251130": {
+   "mode": "month",
+   "rows": 26821,
+   "split": {
+    "same": true,
+    "weeks": 26821,
+    "month": 26821
+   },
+   "skipped": [],
+   "at": "2026-12-08T07:54:30"
+  },
+  "20251201_20251231": {
+   "mode": "month",
+   "rows": 28729,
+   "split": {
+    "same": true,
+    "weeks": 28729,
+    "month": 28729
+   },
+   "skipped": [],
+   "at": "2026-12-08T08:04:37"
+  },
+  "20240101_20240131": {
+   "mode": "month",
+   "rows": 30666,
+   "split": {
+    "same": true,
+    "weeks": 30666,
+    "month": 30666
+   },
+   "skipped": [],
+   "at": "2026-12-08T08:19:34"
+  },
+  "20240201_20240229": {
+   "mode": "month",
+   "rows": 30778,
+   "split": {
+    "same": true,
+    "weeks": 30778,
+    "month": 30778
+   },
+   "skipped": [],
+   "at": "2026-12-08T08:28:30"
+  },
+  "20240301_20240331": {
+   "mode": "month",
+   "rows": 31669,
+   "split": {
+    "same": true,
+    "weeks": 31669,
+    "month": 31669
+   },
+   "skipped": [],
+   "at": "2026-12-08T08:38:18"
+  },
+  "20240401_20240430": {
+   "mode": "month",
+   "rows": 29737,
+   "split": {
+    "same": true,
+    "weeks": 29737,
+    "month": 29737
+   },
+   "skipped": [],
+   "at": "2026-12-08T08:46:25"
+  },
+  "20240501_20240531": {
+   "mode": "month",
+   "rows": 31012,
+   "split": {
+    "same": true,
+    "weeks": 31012,
+    "month": 31012
+   },
+   "skipped": [],
+   "at": "2026-12-08T08:54:51"
+  },
+  "20240601_20240630": {
+   "mode": "month",
+   "rows": 29723,
+   "split": {
+    "same": true,
+    "weeks": 29723,
+    "month": 29723
+   },
+   "skipped": [],
+   "at": "2026-12-08T09:03:19"
+  },
+  "20240701_20240731": {
+   "mode": "month",
+   "rows": 31844,
+   "split": {
+    "same": true,
+    "weeks": 31844,
+    "month": 31844
+   },
+   "skipped": [],
+   "at": "2026-12-08T09:11:59"
+  },
+  "20240801_20240831": {
+   "mode": "month",
+   "rows": 33502,
+   "split": {
+    "same": true,
+    "weeks": 33502,
+    "month": 33502
+   },
+   "skipped": [],
+   "at": "2026-12-08T09:21:16"
+  },
+  "20240901_20240930": {
+   "mode": "month",
+   "rows": 29377,
+   "split": {
+    "same": true,
+    "weeks": 29377,
+    "month": 29377
+   },
+   "skipped": [],
+   "at": "2026-12-08T09:29:17"
+  },
+  "20241001_20241031": {
+   "mode": "month",
+   "rows": 35512,
+   "split": {
+    "same": true,
+    "weeks": 35512,
+    "month": 35512
+   },
+   "skipped": [],
+   "at": "2026-12-08T09:40:25"
+  },
+  "20241101_20241130": {
+   "mode": "month",
+   "rows": 34078,
+   "split": {
+    "same": true,
+    "weeks": 34078,
+    "month": 34078
+   },
+   "skipped": [],
+   "at": "2026-12-08T09:50:42"
+  },
+  "20241201_20241231": {
+   "mode": "month",
+   "rows": 37215,
+   "split": {
+    "same": true,
+    "weeks": 37215,
+    "month": 37215
+   },
+   "skipped": [],
+   "at": "2026-12-08T10:01:48"
+  },
+  "20230101_20230131": {
+   "mode": "month",
+   "rows": 30037,
+   "split": {
+    "same": true,
+    "weeks": 30037,
+    "month": 30037
+   },
+   "skipped": [],
+   "at": "2026-12-08T10:11:05"
+  },
+  "20230201_20230228": {
+   "mode": "month",
+   "rows": 30324,
+   "split": {
+    "same": true,
+    "weeks": 30324,
+    "month": 30324
+   },
+   "skipped": [],
+   "at": "2026-12-08T10:19:31"
+  },
+  "20230301_20230331": {
+   "mode": "month",
+   "rows": 30160,
+   "split": {
+    "same": true,
+    "weeks": 30160,
+    "month": 30160
+   },
+   "skipped": [],
+   "at": "2026-12-08T10:28:25"
+  },
+  "20230401_20230430": {
+   "mode": "month",
+   "rows": 27323,
+   "split": {
+    "same": true,
+    "weeks": 27323,
+    "month": 27323
+   },
+   "skipped": [],
+   "at": "2026-12-08T10:36:35"
+  },
+  "20230501_20230531": {
+   "mode": "month",
+   "rows": 30117,
+   "split": {
+    "same": true,
+    "weeks": 30117,
+    "month": 30117
+   },
+   "skipped": [],
+   "at": "2026-12-08T10:44:44"
+  },
+  "20230601_20230630": {
+   "mode": "month",
+   "rows": 32045,
+   "split": {
+    "same": true,
+    "weeks": 32045,
+    "month": 32045
+   },
+   "skipped": [],
+   "at": "2026-12-08T10:53:40"
+  },
+  "20230701_20230731": {
+   "mode": "month",
+   "rows": 34001,
+   "split": {
+    "same": true,
+    "weeks": 34001,
+    "month": 34001
+   },
+   "skipped": [],
+   "at": "2026-12-08T11:02:35"
+  },
+  "20230801_20230831": {
+   "mode": "month",
+   "rows": 34792,
+   "split": {
+    "same": true,
+    "weeks": 34792,
+    "month": 34792
+   },
+   "skipped": [],
+   "at": "2026-12-08T11:12:31"
+  },
+  "20230901_20230930": {
+   "mode": "month",
+   "rows": 32255,
+   "split": {
+    "same": true,
+    "weeks": 32255,
+    "month": 32255
+   },
+   "skipped": [],
+   "at": "2026-12-08T11:21:12"
+  },
+  "20231001_20231031": {
+   "mode": "month",
+   "rows": 26332,
+   "split": {
+    "same": true,
+    "weeks": 26332,
+    "month": 26332
+   },
+   "skipped": [],
+   "at": "2026-12-08T11:28:02"
+  },
+  "20231101_20231130": {
+   "mode": "month",
+   "rows": 28179,
+   "split": {
+    "same": true,
+    "weeks": 28179,
+    "month": 28179
+   },
+   "skipped": [],
+   "at": "2026-12-08T11:36:32"
+  },
+  "20231201_20231231": {
+   "mode": "month",
+   "rows": 25981,
+   "split": {
+    "same": true,
+    "weeks": 25981,
+    "month": 25981
+   },
+   "skipped": [],
+   "at": "2026-12-08T11:44:43"
+  }
+ }
+}

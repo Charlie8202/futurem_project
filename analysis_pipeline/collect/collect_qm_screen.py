@@ -184,11 +184,21 @@ class Run:
     def key_of(self, r: dict) -> str:
         return "|".join(str(r.get(k) or "") for k in self.spec["key"])
 
+    def keys_of(self, rows: list) -> list:
+        """한 응답의 줄마다 열쇠. 같은 열쇠가 한 응답에 여러 번 나오면(MES 원본에 같은 줄이 두 번 — 2026-12-08 1c 2025-07
+        Pallet M25G191033 에서 확인) 두 번째부터 「#2」 · 「#3」 을 붙여 모두 보관한다(반복값 보존 · 중복 제거 안 함).
+        순서는 응답 안 차례 — 조회 범위가 달라도 같은 내용끼리의 차례는 같으므로 달 · 주 조회의 열쇠가 맞는다."""
+        seen, out = {}, []
+        for r in rows:
+            k = self.key_of(r)
+            seen[k] = seen.get(k, 0) + 1
+            out.append(k if seen[k] == 1 else f"{k}#{seen[k]}")
+        return out
+
     def merge(self, fetch_id: str, rows: list, cols: list) -> None:
         for c in cols:
             self.con.execute("INSERT OR IGNORE INTO columns VALUES(?)", (c,))
-        for r in rows:
-            k = self.key_of(r)
+        for r, k in zip(rows, self.keys_of(rows)):
             if not r.get(self.spec["key"][0]):
                 raise RuntimeError(f"{fetch_id}: 열쇠 없는 행")
             old = self.con.execute("SELECT data_json, last_fetch FROM rows WHERE row_key=?", (k,)).fetchone()
@@ -225,7 +235,7 @@ class Run:
         got = q.read(sp["service"], params, sp["screen"])
         res = got["datasets"].get(sp["dataset"]) or {"columns": [], "rows": []}
         rows, cols = res["rows"], res["columns"]
-        keys = [self.key_of(r) for r in rows]
+        keys = self.keys_of(rows)
         p = self.raw / str(a.year) / f"{fetch_id}.xml.gz"
         p.parent.mkdir(parents=True, exist_ok=True)
         with gzip.open(p, "wb") as f:
