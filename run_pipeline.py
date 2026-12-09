@@ -65,6 +65,8 @@ def main():
     parser.add_argument("--skip-export", action="store_true", help="Excel 생성 생략")
     parser.add_argument("--skip-models", action="store_true", help="예측 모델 학습 생략")
     parser.add_argument("--run-dir", help="출력 폴더 지정 (기본: outputs/run_<timestamp>)")
+    parser.add_argument("--no-current", action="store_true",
+                        help="끝나도 outputs/current.txt 를 바꾸지 않는다(시험 · 대조 run — 대시보드는 이전 run 을 계속 본다)")
     parser.add_argument("--resume-group2-verify", action="store_true",
                         help="(2026-12-07 사용자 승인 (다)) --run-dir 의 실패한 run 을 「Group 2 독립 재현 검증」부터 잇는다 — "
                              "스냅숏 · 원본 해시 · G2 집계는 그 run 에서 이미 PASS 한 것을 그대로 쓴다(outputs/_source_snapshot 이 그 run 것이어야 함)")
@@ -140,6 +142,48 @@ def main():
             print(f"  원본 응답 {dig['원본_응답_수']:,}개 조회 기록과 같음")
             man.step("qm-product-inspection", "PASS", f"넣음 {info['넣음']:,} · 원본 응답 {dig['원본_응답_수']:,}")
 
+        # 0-0b. 직접 조회 DB 원본 (B2, 2026-12-08 사용자 승인) ----------------------------------------------
+        # config.db_sources 의 원본은 엑셀 대신 수집 DB(data/qm_*.db)를 읽는다(core/db_source). DB 를 run 폴더(qm/)로 복사해
+        # 수집과 겹치지 않게 하고(FUTUREM_DB_ROOT), 원본 응답(raw/qm/<화면>/*.xml.gz)을 조회 기록 해시와 대조한다 —
+        # 원본 확인 규칙(사용자 승인 12-08): SOURCE_HASHES(엑셀 파일 해시) 대신 수집 원본 응답 해시. 바뀌거나 없으면 멈춘다.
+        dbs = cfg.get("db_sources") or {}
+        if dbs:
+            import shutil as _sh2
+            from analysis_pipeline.core import qm_g4 as core_qm_g4b
+            db_dir = run_dir / "qm"
+            db_dir.mkdir(parents=True, exist_ok=True)
+            raw_dirs = cfg.get("db_raw_dirs") or {}
+            digests = {}
+            for key, rel_db in sorted(dbs.items()):
+                src_db = project / rel_db
+                if src_db.name in digests:
+                    continue
+                _sh2.copy2(src_db, db_dir / src_db.name)
+                try:
+                    digests[src_db.name] = core_qm_g4b.raw_digest(project / raw_dirs[src_db.name], db_dir / src_db.name)
+                except Exception as exc:  # noqa: BLE001 — 원본 응답 손상 · 없음 → 멈춤
+                    man.step("db-source-check", "FAIL", f"{src_db.name}: {str(exc)[:400]}")
+                    man.save()
+                    print(f"\n중단: 직접 조회 DB 원본 확인 실패 — {src_db.name}: {exc}")
+                    raise SystemExit(2)
+            os.environ["FUTUREM_DB_ROOT"] = str(db_dir)
+            man.data["db_sources"] = {"원본키": dbs, "복사": str(db_dir), "원본응답": digests}
+            print("=== 직접 조회 DB 원본 ===")
+            for name, dg in digests.items():
+                print(f"  {name}: 원본 응답 {dg['원본_응답_수']:,}개 조회 기록과 같음")
+            if cfg.get("mix_binder"):      # 배합 → 바인더 표의 원천(품질관리 재질별배합이력, 2026-12-09 사용자 결정)
+                from analysis_pipeline.core import mix_binder as core_mixb
+                try:
+                    digests["mix_history"] = core_mixb.check_raw(project / cfg["mix_binder"]["raw_dir"])
+                except Exception as exc:  # noqa: BLE001
+                    man.step("db-source-check", "FAIL", f"mix_history: {str(exc)[:400]}")
+                    man.save()
+                    print(f"\\n중단: 배합이력 원본 응답 확인 실패 — {exc}")
+                    raise SystemExit(2)
+                print(f"  mix_history: 원본 응답 {digests['mix_history']['원본_응답_수']:,}개 조회 기록과 같음")
+                man.data["db_sources"]["원본응답"] = digests
+            man.step("db-source-check", "PASS", " · ".join(f"{n} {d['원본_응답_수']:,}" for n, d in digests.items()))
+
         # 0-a. 원본 스냅숏 -------------------------------------------------------
         # 작업 폴더 원본은 사내 DRM 이 수시로 다시 감싼다. git 커밋본은 평문이고 기준선과
         # 바이트가 같으므로 커밋본을 outputs/_source_snapshot/ 에 풀어 그것을 읽는다.
@@ -150,7 +194,7 @@ def main():
                        "reference")
         work_files = []
         for key in source_keys:
-            if key in cfg["sources"] and not (qcfg and key == "group4"):
+            if key in cfg["sources"] and not (qcfg and key == "group4") and key not in dbs:
                 work_files.extend(core_config.source_files(cfg, key))
         rel = sorted({p.relative_to(project).as_posix() for p in work_files})
         snap_root, origin = core_snapshot.build_snapshot(project, rel)
@@ -167,7 +211,7 @@ def main():
         g4_all_files = [p for p in g4_files if "_All_" in p.name]
         g2_files = core_config.source_files(cfg, "group2") if "group2" in cfg["sources"] else []
         g2_all_files = [p for p in g2_files if "_All_" in p.name]
-        if g2_all_files:
+        if g2_all_files and "group2" not in dbs:
             from analysis_pipeline.core import g2_all as core_g2_all
             dedup2 = core_g2_all.drop_committed(g2_all_files, [p for p in g2_files if "_All_" not in p.name])
             tot2 = [sum(v[i] for v in dedup2.values()) for i in range(3)]
@@ -186,11 +230,13 @@ def main():
                 raise SystemExit(2)
             man.step("g2-fill-ratio-check", "PASS",
                      f"MES 「충진깊이/성형치수」 = 충진깊이÷성형치수 {fill['MES충진비율_일치']:,}타 일치 · 비교불가 {fill['성형치수0이하_비교불가']:,}")
+        if "group2" in dbs:
+            man.step("g2-fill-ratio-check", "SKIP", "G2 원본 = 직접 조회 DB(B2) — 엑셀 All 의 「충진깊이/성형치수」 열 검증 대상 없음(서버 MOD_MDL_PRES 는 넣지 않음)")
         # 혼련 사용자재 1c All: 커밋본(G1 · 1c M-25FR 2308-2608)과 겹치는 배치를 뺀다(2026-12-01 — 2026-01~08 All 반영, 값 차이 0).
         # 이 사본이 사용자재 집계와 아래 혼련 조건(G1) 사본 둘 다의 원천이라 여기서 한 번만 뺀다.
         mu_files = core_config.source_files(cfg, "material_usage") if "material_usage" in cfg["sources"] else []
         mu_all = [p for p in mu_files if "_All_" in p.name]
-        if mu_all:
+        if mu_all and "material_usage" not in dbs:
             from analysis_pipeline.core import knead_from_usage as core_kfu0
             import openpyxl
             base = [p for p in mu_files if "_All_" not in p.name]
@@ -213,7 +259,7 @@ def main():
             print(f"  혼련 사용자재 1c All: 배치 {dropped + kept:,} 중 커밋본(G1 · 1c)과 겹쳐 뺌 {dropped:,} → 더함 {kept:,}")
             man.data["mu_all_dedup"] = {"배치": dropped + kept, "커밋본과_겹쳐_뺌": dropped, "더함": kept, "커밋본_배치키": len(keys)}
         # 혼련 조건(G1) 2026-09~ : 1c All 의 배치 머리행을 G1 양식으로 옮긴 사본을 스냅숏 안에 만든다(2026-11-25 사용자 결정 (나) — B7 만)
-        if cfg.get("knead_from_usage"):
+        if cfg.get("knead_from_usage") and "group1" not in dbs:
             from analysis_pipeline.core import knead_from_usage as core_kfu
             import openpyxl
             derived = snap_root / "_derived"
@@ -264,14 +310,34 @@ def main():
         # 0. 원본 해시 확인 -----------------------------------------------------
         source_files = []
         for key in source_keys:
-            if key in cfg["sources"] and not (qcfg and key == "group4"):
+            if key in cfg["sources"] and not (qcfg and key == "group4") and key not in dbs:
                 source_files.extend(core_config.source_files(cfg, key))
         ok, report = hashing.check_sources(
             sorted(set(source_files)), project / cfg["source_hashes_file"],
             allow_change=args.allow_source_change,
         )
+        # 원본 확인 규칙(2026-12-08 사용자 결정 · 12-09 (가)): 해시 확인은 파일로 읽는 원본만. DB 로 바뀐 원본(db_sources 의
+        # 원래 엑셀 이름)과 읽지 않게 된 원본(retired_source_patterns — 예 배합-바인더 표, 결정 ③ (가))은 기준선에 남아 있어도
+        # 누락으로 보지 않고 기록만 한다(그 확인은 db-source-check 의 원본 응답 해시가 맡는다). SOURCE_HASHES 파일은 손대지 않는다.
+        import fnmatch as _fn
+        moved_pats = [pat for k in dbs for pat in ([cfg["sources"][k]] if isinstance(cfg["sources"].get(k), str)
+                                                  else cfg["sources"].get(k, []))]
+        retired_pats = list(cfg.get("retired_source_patterns") or [])
+        moved, retired = [], []
+        for name in list(report["missing"]):
+            if any(_fn.fnmatch(name, pat) for pat in moved_pats):
+                moved.append(name)
+            elif any(_fn.fnmatch(name, pat) for pat in retired_pats):
+                retired.append(name)
+        report["missing"] = [n for n in report["missing"] if n not in moved and n not in retired]
+        report["db_로_바뀜"] = moved
+        report["읽지_않음"] = retired
+        if not args.allow_source_change:
+            ok = not report["changed"] and not report["missing"]
         man.record_sources(report)
         print("=== 원본 해시 확인 ===")
+        if moved or retired:
+            print(f"  기준선 중 DB 로 바뀜 {len(moved)} · 읽지 않음 {len(retired)} — 누락 아님(원본 응답 해시로 확인)")
         print(f"  일치 {len(report['matched'])} · 신규 {len(report['new'])} · 변경 {len(report['changed'])} · 누락 {len(report['missing'])}")
         for n in report["new"]:
             print(f"  신규(기준선 없음): {n}")
@@ -292,7 +358,7 @@ def main():
         # 커밋본 사본을 고치므로 **원본 해시 확인 뒤**에 한다(2026-12-01 — 먼저 하면 기준선 해시가 달라져 실행이 멈춘다)
         psd_files = core_config.source_files(cfg, "knead_psd") if "knead_psd" in cfg["sources"] else []
         psd_all_files = [p for p in psd_files if "_All_" in p.name]
-        if psd_all_files:
+        if psd_all_files and "knead_psd" not in dbs:
             from analysis_pipeline.core import psd_all as core_psd_all
             dpsd = core_psd_all.drop_committed_psd([p for p in psd_files if "_All_" not in p.name], psd_all_files)
             totp = [sum(v[i] for v in dpsd.values()) for i in range(3)]
@@ -656,7 +722,8 @@ def main():
 
     # 4. 마무리 -------------------------------------------------------------
     man.save()
-    core_manifest.update_current_pointer(output_root, run_dir)
+    if not args.no_current:
+        core_manifest.update_current_pointer(output_root, run_dir)
     print(f"\n완료. 결과: {run_dir}")
     print(f"manifest: {run_dir / 'manifest.json'}")
     print("전체 검증:", "PASS" if man.ok else "FAIL 항목 있음 (manifest 확인)")

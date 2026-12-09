@@ -143,7 +143,7 @@ def _resolve_roles(name, headers, roles_spec, path, assert_headers=()):
             exp = spec.get("expected_index")
             if exp is not None and exp != pos:
                 warnings.append(
-                    f"{name}/{Path(path).name}: 역할 '{role}'(\"{want}\") 위치 {exp} → {pos} 이동, 자동 반영"
+                    f"{name}/{getattr(path, 'name', path)}: 역할 '{role}'(\"{want}\") 위치 {exp} → {pos} 이동, 자동 반영"
                 )
         elif required:
             errors.append(f"  · 역할 '{role}': 기대 헤더 \"{want}\" 를 찾을 수 없음")
@@ -153,7 +153,7 @@ def _resolve_roles(name, headers, roles_spec, path, assert_headers=()):
     if errors:
         listing = "\n".join(f"    [{i}] {h}" for i, h in enumerate(headers))
         raise SchemaError(
-            f"[스키마 불일치] {name} :: {Path(path).name}\n"
+            f"[스키마 불일치] {name} :: {getattr(path, 'name', path)}\n"
             + "\n".join(errors)
             + f"\n  실제 헤더 {len(headers)}개:\n{listing}\n"
             f"  → analysis_pipeline/schemas/{name}.json 의 roles 항목을 실제 이름으로 수정하세요."
@@ -216,9 +216,15 @@ def load_csv(path: Path, schema: dict, log=print) -> Table:
 
 
 def load_source(files, schema: dict, log=print) -> list[Table]:
-    """스키마에 해당하는 모든 파일을 로드한다."""
-    files = [Path(f) for f in files]
+    """스키마에 해당하는 모든 파일을 로드한다. DB 원본(core/db_source.DbSource)이면 DB 에서 같은 Table 을 짓는다(B2)."""
+    from analysis_pipeline.core import db_source
+    files = list(files)
     if not files:
         raise SchemaError(f"{schema['name']}: 대상 파일이 없습니다 (패턴 확인).")
+    if all(isinstance(f, db_source.DbSource) for f in files):
+        return [db_source.build_table(f, schema, log) for f in files]
+    if any(isinstance(f, db_source.DbSource) for f in files):
+        raise SchemaError(f"{schema['name']}: DB 원본과 파일 원본이 섞였다 — config.db_sources 확인")
+    files = [Path(f) for f in files]
     loader = load_csv if schema.get("kind") == "csv" else load_xlsx
     return [loader(path, schema, log) for path in files]

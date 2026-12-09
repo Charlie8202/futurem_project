@@ -21,7 +21,8 @@ import openpyxl
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from analysis_pipeline.core import config as core_config  # noqa: E402
+from analysis_pipeline.core import config as core_config
+from analysis_pipeline.core import db_raw as core_db_raw  # noqa: E402
 
 # 열 위치를 직접 적는다 (스키마를 거치지 않는 독립 경로)
 C = {"total": 6, "start": 8, "date": 10, "equip": 12, "version": 23,
@@ -92,11 +93,9 @@ def read_raw(cfg):
     """원본 → 배치. 총중량·혼련시작시각 행이 머리행."""
     out = []
     for fp in core_config.source_files(cfg, "material_usage"):
-        wb = openpyxl.load_workbook(fp, read_only=True, data_only=True)
-        ws = wb.active
         cur = None
         width = max(C.values()) + 1
-        for n, row in enumerate(ws.iter_rows(min_row=3, values_only=True), start=3):
+        for n, row in enumerate(core_db_raw.open_rows(fp, min_row=3), start=3):   # B2 — DB 원본이면 독립 읽기
             if not any(v not in (None, "") for v in row):
                 continue
             # 겹침을 뺀 사본은 끝쪽 빈 칸이 잘려 짧다(2026-12-01) — 본체 로더(core/sources)처럼 None 으로 채운다. 값은 그대로
@@ -104,7 +103,7 @@ def read_raw(cfg):
                 row = tuple(row) + (None,) * (width - len(row))
             t, st = num(row[C["total"]]), dt(row[C["start"]])
             if t is not None or st is not None:
-                cur = {"file": Path(fp).name, "row": n, "pallet": txt(row[C["pallet"]]),
+                cur = {"file": fp.name, "row": n, "pallet": txt(row[C["pallet"]]),
                        "lot": txt(row[C["lot"]]), "product": txt(row[C["product"]]),
                        "version": txt(row[C["version"]]), "equip": txt(row[C["equip"]]),
                        "date": txt(row[C["date"]])[:10], "total": t,
@@ -120,7 +119,6 @@ def read_raw(cfg):
                     for part in r.split(","):
                         if part.strip():
                             cur["raws"].append((code, part.strip()))
-        wb.close()
     return out
 
 
@@ -206,8 +204,7 @@ def read_inbound_raw(cfg):
         return {}
     acc = defaultdict(lambda: defaultdict(list))
     for fp in core_config.source_files(cfg, key):
-        wb = openpyxl.load_workbook(fp, read_only=True, data_only=True)
-        for n, row in enumerate(wb.active.iter_rows(values_only=True)):
+        for n, row in enumerate(core_db_raw.open_rows(fp)):   # B2 — DB 원본이면 독립 읽기
             if n < 2 or not row:
                 continue
             lot, code = txt(row[IN_C["lot"]]), txt(row[IN_C["code"]])
@@ -217,7 +214,6 @@ def read_inbound_raw(cfg):
                 v = num(row[IN_C[a]]) if IN_C[a] < len(row) else None
                 if v is not None:
                     acc[(lot, code)][a].append(v)
-        wb.close()
     return {k: {a: sum(v) / len(v) for a, v in d.items()} for k, d in acc.items()}
 
 
@@ -330,7 +326,7 @@ def main():
     merged = merged_batches(batches, pair)
     frag = sum(1 for b in batches if b["v"] == "병합")
     ok = (len(merged) == sc["병합후_배치"] and frag == sc["배치_병합"]
-          and len(merged) < frag)
+          and (len(merged) < frag or frag == 0))   # 조각이 없으면(DB 원본 · 배치 = 설비 · 혼련시작, 12-09) 합칠 것도 없다
     checks.append(["쪼개진 배치 병합 (조각 2개 → 1배치)", "PASS" if ok else "FAIL",
                    f"조각 {frag}건 → 병합 {len(merged)}배치; 결과 {sc['배치_병합']} → {sc['병합후_배치']}"])
 

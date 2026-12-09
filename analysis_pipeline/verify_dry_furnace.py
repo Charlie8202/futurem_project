@@ -15,7 +15,8 @@ import openpyxl
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from analysis_pipeline.core import config as core_config  # noqa: E402
+from analysis_pipeline.core import config as core_config
+from analysis_pipeline.core import db_raw as core_db_raw  # noqa: E402
 
 C = {"date": 1, "equipment": 2, "time": 3, "ti": [4, 5, 6, 7, 8, 9]}
 ZONES = ["TI01", "TI02", "TI03", "TI04", "TI05", "TI06"]
@@ -43,8 +44,7 @@ def read_raw(cfg):
     by_time = {}
     bad = 0
     for fp in core_config.source_files(cfg, "dry_furnace"):
-        wb = openpyxl.load_workbook(fp, read_only=True, data_only=True)
-        for i, row in enumerate(wb.active.iter_rows(values_only=True)):
+        for i, row in enumerate(core_db_raw.open_rows(fp)):   # B2 — DB 원본이면 독립 읽기(core/db_raw)
             if i < 1:
                 continue
             when = pdt(row[C["date"]], row[C["time"]])

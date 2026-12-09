@@ -17,7 +17,8 @@ import openpyxl
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from analysis_pipeline.core import config as core_config  # noqa: E402
+from analysis_pipeline.core import config as core_config
+from analysis_pipeline.core import db_raw as core_db_raw  # noqa: E402
 
 SIZE_MAP = {"TCFMG_5-3": "5-3", "TCFMG_3-1": "3-1", "TCFMG_1-": "1-", "TCFMG_M": "M"}
 # 원본 열 인덱스 (schemas/material_cfmg.json 과 동일)
@@ -43,9 +44,7 @@ def read_raw(cfg):
     groups = defaultdict(list)
     invalid = 0
     for fp in files:
-        wb = openpyxl.load_workbook(fp, read_only=True, data_only=True)
-        ws = wb.active
-        for i, row in enumerate(ws.iter_rows(values_only=True)):
+        for i, row in enumerate(core_db_raw.open_rows(fp)):   # B2 — DB 원본이면 독립 읽기(core/db_raw)
             if i < 2:
                 continue
             lot, size = txt(row[C["lot"]]), txt(row[C["size"]])

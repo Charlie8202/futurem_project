@@ -18,6 +18,7 @@ import openpyxl
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from analysis_pipeline.core import config as core_config
+from analysis_pipeline.core import db_raw as core_db_raw
 from analysis_pipeline.core import products as core_products  # noqa: E402
 
 LOT_RE = re.compile(r"^\d{6}P\d{4}$")
@@ -45,10 +46,8 @@ def read_raw(cfg):
     files = core_config.source_files(cfg, "knead_psd")
     linked, unlinked, invalid = defaultdict(list), 0, 0
     for fp in files:
-        wb = openpyxl.load_workbook(fp, read_only=True, data_only=True)
-        ws = wb.active
         width = max(C.values()) + 1
-        for i, row in enumerate(ws.iter_rows(values_only=True)):
+        for i, row in enumerate(core_db_raw.open_rows(fp)):   # B2 — DB 원본이면 독립 읽기(core/db_raw)
             if i < 2:
                 continue
             if len(row) < width:   # 다시 쓴 사본은 끝쪽 빈 칸이 잘린다(2026-12-01) — None 으로 채운다

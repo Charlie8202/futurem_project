@@ -60,7 +60,7 @@ DRY_ZONES = ["TI01", "TI02", "TI03", "TI04", "TI05", "TI06"]
 
 # 배합코드 → 바인더 유형 (schemas/binder_type.json 매핑). 배합 필드는 " | " 로 여러 코드가
 # 결합될 수 있어 토큰별로 분류한 뒤 합친다.
-RECIPE_ALIASES = {"96": "9"}  # 입력 오타 (2026-09-10 사용자 확인)
+RECIPE_ALIASES = {("M-25FR", "96"): "9"}  # 입력 오타 (2026-09-10 사용자 확인) — M-25FR 만(12-09 — M-25F 에는 배합 96 이 실제로 있다)
 
 
 def load_binder_map(cfg):
@@ -105,7 +105,7 @@ def classify_binder(recipe, bmap, product=""):
     table = bmap.get(product)
     if table is None:
         return "미매핑"
-    toks = [RECIPE_ALIASES.get(t.strip(), t.strip()) for t in r.split("|") if t.strip()]
+    toks = [RECIPE_ALIASES.get((product, t.strip()), t.strip()) for t in r.split("|") if t.strip()]
     types = {table.get(t) for t in toks}
     if None in types:
         return "미매핑"
@@ -569,7 +569,7 @@ def quality_scores(row_get, links_count, has):
 # ---------------------------------------------------------------------------
 
 DATASET_HEADERS = [
-    "로트번호", "제품", "통계제외", "공장", "성형기", "표준shape", "재질", "배합", "바인더유형", "바인더유형_근거", "이액형_배치비율",
+    "로트번호", "제품", "통계제외", "분석제외_사유", "공장", "성형기", "표준shape", "재질", "배합", "바인더유형", "바인더유형_근거", "이액형_배치비율",
     "G1연결", "G2연결", "G3연결", "G4연결", "연결그룹수", "연결상태", "4그룹완비",
     "데이터품질점수", "품질_Traceability", "품질_Completeness", "품질_Consistency", "품질_Timeliness",
     # 혼련
@@ -643,6 +643,11 @@ def build(cfg, g1, g2, g3, g4, wx, kp=None, mc=None, dr=None, mu=None, pi=None, 
     # 원본이 B7 1대뿐인데 공장 조건 없이 시각만으로 붙여 B5·B6 로트에 B7 값이 들어갔다.
     DR_PLANTS = dry_furnace_plants(dr) if dr else set()
     BMAP = load_binder_map(cfg)
+    # 배합 → 바인더유형 표 = 품질관리 재질별배합이력(2026-12-09 사용자 결정 (가)) — 있으면 엑셀 표 대신 쓴다
+    MIX = None
+    if cfg.get("mix_binder"):
+        from analysis_pipeline.core import mix_binder as core_mix
+        MIX = core_mix.load_table(Path(cfg["project_dir"]) / cfg["mix_binder"]["raw_dir"])
     BLOT = binder_by_lot(mu)
     ULOT = usage_by_lot(mu)
     mat_cache: dict = {}
@@ -680,9 +685,17 @@ def build(cfg, g1, g2, g3, g4, wx, kp=None, mc=None, dr=None, mu=None, pi=None, 
             temp_final, hum_final, src = None, None, "MISSING"
 
         recipe_val = (g3e["G3배합코드"] if g3e else "") or (g4e["G4배합명"] if g4e else "")
+        if MIX is not None:
+            mix_kind, mix_excl = core_mix.classify(recipe_val, product, MIX)
+        else:
+            mix_kind, mix_excl = classify_binder(recipe_val, BMAP, product), ""
+        excl_reasons = (["제외 제품(config.excluded_products)"] if core_products.is_excluded(cfg, product) else []) \
+            + ([mix_excl] if mix_excl else [])
         record = {
             "로트번호": lot, "제품": product,
-            "통계제외": "Y" if core_products.is_excluded(cfg, product) else "N",
+            # 시험 제조 · 그 밖 바인더 배합이 하나라도 적힌 로트는 로트째 통계 제외(2026-12-09 사용자 결정 ① (가) · ②) — 행 · 배합 · 생산 시기는 보존
+            "통계제외": "Y" if excl_reasons else "N",
+            "분석제외_사유": " | ".join(excl_reasons),
             # 공장(B5·B6·B7)·성형기는 G3 성형검사에만 기록돼 있다.
             # G2 모니터링은 B7 전용이라 충진깊이가 있는 로트는 자동으로 B7 이다.
             "공장": (g3e["공장"] if g3e else "") or "",
@@ -693,7 +706,7 @@ def build(cfg, g1, g2, g3, g4, wx, kp=None, mc=None, dr=None, mu=None, pi=None, 
             # 실투입(1c) 판정이 「미상」(바인더 자재 줄 없음)이면 근거가 아니므로 배합 매핑으로 간다
             "바인더유형": (BLOT[(lot, product)]["kind"]
                        if BLOT.get((lot, product), {}).get("kind") not in (None, "미상")
-                       else classify_binder(recipe_val, BMAP, product)),
+                       else mix_kind),
             "바인더유형_근거": ("실투입(1c)"
                           if BLOT.get((lot, product), {}).get("kind") not in (None, "미상")
                           else "배합매핑"),
@@ -931,7 +944,8 @@ def main():
         "rule_headers": ["구분", "적용기준"],
         "rules": [
             ["집계 키", "로트번호 + 제품 + 표준shape (G2·G3·G4 키의 합집합)"],
-            ["통계제외", "config.excluded_products 의 제품(MY-H53R 등)은 행을 보존하되 Y 로 표시하고 수치 통계·모델에서 제외"],
+            ["통계제외", "config.excluded_products 의 제품(MY-H53R 등)은 행을 보존하되 Y 로 표시하고 수치 통계·모델에서 제외. 2026-12-09 사용자 결정: 배합에 시험 제조 배합(바인더 = 시험 원료 SANX_L2 · SANX_P_CA-SA · 1002698) 또는 그 밖 바인더 배합(KRM-328 · PN_L/P 가 아닌 바인더 · 바인더 칸 없음)이 하나라도 적힌 로트는 로트째 Y — 사유는 분석제외_사유"],
+            ["분석제외_사유", "통계제외 = Y 인 까닭: 제외 제품 · 시험 제조 · 그 밖 바인더 (여럿이면 ' | '). 배합 · 생산 시기 칸은 그대로 남아 언제 만들었는지 볼 수 있다"],
             ["공장", "G3 성형기명에서 판별(B5·B6·B7). 성형검사 원본에 3개 공장이 함께 들어 있다 — B7 약 40%. 한 로트가 두 공장에 걸친 사례 0건. G2 모니터링은 B7 전용이므로 충진깊이·성형치수가 있는 로트는 모두 B7 이다. 규격은 공장별로 다르지 않다(2026-10-07 사용자 확인)"],
             ["4그룹완비", "G1·G2·G3·G4 가 모두 연결된 (로트,shape) = Y (연결상태 COMPLETE 와 동일)"],
             ["혼련(G1)", "로트 단위로 합산(다설비는 원본행수 가중평균) 후 각 shape 행에 반영. 바인더온도·원료투입소요·액상투입소요는 stats 블록에서 유효행수 가중평균"],
@@ -946,7 +960,7 @@ def main():
             ["원료(CFMG)", "혼련 시각 t(없으면 생산시작·G3채취) 의 [t-45일, t-0) 창에서 입도별 평균 → Σ(BOM비율×입도평균). 비율 5-3:0.15·3-1:0.30·1-:0.30·M:0.03, 흑연 0.19는 미정규화(합0.78). 대표값은 '배합 기여분'이지 원료 순도 아님(예: MgO≈76). 창은 원료 Lot No 실연결 13,321건의 실측 시간차(중앙 16.0일·P95 44.7일)에 맞춤 — 구 창 [t-90,t-30) 적중률은 10.3% 였다"],
             ["건조로 온도", "건조로 원본 설비명의 공장(현재 B7 1대)과 로트 공장이 같을 때만 연결 — 다른 공장은 '타공장(미수집)', 공장 공백은 '공장미상' 으로 값 없음(2026-11-17). 로트+shape 의 [생산종료(없으면 G3최초채취), +24h] 창에서 존별 평균 6개(TI-01~06) + 피크(존 평균 최댓값) + 전체평균. 연속(터널)식이라 여러 로트가 시각 공유. 불소성 제품이라 소성 공정 없음 — 건조가 성형 후 유일한 열처리"],
             ["제품 화학성분", "G4 성분 블록의 로트+shape 평균. 실측 있는 6개(MgO·T.C·Al2O3·SiO2·CaO·Fe2O3)만. 규격(MgO≥68.8·T.C≥16.2·Al2O3 3~9·SiO2≤1.2)은 quality_specs.json 참조. 계획 배합 대비 실제 원료 투입 오차 점검용"],
-            ["바인더유형", "① 혼련 사용자재(1c)에 그 로트가 있으면 실제 투입 자재로 판정: TKRM-328 만 → 일액형 · TPN_L/TPN_P 만 → 이액형 · 둘 다 → 혼재(바인더유형_근거 = 실투입(1c), 이액형_배치비율 = 채택 배치 중 이액형 바인더가 든 배치 비율). ② 1c 에 없거나 바인더 자재가 없으면 배합코드를 1_혼련_배합_바인더.xlsx(정적 매핑)로 분류(바인더유형_근거 = 배합매핑): 일액형·이액형·혼재(배합 결합이 두 유형 걸침)·미상(배합 공란)·미매핑. 별칭 96→9(입력 오타). 배합 필드는 원본대로 보존 (2026-11-24 사용자 승인)"],
+            ["바인더유형", "① 혼련 사용자재(1c)에 그 로트가 있으면 실제 투입 자재로 판정: TKRM-328 만 → 일액형 · TPN_L/TPN_P 만 → 이액형 · 둘 다 → 혼재(바인더유형_근거 = 실투입(1c), 이액형_배치비율 = 채택 배치 중 이액형 바인더가 든 배치 비율). ② 1c 에 없거나 바인더 자재가 없으면 배합코드를 배합 → 바인더 표로 분류(바인더유형_근거 = 배합매핑). 표 = 품질관리 재질별배합이력(q110202150) 원본 응답의 바인더 칸 배합비(2026-12-09 사용자 결정 — config.mix_binder, 없으면 1_혼련_배합_바인더.xlsx): 일액형·이액형·혼재(배합 결합이 두 유형 걸침)·미상(배합 공란)·미매핑. 별칭 96→9(입력 오타 — M-25FR 만, 12-09). 배합 필드는 원본대로 보존 (2026-11-24 사용자 승인)"],
             ["데이터품질점수", "Traceability·Completeness·Consistency·Timeliness 4축 평균(0~100)"],
             ["Traceability", "연결된 그룹 수 / 4"],
             ["Completeness", "핵심 10개 지표 중 값이 있는 비율"],

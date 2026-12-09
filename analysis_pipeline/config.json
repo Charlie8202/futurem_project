@@ -52,10 +52,6 @@
       "3b_건조_로온도.xlsx",
       "3b_건조_로온도_B7_*.xlsx"
     ],
-    "binder_type": [
-      "1_혼련_배합_바인더.xlsx",
-      "1_혼련_배합_바인더_MY-H53.xlsx"
-    ],
     "reference": [
       "3_성형_B7_검사실적.xlsx",
       "3_성형_B7_검사실적_MY-H53.xlsx",
@@ -304,11 +300,6 @@
       "psd": "MMN-S1",
       "knead": "MMN-S1_2"
     },
-    "DBH-4-2L": {
-      "g34": "DBH-4-2L",
-      "psd": "MDBH-4-2L",
-      "knead": "MDBH-4-2L_2"
-    },
     "MY-G6LD": {
       "g34": "MY-G6LD",
       "psd": "MMY-G6LD",
@@ -364,5 +355,34 @@
   ],
   "_knead_note": "knead_from_usage = 2026-09~ 혼련 조건(G1) 원천. 1c All 배치 머리행 → G1 양식(core/knead_from_usage.py, 스냅숏 _derived/). knead_condition_equipment = 혼련 조건 대상 설비명 앞머리. 2026-11-25 사용자 결정 (나): B7 만(B6 는 혼련 조건 미수집 — 혼련시간·혼련물온도·모터전류 0%). B6 수집 시작 시 'B6' 추가.",
   "_material_note": "material_cfmg = 원료 물성 feature(CFMG 시간창)용 — CFMG 만. material_inbound = 사용자재 실투입 배치의 원료 Lot 실연결용 — CFMG·CFMH·CFMR(2026-11-25 사용자 결정: CFMH·CFMR 은 실연결에만). 새 원료 파일은 core/material_all.py 로 커밋본 49열 양식에 맞춘다.",
-  "_psd_note": "knead_psd = 커밋본 1b(M-25FR · MY-H53) + 입도 All(B6 · B7 전 재질, 2023~, core/psd_all.py 로 1b 양식 변환). 겹치는 검사(재질코드 + 의뢰일시 + 설비명 + 차수)는 새 파일(All) 값 — 커밋본 사본에서 뺀다(2026-12-01 사용자 결정, 입도만). 입도 판정 규격 = 검사마다 All 위 행의 MES 규격(2026-12-01 사용자 결정 — MES 규격 행 일원화)."
+  "_psd_note": "knead_psd = 커밋본 1b(M-25FR · MY-H53) + 입도 All(B6 · B7 전 재질, 2023~, core/psd_all.py 로 1b 양식 변환). 겹치는 검사(재질코드 + 의뢰일시 + 설비명 + 차수)는 새 파일(All) 값 — 커밋본 사본에서 뺀다(2026-12-01 사용자 결정, 입도만). 입도 판정 규격 = 검사마다 All 위 행의 MES 규격(2026-12-01 사용자 결정 — MES 규격 행 일원화).",
+  "db_sources": {
+    "group1": "data/qm_mes_knead_usage.db",
+    "group2": "data/qm_mes_molding_monitor.db",
+    "group3": "data/qm_molding_inspect.db",
+    "knead_psd": "data/qm_knead_psd.db",
+    "material_cfmg": "data/qm_material_inbound.db",
+    "material_inbound": "data/qm_material_inbound.db",
+    "material_usage": "data/qm_mes_knead_usage.db",
+    "dry_furnace": "data/qm_mes_dry_furnace.db",
+    "material_usage_binder": "data/qm_mes_knead_usage.db"
+  },
+  "db_raw_dirs": {
+    "qm_mes_knead_usage.db": "raw/qm/mes_knead_usage",
+    "qm_mes_molding_monitor.db": "raw/qm/mes_molding_monitor",
+    "qm_molding_inspect.db": "raw/qm/molding_inspect",
+    "qm_knead_psd.db": "raw/qm/knead_psd",
+    "qm_material_inbound.db": "raw/qm/material_inbound",
+    "qm_mes_dry_furnace.db": "raw/qm/mes_dry_furnace"
+  },
+  "_db_sources_note": "B2(2026-12-08 사용자 승인): db_sources 원본은 엑셀 대신 직접 조회 DB(core/db_source — 대응표 schemas/db_map). run 폴더 qm/ 로 복사해 읽고, 원본 확인은 db_raw_dirs 의 원본 응답을 조회 기록 해시와 대조. 범위 (가-1). binder_type 은 결정 ③ (가)로 읽지 않음.",
+  "retired_source_patterns": [
+    "1_혼련_배합_바인더.xlsx",
+    "1_혼련_배합_바인더_MY-H53.xlsx"
+  ],
+  "_retired_note": "결정 ③ (가)(12-08): 배합-바인더 표는 읽지 않는다 — 바인더유형은 1c 실투입 판정. 해시 기준선에 남은 이름은 누락으로 보지 않는다.",
+  "mix_binder": {
+    "raw_dir": "raw/qm/mix_history"
+  },
+  "_mix_binder_note": "2026-12-09 사용자 결정: 배합 → 바인더유형 = 품질관리 재질별배합이력(q110202150) 원본 응답(core/mix_binder). 시험 제조(SANX_L2 · SANX_P_CA-SA · 1002698) · 그 밖 바인더 배합이 적힌 로트는 로트째 통계제외. DBH-4-2L 은 소성 벽돌이라 products 에서 뺌(48 → 47)."
 }

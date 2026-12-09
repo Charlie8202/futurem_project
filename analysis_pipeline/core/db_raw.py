@@ -1,0 +1,145 @@
+"""검증용 독립 원본 읽기 — DB 원본을 엑셀 줄 꼴(머리글 줄 + 값 줄)로 돌려준다 (B2, 2026-12-08).
+
+검증 코드(verify_*)는 본체와 다른 길로 원본을 읽어야 같은 실수를 같이 하지 않는다. 본체는 core/db_source.build_table
+(범위 · 정렬 · 1c 배치 규칙 · 꼴 바꾸기)을 쓰고, 이 모듈은 SQLite 를 직접 열어 schemas/db_map 의 열 대응만 써서
+같은 줄 모양(엑셀 openpyxl iter_rows 와 같은 tuple 목록)을 만든다. 범위 판정 · 1c 배치 규칙은 일부러 따로 다시 적었다.
+
+iter_rows(src) → 엑셀 파일을 values_only 로 읽을 때와 같은 꼴: 머리글 줄(원본 머리글 행 그대로) 뒤에 값 줄.
+값 꼴은 본체와 같은 사용자 결정(12-08 ①)을 따르되 코드는 따로 둔다.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections import defaultdict
+from pathlib import Path
+
+MAP_DIR = Path(__file__).resolve().parent.parent / "schemas" / "db_map"
+
+
+def is_db(src) -> bool:
+    return type(src).__name__ == "DbSource"
+
+
+def _blank(v):
+    return v is None or v == ""
+
+
+def _fmt(v, kind):
+    if _blank(v):
+        return None
+    if kind in ("정수글자", "수"):
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            return v
+        if kind == "정수글자":
+            return str(int(f)) if f.is_integer() else v
+        return int(f) if f.is_integer() else f
+    return v
+
+
+def _in_scope(key, d):
+    """범위 (가-1) — db_source.SCOPES 와 같은 규칙을 따로 적음(검증 독립)."""
+    g = d.get
+    if key == "group3":
+        return (g("RQST_DT") or "") >= "2023-07-01"
+    if key == "knead_psd":
+        return (g("INSPT_DT") or "") >= "2023-01-01" and (g("EQP_ASMBLY") or "")[:2] in ("B4", "B6", "B7")
+    if key in ("material_cfmg", "material_inbound"):
+        fam = (g("MTRL_CD") or "").split("_")[0]
+        start = {"TCFMG": "2023-08-04", "TCFMH": "2023-09-18", "TCFMR": "2023-08-02"}
+        if key == "material_cfmg" and fam != "TCFMG":
+            return False
+        return fam in start and (g("ENSTEHDAT") or "") >= start[fam]
+    if key == "dry_furnace":
+        return (g("MSRM_DT") or "") >= "2023-08-01"
+    if key == "group2":
+        t, erp = g("WK_DT") or "", g("ERP_MTRL_CD") or ""
+        if erp.startswith("F25FR-"):
+            return t >= "2023-08-01"
+        if erp.startswith("FYH53-"):
+            return t >= "2023-10-15"
+        return t >= "2026-01-01"
+    if key == "material_usage":
+        t, eq = g("LVL2_RCV_STRT_DT") or "", g("EQP_NM") or ""
+        if t >= "2026-01-01":
+            return eq[:2] in ("B6", "B7")
+        return t >= "2023-08-01" and eq[:2] == "B7" and g("MTRL_QLT") == "M-25FR"
+    raise KeyError(key)
+
+
+def iter_rows(src):
+    """DB 원본 → [머리글 줄..., 값 줄...] (tuple). 1c 는 배치 첫 줄만 배치 공통값을 둔다(엑셀과 같은 꼴)."""
+    key, db = src.key, Path(src.db)
+    m = json.loads((MAP_DIR / f"{src.screen}.json").read_text(encoding="utf-8"))
+    heads, cols = m["머리글"], m["열"]
+    out = [tuple(r) for r in m["머리글_원본행"]]
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    recs = [json.loads(j) for (j,) in con.execute("SELECT data_json FROM rows")]
+    if src.screen == "material_inbound":
+        vals = defaultdict(dict)
+        for (j,) in con.execute("SELECT data_json FROM set_findValResult"):
+            v = json.loads(j)
+            vals[(v["LOT_NO"], str(v["INSPT_SEQ"]))][v["INSPT_ITEM_CD"]] = v.get("INSPT_VAL")
+    con.close()
+    recs = [d for d in recs if _in_scope(key, d)]
+
+    def sk(d):
+        out_ = []
+        for k in m["정렬"]:
+            v = d.get(k)
+            try:
+                out_.append((1, float(v), ""))
+            except (TypeError, ValueError):
+                out_.append((0 if v is None else 2, 0.0, "" if v is None else str(v)))
+        return out_
+    recs.sort(key=sk)
+    head_only = set()
+    if src.screen == "mes_knead_usage":
+        head_only = {"수량", "단중", "총중량", "혼련시작시각", "배출시각", "바인더온도__1", "바인더온도__2",
+                     "배토온도__1", "배토온도__2", "배토온도__3"}
+        recs = [d for d in recs if not _blank(d.get("LVL2_RCV_STRT_DT"))]
+    prev = None
+    n = 0
+    for d in recs:
+        bkey = (d.get("EQP_CD"), d.get("LVL2_RCV_STRT_DT")) if head_only else None   # 배치 = 설비 · 혼련시작 (사용자 결정 12-09)
+        first = bkey != prev
+        prev = bkey
+        n += 1
+        row = []
+        for h in heads:
+            if h in ("No", "SEQ"):
+                row.append(str(n))
+                continue
+            c = cols.get(h)
+            if c is None:
+                row.append(None)
+                continue
+            if "항목코드" in c:
+                ids = c["항목코드"] if isinstance(c["항목코드"], list) else [c["항목코드"]]
+                vv = vals.get((d["LOT_NO"], str(d["INSPT_SEQ"])), {})
+                v = next((vv[i] for i in ids if not _blank(vv.get(i))), None)
+            else:
+                col = c["db"][5:] if c["db"].startswith("rows.") else c["db"]
+                v = d.get(col)
+            if head_only and h in head_only and not first:
+                v = None
+            if "값바꿈" in c and not _blank(v):
+                v = c["값바꿈"].get(v, v)
+            row.append(_fmt(v, c["꼴"]))
+        out.append(tuple(row))
+    return out
+
+
+def open_rows(fp, min_row: int = 1):
+    """검증 코드용: 원본 하나 → 줄 목록(엑셀 iter_rows(values_only) 와 같은 꼴). 파일이면 openpyxl, DB 원본이면 iter_rows.
+    min_row 는 엑셀과 같은 1부터 번호(머리글 줄 포함)."""
+    if is_db(fp):
+        return iter_rows(fp)[min_row - 1:]
+    import openpyxl
+    wb = openpyxl.load_workbook(fp, read_only=True, data_only=True)
+    try:
+        return list(wb.active.iter_rows(min_row=min_row, values_only=True))
+    finally:
+        wb.close()

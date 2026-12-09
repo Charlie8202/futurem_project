@@ -1,0 +1,674 @@
+[
+ {
+  "재질": "M-25FR",
+  "파일": "q110202150_M-25FR_20261209.xml.gz",
+  "sha256": "7c39f7f3bb2e5026666fd4a4b7c4acb857e9df2fa56d95c38ccfd939fdb06997",
+  "건수": {
+   "findMixCode": 31,
+   "findMixInfo": 365,
+   "findMixInfoRow": 23
+  },
+  "조회시각": "2026-12-09T10:14:36",
+  "조건": {
+   "v_strMtrlQltCd": "M-25FR"
+  }
+ },
+ {
+  "재질": "MY-H53",
+  "파일": "q110202150_MY-H53_20261209.xml.gz",
+  "sha256": "5897c8b5431d644a2e6aff050380bb53cff38b183c1760e0f84ef42f08946373",
+  "건수": {
+   "findMixCode": 34,
+   "findMixInfo": 346,
+   "findMixInfoRow": 29
+  },
+  "조회시각": "2026-12-09T10:14:36",
+  "조건": {
+   "v_strMtrlQltCd": "MY-H53"
+  }
+ },
+ {
+  "재질": "MY-H53R",
+  "파일": "q110202150_MY-H53R_20261209.xml.gz",
+  "sha256": "ce5cf18ddfa606892c0a3c8be28abf2799d3f91f5575aaffb95bfdcd6d5d7c15",
+  "건수": {
+   "findMixCode": 6,
+   "findMixInfo": 59,
+   "findMixInfoRow": 12
+  },
+  "조회시각": "2026-12-09T10:14:36",
+  "조건": {
+   "v_strMtrlQltCd": "MY-H53R"
+  }
+ },
+ {
+  "재질": "MY-G10R",
+  "파일": "q110202150_MY-G10R_20261209.xml.gz",
+  "sha256": "b5592dc9a279face1b9146a30ae179dbf0dc63b9f7a778d80290e804f0d77101",
+  "건수": {
+   "findMixCode": 6,
+   "findMixInfo": 74,
+   "findMixInfoRow": 16
+  },
+  "조회시각": "2026-12-09T10:14:36",
+  "조건": {
+   "v_strMtrlQltCd": "MY-G10R"
+  }
+ },
+ {
+  "재질": "MY-G3",
+  "파일": "q110202150_MY-G3_20261209.xml.gz",
+  "sha256": "6e164c81665e02bb68f2b00aace61f79cc43da0a06ac8db52fd8e8d044c1e0df",
+  "건수": {
+   "findMixCode": 37,
+   "findMixInfo": 418,
+   "findMixInfoRow": 41
+  },
+  "조회시각": "2026-12-09T10:14:36",
+  "조건": {
+   "v_strMtrlQltCd": "MY-G3"
+  }
+ },
+ {
+  "재질": "M-25F",
+  "파일": "q110202150_M-25F_20261209.xml.gz",
+  "sha256": "1820e7464218dfdd6ae2c67cce675f19586261036d2fc3c5d53ff55b6bf08a71",
+  "건수": {
+   "findMixCode": 166,
+   "findMixInfo": 2396,
+   "findMixInfoRow": 67
+  },
+  "조회시각": "2026-12-09T10:14:36",
+  "조건": {
+   "v_strMtrlQltCd": "M-25F"
+  }
+ },
+ {
+  "재질": "MY-H54",
+  "파일": "q110202150_MY-H54_20261209.xml.gz",
+  "sha256": "c449912b225b7f903f7bfbd3376b43d7c7dc7a657649c1fab3e78ba9c38a24e2",
+  "건수": {
+   "findMixCode": 21,
+   "findMixInfo": 199,
+   "findMixInfoRow": 20
+  },
+  "조회시각": "2026-12-09T10:14:37",
+  "조건": {
+   "v_strMtrlQltCd": "MY-H54"
+  }
+ },
+ {
+  "재질": "MY-H51",
+  "파일": "q110202150_MY-H51_20261209.xml.gz",
+  "sha256": "e15b31b619be52be8f5017c54e32fc65fc3390aa3206fb94f9788afa0c76fc50",
+  "건수": {
+   "findMixCode": 11,
+   "findMixInfo": 120,
+   "findMixInfoRow": 15
+  },
+  "조회시각": "2026-12-09T10:14:37",
+  "조건": {
+   "v_strMtrlQltCd": "MY-H51"
+  }
+ },
+ {
+  "재질": "MY-G8",
+  "파일": "q110202150_MY-G8_20261209.xml.gz",
+  "sha256": "77d54a9ec939984ca128176888072ceb9333c41a5ec8ef8671769d064e24889d",
+  "건수": {
+   "findMixCode": 36,
+   "findMixInfo": 504,
+   "findMixInfoRow": 31
+  },
+  "조회시각": "2026-12-09T10:14:37",
+  "조건": {
+   "v_strMtrlQltCd": "MY-G8"
+  }
+ },
+ {
+  "재질": "M-25G",
+  "파일": "q110202150_M-25G_20261209.xml.gz",
+  "sha256": "6126779c080334c4c4155f4457df224d49600ad0773ddab3902129a1b0d677bd",
+  "건수": {
+   "findMixCode": 38,
+   "findMixInfo": 484,
+   "findMixInfoRow": 31
+  },
+  "조회시각": "2026-12-09T10:14:37",
+  "조건": {
+   "v_strMtrlQltCd": "M-25G"
+  }
+ },
+ {
+  "재질": "MY-H44",
+  "파일": "q110202150_MY-H44_20261209.xml.gz",
+  "sha256": "f6390fc7d41ab2c4f15f8f709ac1e53c00ac3cb266434095e153bacc57e4befe",
+  "건수": {
+   "findMixCode": 65,
+   "findMixInfo": 664,
+   "findMixInfoRow": 53
+  },
+  "조회시각": "2026-12-09T10:14:37",
+  "조건": {
+   "v_strMtrlQltCd": "MY-H44"
+  }
+ },
+ {
+  "재질": "M-24",
+  "파일": "q110202150_M-24_20261209.xml.gz",
+  "sha256": "51d8c37bc3b9c054c1429bc864166cf7dc4a984d06d241aa7fa735a1a1c532f5",
+  "건수": {
+   "findMixCode": 51,
+   "findMixInfo": 567,
+   "findMixInfoRow": 42
+  },
+  "조회시각": "2026-12-09T10:14:37",
+  "조건": {
+   "v_strMtrlQltCd": "M-24"
+  }
+ },
+ {
+  "재질": "MY-G9",
+  "파일": "q110202150_MY-G9_20261209.xml.gz",
+  "sha256": "69f26ac1582c89c2862aea98aeea894d90200517e3ba7f1915de3e58ae7d988f",
+  "건수": {
+   "findMixCode": 47,
+   "findMixInfo": 563,
+   "findMixInfoRow": 38
+  },
+  "조회시각": "2026-12-09T10:14:38",
+  "조건": {
+   "v_strMtrlQltCd": "MY-G9"
+  }
+ },
+ {
+  "재질": "MY-H3",
+  "파일": "q110202150_MY-H3_20261209.xml.gz",
+  "sha256": "450677897342f61cb14d5750bda19a3de42aa7a67d4cc03f6aa5bfd881d091dd",
+  "건수": {
+   "findMixCode": 45,
+   "findMixInfo": 438,
+   "findMixInfoRow": 32
+  },
+  "조회시각": "2026-12-09T10:14:38",
+  "조건": {
+   "v_strMtrlQltCd": "MY-H3"
+  }
+ },
+ {
+  "재질": "MY-H31",
+  "파일": "q110202150_MY-H31_20261209.xml.gz",
+  "sha256": "b0573d7490c19f948a18d78582492805949f244806140cdb97d6a3f1cf142b1a",
+  "건수": {
+   "findMixCode": 114,
+   "findMixInfo": 1177,
+   "findMixInfoRow": 61
+  },
+  "조회시각": "2026-12-09T10:14:38",
+  "조건": {
+   "v_strMtrlQltCd": "MY-H31"
+  }
+ },
+ {
+  "재질": "M-25R",
+  "파일": "q110202150_M-25R_20261209.xml.gz",
+  "sha256": "fc97818507d16eb6c5e78836f77855e3217603ad2d9774bc8fe5d4416e46f7af",
+  "건수": {
+   "findMixCode": 34,
+   "findMixInfo": 369,
+   "findMixInfoRow": 33
+  },
+  "조회시각": "2026-12-09T10:14:39",
+  "조건": {
+   "v_strMtrlQltCd": "M-25R"
+  }
+ },
+ {
+  "재질": "MY-G6",
+  "파일": "q110202150_MY-G6_20261209.xml.gz",
+  "sha256": "b35bfe616a07eebf7d2854c491853336ac5466c945478e8f3b012c864900010b",
+  "건수": {
+   "findMixCode": 31,
+   "findMixInfo": 434,
+   "findMixInfoRow": 33
+  },
+  "조회시각": "2026-12-09T10:14:39",
+  "조건": {
+   "v_strMtrlQltCd": "MY-G6"
+  }
+ },
+ {
+  "재질": "M-26F",
+  "파일": "q110202150_M-26F_20261209.xml.gz",
+  "sha256": "7b6d99f38d912b3db6829dd220e73a70cee9bd280432ef08457b1f25cc332708",
+  "건수": {
+   "findMixCode": 62,
+   "findMixInfo": 869,
+   "findMixInfoRow": 57
+  },
+  "조회시각": "2026-12-09T10:14:39",
+  "조건": {
+   "v_strMtrlQltCd": "M-26F"
+  }
+ },
+ {
+  "재질": "MY-G7",
+  "파일": "q110202150_MY-G7_20261209.xml.gz",
+  "sha256": "12e5423b4f4bb015549a88ff250b749b860fdff8e21d3dbee33940273ddedbda",
+  "건수": {
+   "findMixCode": 49,
+   "findMixInfo": 657,
+   "findMixInfoRow": 32
+  },
+  "조회시각": "2026-12-09T10:14:39",
+  "조건": {
+   "v_strMtrlQltCd": "MY-G7"
+  }
+ },
+ {
+  "재질": "M-25J",
+  "파일": "q110202150_M-25J_20261209.xml.gz",
+  "sha256": "0aac30d8cfdfe856c842d3e5a356e2fdd3fdc0f9127ca41326e1f564c2ea7e8e",
+  "건수": {
+   "findMixCode": 16,
+   "findMixInfo": 186,
+   "findMixInfoRow": 17
+  },
+  "조회시각": "2026-12-09T10:14:39",
+  "조건": {
+   "v_strMtrlQltCd": "M-25J"
+  }
+ },
+ {
+  "재질": "MY-G3C",
+  "파일": "q110202150_MY-G3C_20261209.xml.gz",
+  "sha256": "6560b49d7bfa925ccf072e402750557d7c54260763eb3bd8ea7689f83035507e",
+  "건수": {
+   "findMixCode": 4,
+   "findMixInfo": 44,
+   "findMixInfoRow": 15
+  },
+  "조회시각": "2026-12-09T10:14:39",
+  "조건": {
+   "v_strMtrlQltCd": "MY-G3C"
+  }
+ },
+ {
+  "재질": "MY-G10",
+  "파일": "q110202150_MY-G10_20261209.xml.gz",
+  "sha256": "07b01d7f9be92213a62fb14ce0302cbd5c064c41e28ec1eef04c4198454f5ad1",
+  "건수": {
+   "findMixCode": 33,
+   "findMixInfo": 434,
+   "findMixInfoRow": 33
+  },
+  "조회시각": "2026-12-09T10:14:40",
+  "조건": {
+   "v_strMtrlQltCd": "MY-G10"
+  }
+ },
+ {
+  "재질": "M-26R",
+  "파일": "q110202150_M-26R_20261209.xml.gz",
+  "sha256": "76a4d49272e5db452271b8110c2f8e8ab54d876839ba2b2152261974ef853043",
+  "건수": {
+   "findMixCode": 20,
+   "findMixInfo": 269,
+   "findMixInfoRow": 28
+  },
+  "조회시각": "2026-12-09T10:14:40",
+  "조건": {
+   "v_strMtrlQltCd": "M-26R"
+  }
+ },
+ {
+  "재질": "MY-H40",
+  "파일": "q110202150_MY-H40_20261209.xml.gz",
+  "sha256": "1f91a86fcc8fd12bdf6ed51cf503df7012f855496f33ab8c8c140eb39f0b5a43",
+  "건수": {
+   "findMixCode": 46,
+   "findMixInfo": 692,
+   "findMixInfoRow": 50
+  },
+  "조회시각": "2026-12-09T10:14:40",
+  "조건": {
+   "v_strMtrlQltCd": "MY-H40"
+  }
+ },
+ {
+  "재질": "MY-H29",
+  "파일": "q110202150_MY-H29_20261209.xml.gz",
+  "sha256": "3e7380efab9ffea121dddd4bb4e3b386cc617c32531dfedcb1d397a66a983730",
+  "건수": {
+   "findMixCode": 46,
+   "findMixInfo": 464,
+   "findMixInfoRow": 48
+  },
+  "조회시각": "2026-12-09T10:14:40",
+  "조건": {
+   "v_strMtrlQltCd": "MY-H29"
+  }
+ },
+ {
+  "재질": "M-21",
+  "파일": "q110202150_M-21_20261209.xml.gz",
+  "sha256": "995748a0a877a9355e49377b039cbe8fb14a90b552d9ed15833197ba732f93ad",
+  "건수": {
+   "findMixCode": 34,
+   "findMixInfo": 372,
+   "findMixInfoRow": 40
+  },
+  "조회시각": "2026-12-09T10:14:40",
+  "조건": {
+   "v_strMtrlQltCd": "M-21"
+  }
+ },
+ {
+  "재질": "MY-H52",
+  "파일": "q110202150_MY-H52_20261209.xml.gz",
+  "sha256": "c936b4ca539bdb19c9c43e4070927f2d6efe1334a59a66bcc0f8238de3dda611",
+  "건수": {
+   "findMixCode": 18,
+   "findMixInfo": 165,
+   "findMixInfoRow": 19
+  },
+  "조회시각": "2026-12-09T10:14:40",
+  "조건": {
+   "v_strMtrlQltCd": "MY-H52"
+  }
+ },
+ {
+  "재질": "M-25K",
+  "파일": "q110202150_M-25K_20261209.xml.gz",
+  "sha256": "da5ddfc975af0f3ed149ad761842286db33d65374fdd4ed0cfdb24adf9f44545",
+  "건수": {
+   "findMixCode": 4,
+   "findMixInfo": 40,
+   "findMixInfoRow": 12
+  },
+  "조회시각": "2026-12-09T10:14:40",
+  "조건": {
+   "v_strMtrlQltCd": "M-25K"
+  }
+ },
+ {
+  "재질": "M-26G",
+  "파일": "q110202150_M-26G_20261209.xml.gz",
+  "sha256": "ff892c69fbdd718f99ab74bcc53241e91e65013898f1384c970d8d54a67f4f20",
+  "건수": {
+   "findMixCode": 33,
+   "findMixInfo": 425,
+   "findMixInfoRow": 38
+  },
+  "조회시각": "2026-12-09T10:14:41",
+  "조건": {
+   "v_strMtrlQltCd": "M-26G"
+  }
+ },
+ {
+  "재질": "MY-G3A",
+  "파일": "q110202150_MY-G3A_20261209.xml.gz",
+  "sha256": "e1df0f54573b15888cbf2b3f67c62063093e11cc140f394073dfe97db3ab4d90",
+  "건수": {
+   "findMixCode": 9,
+   "findMixInfo": 102,
+   "findMixInfoRow": 20
+  },
+  "조회시각": "2026-12-09T10:14:41",
+  "조건": {
+   "v_strMtrlQltCd": "MY-G3A"
+  }
+ },
+ {
+  "재질": "MY-G3B",
+  "파일": "q110202150_MY-G3B_20261209.xml.gz",
+  "sha256": "7086259d46ece636199e8bfd5188556631ec9be4d084c24106298a0ea8dcd996",
+  "건수": {
+   "findMixCode": 4,
+   "findMixInfo": 43,
+   "findMixInfoRow": 13
+  },
+  "조회시각": "2026-12-09T10:14:41",
+  "조건": {
+   "v_strMtrlQltCd": "MY-G3B"
+  }
+ },
+ {
+  "재질": "MY-H33",
+  "파일": "q110202150_MY-H33_20261209.xml.gz",
+  "sha256": "6640e08f8e3116116d6f551ad87e6b53c92aace73d1c1a289a4bdfbf99cbde4e",
+  "건수": {
+   "findMixCode": 2,
+   "findMixInfo": 17,
+   "findMixInfoRow": 10
+  },
+  "조회시각": "2026-12-09T10:14:41",
+  "조건": {
+   "v_strMtrlQltCd": "MY-H33"
+  }
+ },
+ {
+  "재질": "MY-H14",
+  "파일": "q110202150_MY-H14_20261209.xml.gz",
+  "sha256": "92695c40dec783514b86282c8e62e4e1e3ff09eea726f5bfb5d3d30d912bd98c",
+  "건수": {
+   "findMixCode": 29,
+   "findMixInfo": 408,
+   "findMixInfoRow": 47
+  },
+  "조회시각": "2026-12-09T10:14:41",
+  "조건": {
+   "v_strMtrlQltCd": "MY-H14"
+  }
+ },
+ {
+  "재질": "M-25SB",
+  "파일": "q110202150_M-25SB_20261209.xml.gz",
+  "sha256": "22737f119f6ad57fb5a84c7565e410443afaae27b2f97a7baa5e6a06b0d83850",
+  "건수": {
+   "findMixCode": 4,
+   "findMixInfo": 54,
+   "findMixInfoRow": 18
+  },
+  "조회시각": "2026-12-09T10:14:41",
+  "조건": {
+   "v_strMtrlQltCd": "M-25SB"
+  }
+ },
+ {
+  "재질": "M-24B",
+  "파일": "q110202150_M-24B_20261209.xml.gz",
+  "sha256": "583c4bec9f9f4d88925f54248ab0221c64e4bf6662d6d39d79a6966d1f25f75b",
+  "건수": {
+   "findMixCode": 11,
+   "findMixInfo": 117,
+   "findMixInfoRow": 26
+  },
+  "조회시각": "2026-12-09T10:14:41",
+  "조건": {
+   "v_strMtrlQltCd": "M-24B"
+  }
+ },
+ {
+  "재질": "M-27SB",
+  "파일": "q110202150_M-27SB_20261209.xml.gz",
+  "sha256": "80e77c3ddece864f44e869b55b81aab00b2ed6c7f58fc08157eb1e47d51eaf09",
+  "건수": {
+   "findMixCode": 4,
+   "findMixInfo": 59,
+   "findMixInfoRow": 19
+  },
+  "조회시각": "2026-12-09T10:14:41",
+  "조건": {
+   "v_strMtrlQltCd": "M-27SB"
+  }
+ },
+ {
+  "재질": "M-25",
+  "파일": "q110202150_M-25_20261209.xml.gz",
+  "sha256": "eca5f94db1e367aaa0d552d7c97aa0b8a344ab7b252016bc298f2e3fd61c8f26",
+  "건수": {
+   "findMixCode": 32,
+   "findMixInfo": 424,
+   "findMixInfoRow": 37
+  },
+  "조회시각": "2026-12-09T10:14:41",
+  "조건": {
+   "v_strMtrlQltCd": "M-25"
+  }
+ },
+ {
+  "재질": "MY-G9N",
+  "파일": "q110202150_MY-G9N_20261209.xml.gz",
+  "sha256": "e3b7f7a985921fb5827fcab3f7698ee22bfccee597010a81a0b2c68f59829241",
+  "건수": {
+   "findMixCode": 1,
+   "findMixInfo": 14,
+   "findMixInfoRow": 14
+  },
+  "조회시각": "2026-12-09T10:14:41",
+  "조건": {
+   "v_strMtrlQltCd": "MY-G9N"
+  }
+ },
+ {
+  "재질": "M-25BL",
+  "파일": "q110202150_M-25BL_20261209.xml.gz",
+  "sha256": "2560ddf0fc4946d6c8755445e6cb7274fc8477c6d659e1df17aefa1d4318f00a",
+  "건수": {
+   "findMixCode": 5,
+   "findMixInfo": 63,
+   "findMixInfoRow": 14
+  },
+  "조회시각": "2026-12-09T10:14:42",
+  "조건": {
+   "v_strMtrlQltCd": "M-25BL"
+  }
+ },
+ {
+  "재질": "M-26GL",
+  "파일": "q110202150_M-26GL_20261209.xml.gz",
+  "sha256": "d0fd070c69139c79ce97c2a9d6de6886d6d1821d441b6a1f101e5c7ab97a7cf7",
+  "건수": {
+   "findMixCode": 5,
+   "findMixInfo": 65,
+   "findMixInfoRow": 15
+  },
+  "조회시각": "2026-12-09T10:14:42",
+  "조건": {
+   "v_strMtrlQltCd": "M-26GL"
+  }
+ },
+ {
+  "재질": "M-25P",
+  "파일": "q110202150_M-25P_20261209.xml.gz",
+  "sha256": "0506e5ae71f955eb078c807cbb558a62542036911a2479a41cb0825d84f561bc",
+  "건수": {
+   "findMixCode": 45,
+   "findMixInfo": 655,
+   "findMixInfoRow": 46
+  },
+  "조회시각": "2026-12-09T10:14:42",
+  "조건": {
+   "v_strMtrlQltCd": "M-25P"
+  }
+ },
+ {
+  "재질": "MN-S1",
+  "파일": "q110202150_MN-S1_20261209.xml.gz",
+  "sha256": "978305e97c6f77f48f8076aed3c9e952b3c7383fd35740cf07c372aca386c8c7",
+  "건수": {
+   "findMixCode": 11,
+   "findMixInfo": 100,
+   "findMixInfoRow": 26
+  },
+  "조회시각": "2026-12-09T10:14:42",
+  "조건": {
+   "v_strMtrlQltCd": "MN-S1"
+  }
+ },
+ {
+  "재질": "DBH-4-2L",
+  "파일": "q110202150_DBH-4-2L_20261209.xml.gz",
+  "sha256": "ef12be6e615294ac7da39651d849820091ffc7e3b6da3bb0067f6f83f1b3b5fd",
+  "건수": {
+   "findMixCode": 18,
+   "findMixInfo": 155,
+   "findMixInfoRow": 23
+  },
+  "조회시각": "2026-12-09T10:14:42",
+  "조건": {
+   "v_strMtrlQltCd": "DBH-4-2L"
+  }
+ },
+ {
+  "재질": "MY-G6LD",
+  "파일": "q110202150_MY-G6LD_20261209.xml.gz",
+  "sha256": "352b594abca7209793f07cfed9020632cb89cda5d8e7787908ac80eeee6f24e8",
+  "건수": {
+   "findMixCode": 2,
+   "findMixInfo": 23,
+   "findMixInfoRow": 13
+  },
+  "조회시각": "2026-12-09T10:14:42",
+  "조건": {
+   "v_strMtrlQltCd": "MY-G6LD"
+  }
+ },
+ {
+  "재질": "MY-H39",
+  "파일": "q110202150_MY-H39_20261209.xml.gz",
+  "sha256": "5d262372fe2dc92534ec4cabacf06fdf9175922473872d28134b94c8249dc8ca",
+  "건수": {
+   "findMixCode": 12,
+   "findMixInfo": 140,
+   "findMixInfoRow": 30
+  },
+  "조회시각": "2026-12-09T10:14:42",
+  "조건": {
+   "v_strMtrlQltCd": "MY-H39"
+  }
+ },
+ {
+  "재질": "MAC-7",
+  "파일": "q110202150_MAC-7_20261209.xml.gz",
+  "sha256": "0ed4e5485485a9ec885a7c0dc83627f310fc57904936957da618dc1b26ddc035",
+  "건수": {
+   "findMixCode": 1,
+   "findMixInfo": 13,
+   "findMixInfoRow": 13
+  },
+  "조회시각": "2026-12-09T10:14:42",
+  "조건": {
+   "v_strMtrlQltCd": "MAC-7"
+  }
+ },
+ {
+  "재질": "M-26S",
+  "파일": "q110202150_M-26S_20261209.xml.gz",
+  "sha256": "38b94cd05646a8427638c0fab6945949ac047ae6512da19a0efe5b7ba12918b4",
+  "건수": {
+   "findMixCode": 30,
+   "findMixInfo": 413,
+   "findMixInfoRow": 40
+  },
+  "조회시각": "2026-12-09T10:14:42",
+  "조건": {
+   "v_strMtrlQltCd": "M-26S"
+  }
+ },
+ {
+  "재질": "MY-H56",
+  "파일": "q110202150_MY-H56_20261209.xml.gz",
+  "sha256": "9e5bce6860e75d627f4162eebaebb930ce0095720a2d853abd2dade98d47ba56",
+  "건수": {
+   "findMixCode": 3,
+   "findMixInfo": 37,
+   "findMixInfoRow": 15
+  },
+  "조회시각": "2026-12-09T10:14:43",
+  "조건": {
+   "v_strMtrlQltCd": "MY-H56"
+  }
+ }
+]

@@ -1,0 +1,483 @@
+{
+ "화면": "molding_inspect",
+ "원본키": "group3",
+ "스키마": "group3",
+ "DB": "data/qm_molding_inspect.db",
+ "표": "rows.data_json",
+ "수집열쇠": [
+  "RQST_NO",
+  "INSPT_SEQ"
+ ],
+ "정렬": [
+  "RQST_NO",
+  "INSPT_SEQ"
+ ],
+ "범위_가1": "의뢰일시 2023-07-01 ~ 엑셀 끝(2026-11-24) — 그 뒤 새 줄은 넣음",
+ "비고": "DB 는 불소성만 수집 — 엑셀의 소성(B5) · 제품구분 빈 TEST 4,676줄은 DB 에 없음(분석 대상 밖)",
+ "엑셀_SEQ_No": "행 번호 — DB 에 없음. 정렬 순서로 1부터 매김",
+ "열": {
+  "의뢰번호": {
+   "db": "RQST_NO",
+   "꼴": "글자"
+  },
+  "제품검사 의뢰번호": {
+   "db": "R6P_RQST_NO",
+   "꼴": "글자"
+  },
+  "자재코드": {
+   "db": "MTRL_CD",
+   "꼴": "글자"
+  },
+  "의뢰일시": {
+   "db": "RQST_DT",
+   "꼴": "날짜글자"
+  },
+  "성형기": {
+   "db": "PRES_MCH_TP",
+   "꼴": "글자"
+  },
+  "생산 LotNo.": {
+   "db": "WKLY_PLAN_LOT_NO",
+   "꼴": "글자"
+  },
+  "배합 코드": {
+   "db": "MIX_CD",
+   "꼴": "글자"
+  },
+  "차수": {
+   "db": "INSPT_SEQ",
+   "꼴": "정수글자"
+  },
+  "단중": {
+   "db": "R4P7N010_ACTL_RST_VAL",
+   "꼴": "수"
+  },
+  "소지부피": {
+   "db": "R4P7N020_ACTL_RST_VAL",
+   "꼴": "수"
+  },
+  "소지비중": {
+   "db": "R4P7N030_ACTL_RST_VAL",
+   "꼴": "수"
+  },
+  "온도(℃)": {
+   "db": "R4P7N040_ACTL_RST_VAL",
+   "꼴": "수"
+  },
+  "혼련물 온도(℃)": {
+   "db": "R4P7N045_ACTL_RST_VAL",
+   "꼴": "수"
+  },
+  "습도(%)": {
+   "db": "R4P7N050_ACTL_RST_VAL",
+   "꼴": "수"
+  },
+  "검사유형": {
+   "db": "INSPT_PTRN_CD_NM",
+   "꼴": "글자"
+  },
+  "평가": {
+   "db": "VLTN_CD",
+   "꼴": "글자"
+  },
+  "제품구분": {
+   "db": "PROD_GR_NM",
+   "꼴": "글자"
+  },
+  "채취일시": {
+   "db": "SMPLNG_DT",
+   "꼴": "날짜글자"
+  },
+  "검사일시": {
+   "db": "INSPT_DT",
+   "꼴": "날짜글자"
+  },
+  "의뢰자": {
+   "db": "RQST_PRSN",
+   "꼴": "글자"
+  },
+  "검사자": {
+   "db": "INSPT_PRSN",
+   "꼴": "글자"
+  },
+  "500FP__저압": {
+   "db": "PRES010_HIT_CNT_L_PRE",
+   "꼴": "수"
+  },
+  "500FP__고압": {
+   "db": "PRES010_HIT_CNT_U_PRE",
+   "꼴": "수"
+  },
+  "500FP__배토 숙성 시간": {
+   "db": "PRES010_MOLD_HOUR",
+   "꼴": "수"
+  },
+  "1601 OP, 1602 OP, 2500 VOP, 3200 VOP__압력1": {
+   "db": "PRES030_PRSR_1",
+   "꼴": "수"
+  },
+  "1601 OP, 1602 OP, 2500 VOP, 3200 VOP__압력2": {
+   "db": "PRES030_PRSR_2",
+   "꼴": "수"
+  },
+  "1601 OP, 1602 OP, 2500 VOP, 3200 VOP__압력3": {
+   "db": "PRES030_PRSR_3",
+   "꼴": "수"
+  },
+  "1601 OP, 1602 OP, 2500 VOP, 3200 VOP__압력4": {
+   "db": "PRES030_PRSR_4",
+   "꼴": "수"
+  },
+  "1601 OP, 1602 OP, 2500 VOP, 3200 VOP__압력5": {
+   "db": "PRES030_PRSR_5",
+   "꼴": "수"
+  },
+  "1601 OP, 1602 OP, 2500 VOP, 3200 VOP__압력6": {
+   "db": "PRES030_PRSR_6",
+   "꼴": "수"
+  },
+  "1601 OP, 1602 OP, 2500 VOP, 3200 VOP__고압": {
+   "db": "PRES030_PRSR_U_PRE",
+   "꼴": "수"
+  },
+  "1601 OP, 1602 OP, 2500 VOP, 3200 VOP__진공도": {
+   "db": "PRES030_VCM",
+   "꼴": "수"
+  },
+  "1601 OP, 1602 OP, 2500 VOP, 3200 VOP__출력": {
+   "db": "PRES030_OTPT",
+   "꼴": "수"
+  },
+  "1601 OP, 1602 OP, 2500 VOP, 3200 VOP__배토 숙성 시간": {
+   "db": "PRES030_MOLD_HOUR",
+   "꼴": "수"
+  },
+  "1001VFP,1002VFP,1502VFP__가압횟수__Max": {
+   "db": "PRES040_PRE_CNT_MAX",
+   "꼴": "수"
+  },
+  "1001VFP,1002VFP,1502VFP__Min": {
+   "db": "PRES040_PRE_CNT_MIN",
+   "꼴": "수"
+  },
+  "1001VFP,1002VFP,1502VFP__저압": {
+   "db": "PRES040_L_PRE",
+   "꼴": "수"
+  },
+  "1001VFP,1002VFP,1502VFP__진공도 (CmHg)": {
+   "db": "PRES040_VCM",
+   "꼴": "수"
+  },
+  "1001VFP,1002VFP,1502VFP__출력": {
+   "db": "PRES040_OTPT",
+   "꼴": "수"
+  },
+  "1001VFP,1002VFP,1502VFP__배토 숙성 시간": {
+   "db": "PRES040_MOLD_HOUR",
+   "꼴": "수"
+  },
+  "비고": {
+   "db": "RMRK",
+   "꼴": "글자"
+  },
+  "상하 구분": {
+   "db": "UPR_LOW_TP",
+   "꼴": "글자",
+   "값바꿈": {
+    "Z": "무",
+    "U": "상",
+    "D": "하"
+   },
+   "비고": "서버는 코드(Z · U · D), 엑셀은 이름 — 대조 138,082줄 전부 이 대응"
+  }
+ },
+ "엑셀에서_늘_빈칸(DB 짝 없음 · 빈칸으로 둠)": [
+  "1201 OP, 1202 OP, 1504 OP__가압회수__Step1",
+  "1201 OP, 1202 OP, 1504 OP__Step2",
+  "1201 OP, 1202 OP, 1504 OP__Step3",
+  "1201 OP, 1202 OP, 1504 OP__Step4",
+  "1201 OP, 1202 OP, 1504 OP__압력(bar)__Step1",
+  "1201 OP, 1202 OP, 1504 OP__Step2__2",
+  "1201 OP, 1202 OP, 1504 OP__Step3__2",
+  "1201 OP, 1202 OP, 1504 OP__Step4__2",
+  "1201 OP, 1202 OP, 1504 OP__배토 숙성 시간",
+  "1001VFP,1002VFP,1502VFP__Stroke(횟수)__저",
+  "1001VFP,1002VFP,1502VFP__고",
+  "1001VFP,1002VFP,1502VFP__Screw 초기하강 시간(초)",
+  "1001VFP,1002VFP,1502VFP__Stroke(강도)__저",
+  "1001VFP,1002VFP,1502VFP__고__2"
+ ],
+ "짝_못찾음(확인필요)": [],
+ "엑셀에_없는_서버열(넣지 않음 · 기록만)": [
+  "PLNT",
+  "INSPT_OP_CD",
+  "MTRL_QLT_CD",
+  "PROD_GR",
+  "PRES_MCH_TP_CD",
+  "INSPT_PTRN_CD",
+  "UPR_LOW_TP",
+  "R4P7N060_ACTL_RST_VAL",
+  "R4P7N010_ALOW_LOW_LMT",
+  "R4P7N010_ALOW_UPR_LMT",
+  "R4P7N020_ALOW_LOW_LMT",
+  "R4P7N020_ALOW_UPR_LMT",
+  "R4P7N030_ALOW_LOW_LMT",
+  "R4P7N030_ALOW_UPR_LMT",
+  "R4P7N040_ALOW_LOW_LMT",
+  "R4P7N040_ALOW_UPR_LMT",
+  "R4P7N045_ALOW_LOW_LMT",
+  "R4P7N045_ALOW_UPR_LMT",
+  "R4P7N050_ALOW_LOW_LMT",
+  "R4P7N050_ALOW_UPR_LMT",
+  "VLTN_CD_CD",
+  "PRES020_PRES_CNT_L_PRE",
+  "PRES020_PRES_CNT_C_PRE",
+  "PRES020_PRES_CNT_U_PRE",
+  "PRES020_PRES_CNT_4_PRE",
+  "PRES020_PRSR_L_PRE",
+  "PRES020_PRSR_C_PRE",
+  "PRES020_PRSR_U_PRE",
+  "PRES020_PRSR_4_PRE",
+  "PRES020_MOLD_HOUR",
+  "PRES040_STRK_CNT_LOW",
+  "PRES040_STRK_CNT_HG",
+  "PRES040_STRK_STRGT_LOW",
+  "PRES040_STRK_STRGT_HG",
+  "PRES040_SCRW_INTL_DWN_HOUR",
+  "JDG"
+ ],
+ "근거": "outputs/_b1/map_molding_inspect.json — 엑셀 · DB 1:1 짝 138,082줄 중 표본 20,000줄 칸별 대조",
+ "머리글": [
+  "No",
+  "의뢰번호",
+  "제품검사 의뢰번호",
+  "자재코드",
+  "의뢰일시",
+  "성형기",
+  "생산 LotNo.",
+  "상하 구분",
+  "배합 코드",
+  "차수",
+  "단중",
+  "소지부피",
+  "소지비중",
+  "온도(℃)",
+  "혼련물 온도(℃)",
+  "습도(%)",
+  "검사유형",
+  "평가",
+  "제품구분",
+  "채취일시",
+  "검사일시",
+  "의뢰자",
+  "검사자",
+  "500FP__저압",
+  "500FP__고압",
+  "500FP__배토 숙성 시간",
+  "1201 OP, 1202 OP, 1504 OP__가압회수__Step1",
+  "1201 OP, 1202 OP, 1504 OP__Step2",
+  "1201 OP, 1202 OP, 1504 OP__Step3",
+  "1201 OP, 1202 OP, 1504 OP__Step4",
+  "1201 OP, 1202 OP, 1504 OP__압력(bar)__Step1",
+  "1201 OP, 1202 OP, 1504 OP__Step2__2",
+  "1201 OP, 1202 OP, 1504 OP__Step3__2",
+  "1201 OP, 1202 OP, 1504 OP__Step4__2",
+  "1201 OP, 1202 OP, 1504 OP__배토 숙성 시간",
+  "1601 OP, 1602 OP, 2500 VOP, 3200 VOP__압력1",
+  "1601 OP, 1602 OP, 2500 VOP, 3200 VOP__압력2",
+  "1601 OP, 1602 OP, 2500 VOP, 3200 VOP__압력3",
+  "1601 OP, 1602 OP, 2500 VOP, 3200 VOP__압력4",
+  "1601 OP, 1602 OP, 2500 VOP, 3200 VOP__압력5",
+  "1601 OP, 1602 OP, 2500 VOP, 3200 VOP__압력6",
+  "1601 OP, 1602 OP, 2500 VOP, 3200 VOP__고압",
+  "1601 OP, 1602 OP, 2500 VOP, 3200 VOP__진공도",
+  "1601 OP, 1602 OP, 2500 VOP, 3200 VOP__출력",
+  "1601 OP, 1602 OP, 2500 VOP, 3200 VOP__배토 숙성 시간",
+  "1001VFP,1002VFP,1502VFP__가압횟수__Max",
+  "1001VFP,1002VFP,1502VFP__Min",
+  "1001VFP,1002VFP,1502VFP__저압",
+  "1001VFP,1002VFP,1502VFP__Stroke(횟수)__저",
+  "1001VFP,1002VFP,1502VFP__고",
+  "1001VFP,1002VFP,1502VFP__Screw 초기하강 시간(초)",
+  "1001VFP,1002VFP,1502VFP__Stroke(강도)__저",
+  "1001VFP,1002VFP,1502VFP__고__2",
+  "1001VFP,1002VFP,1502VFP__진공도 (CmHg)",
+  "1001VFP,1002VFP,1502VFP__출력",
+  "1001VFP,1002VFP,1502VFP__배토 숙성 시간",
+  "비고"
+ ],
+ "머리글_원본행": [
+  [
+   "No",
+   "의뢰번호",
+   "제품검사\n의뢰번호",
+   "자재코드",
+   "의뢰일시",
+   "성형기",
+   "생산 LotNo.",
+   "상하\n구분",
+   "배합\n코드",
+   "차수",
+   "단중",
+   "소지부피",
+   "소지비중",
+   "온도(℃)",
+   "혼련물\n온도(℃)",
+   "습도(%)",
+   "검사유형",
+   "평가",
+   "제품구분",
+   "채취일시",
+   "검사일시",
+   "의뢰자",
+   "검사자",
+   "500FP",
+   null,
+   null,
+   "1201 OP,  1202 OP,  1504 OP",
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   "1601 OP,  1602 OP,  2500 VOP,  3200 VOP",
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   "1001VFP,1002VFP,1502VFP",
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   "비고"
+  ],
+  [
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   "저압",
+   "고압",
+   "배토\n숙성\n시간",
+   "가압회수",
+   null,
+   null,
+   null,
+   "압력(bar)",
+   null,
+   null,
+   null,
+   "배토\n숙성\n시간",
+   "압력1",
+   "압력2",
+   "압력3",
+   "압력4",
+   "압력5",
+   "압력6",
+   "고압",
+   "진공도",
+   "출력",
+   "배토\n숙성\n시간",
+   "가압횟수",
+   null,
+   "저압",
+   "Stroke(횟수)",
+   null,
+   "Screw\n초기하강\n시간(초)",
+   "Stroke(강도)",
+   null,
+   "진공도\n(CmHg)",
+   "출력",
+   "배토\n숙성\n시간"
+  ],
+  [
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   "Step1",
+   "Step2",
+   "Step3",
+   "Step4",
+   "Step1",
+   "Step2",
+   "Step3",
+   "Step4",
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   "Max",
+   "Min",
+   null,
+   "저",
+   "고",
+   null,
+   "저",
+   "고"
+  ]
+ ]
+}

@@ -9,7 +9,7 @@ F-25FR 데이터 작업을 시작할 때 [HANDOFF.md](HANDOFF.md)를 읽고 현�
 - 분석(통계) 대상은 `config.products` 다. 2026-11-25 사용자 결정으로 **전 재질**로 넓히며(1단계에서 코드 규칙 확인 후 추가), `MY-H53R` 도 통계에 포함한다. 예측 모델·조기 경보 학습 대상은 `config.model_products = [M-25FR, MY-H53]` 로 고정한다 — 넓히려면 따로 승인을 받는다. 대시보드 기본값은 M-25FR · B7.
 - 커밋되지 않은 DRM 원본은 해제하지 않고 Excel 읽기 전용으로 셀 값을 뽑아 `outputs/_drm_extract/*.json` 에 두고 읽는다(`analysis_pipeline/drm_extract.ps1`). 내용 동일성은 셀 값 해시로 본다.
 - 회사 데이터를 외부 API·클라우드·제3자 서비스로 전송하지 않는다.
-- 원본 해시가 [SOURCE_HASHES.sha256](SOURCE_HASHES.sha256)와 다르면 분석을 중단하고 사용자에게 알린다.
+- 원본 확인(2026-12-08 사용자 결정으로 바꿈): 직접 조회 DB 원본(`config.db_sources`)은 수집 원본 응답(`raw/qm/<화면>/*.xml.gz`)이 DB 조회 기록(`fetch_log.sha256`)과 다르거나 없으면 분석을 중단하고 사용자에게 알린다(`run_pipeline` 의 `db-source-check`). 아직 파일로 읽는 원본(날씨 CSV · `reference`)은 해시가 [SOURCE_HASHES.sha256](SOURCE_HASHES.sha256)와 다르면 중단하고 알린다.
 
 ## Git 사용 규칙
 

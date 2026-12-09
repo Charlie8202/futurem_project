@@ -186,14 +186,19 @@ def mes_specs_by_lot(cfg):
     project = Path(cfg["project_dir"])
     acc = defaultdict(Counter)
     count = Counter()
+    from analysis_pipeline.core import db_source as core_db
     for fp in core_config.source_files(cfg, "knead_psd"):
-        if "_All_" not in fp.name:
-            continue
-        ext = project / "outputs" / "_drm_extract" / (fp.name + ".json")
-        if not ext.exists():
-            count["추출본없음"] += 1
-            continue
-        for mat, _req, _eq, _rnd, lot, _day, point, lo, hi, _v, _f in core_psd_all.spec_rows(core_dx.load_extract(ext)["rows"], fp.name):
+        if isinstance(fp, core_db.DbSource):          # B2 — 직접 조회 DB 의 규격 칸(R3P5N…_LOW/_UPR)
+            spec_iter = core_db.psd_spec_rows(fp)
+        else:
+            if "_All_" not in fp.name:
+                continue
+            ext = project / "outputs" / "_drm_extract" / (fp.name + ".json")
+            if not ext.exists():
+                count["추출본없음"] += 1
+                continue
+            spec_iter = core_psd_all.spec_rows(core_dx.load_extract(ext)["rows"], fp.name)
+        for mat, _req, _eq, _rnd, lot, _day, point, lo, hi, _v, _f in spec_iter:
             product = core_products.product_of_psd(cfg, mat)
             if not product or not LOT_PATTERN.fullmatch(lot):
                 count["로트없음_또는_재질미상"] += 1

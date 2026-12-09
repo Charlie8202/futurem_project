@@ -1,6 +1,6 @@
 # 현재 코드 상태
 
-기준 시점: 2026-10-28 (조건 관리범위 감시 화면 + 지표별 유효 노브 선별)
+기준 시점: 2026-12-09 (B2 — 원본을 직접 조회 DB 에서 · 최신은 아래 B2 절)
 
 > 실행: `PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe run_pipeline.py --config analysis_pipeline/config.json`
 > (2026-10-27 재기준선 이후 `--allow-source-change` 불필요 — 원본 27개 해시 일치)
@@ -284,7 +284,19 @@
 - `retry_skipped_by_material.py` — 건너뛴 날을 재질별(`<재질>*`)로 다시 조회
 - 검증: 2023~2026 34,384행 5기준 통과(LOG 74). **파이프라인 · Dataset 은 아직 이 DB 를 읽지 않는다**(S3 승인 전)
 
-## S3 — 제품검사 입력을 품질관리 DB 로 (2026-12-07, LOG 75) — 이 절이 최신
+## B2 — 원본을 엑셀 대신 직접 조회 DB 에서 (2026-12-08 ~ 09, LOG 79) — 이 절이 최신
+
+- 현재 run `outputs/run_20261209_132533` — **42단계: 39 PASS + 3 SKIP**(g2-fill-ratio-check SKIP 추가 — DB 에 엑셀의 충진비율 열 없음) · Dataset **6,706 × 257**(+ 분석제외_사유) · 통계제외 18
+- 실행: `.venv/Scripts/python.exe -X utf8 run_pipeline.py --config analysis_pipeline/config.json` — `--no-current` 를 붙이면 current.txt 를 안 바꾼다(대조 run)
+- `core/db_source.py`(새) DB → 엑셀 로더와 같은 `Table` · 대응표 `schemas/db_map/<화면>.json` 6개 · 범위 (가-1) `SCOPES` · 꼴 `convert` · 1c 배치 = (설비 · 혼련시작) · G1 = 1c B7 배치 머리행 · `material_usage_binder` = 바인더 판정용 1c 전체 · `psd_spec_rows`
+- `core/db_raw.py`(새) 검증용 독립 읽기 `open_rows`(검증 9곳이 씀) · `core/config.source_files` → `cfg.db_sources` 면 `DbSource` · `core/sources.load_source` → DB 면 `build_table`
+- `core/mix_binder.py`(새) 품질관리 재질별배합이력(q110202150) 원본 응답 `raw/qm/mix_history/` → 배합 → 바인더유형 표 · 시험 제조 · 그 밖 바인더 = 통계제외 · 별칭 96→9 는 M-25FR 만
+- `run_pipeline.py` `db-source-check`(DB 6개 + 배합이력 원본 응답 해시) · 원본 해시는 파일로 읽는 원본만(DB 로 바뀜 16 · 읽지 않음 2 = 기록만) · 엑셀 겹침 단계 4개 건너뜀
+- `material_usage_pipeline` 바인더 혼재 로트 목록 `binder_mixed` · 보기 `python -X utf8 -m analysis_pipeline.tools.binder_mixed_list [--product … --dataset-only --csv …]`
+- config: products **47**(DBH-4-2L 소성 제품 — 뺌) · `db_sources` · `db_raw_dirs` · `mix_binder` · `retired_source_patterns` · `sources.binder_type` 뺌
+- 아직 엑셀/CSV: 날씨 CSV(C2 에서 API) · G4 는 S3 길(DB → All 양식) · reference(회귀 대조용)
+
+## S3 — 제품검사 입력을 품질관리 DB 로 (2026-12-07, LOG 75)
 
 - 현재 run `outputs/run_20261207_165721` — **41단계: 39 PASS + 2 SKIP** · Dataset **7,104 × 256**
 - `core/qm_g4.py` DB → 검사 All 53열 + 추가 3칸 · `core/g4_all.py` 추가 칸 · 53열 머리글 확인 · `run_pipeline.py` DB 복사 · 원본 응답 대조 · `--resume-group2-verify`

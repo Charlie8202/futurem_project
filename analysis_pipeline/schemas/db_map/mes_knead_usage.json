@@ -1,0 +1,443 @@
+{
+ "화면": "mes_knead_usage",
+ "원본키": "material_usage",
+ "스키마": "material_usage",
+ "DB": "data/qm_mes_knead_usage.db",
+ "표": "rows.data_json",
+ "수집열쇠": [
+  "EQP_CD",
+  "MTRL_NO",
+  "LVL2_RCV_STRT_DT",
+  "WK_DT",
+  "USE_MTRL_CD",
+  "USE_MTRL_WGT",
+  "…(수집 열쇠)"
+ ],
+ "정렬": [
+  "EQP_CD",
+  "LVL2_RCV_STRT_DT",
+  "MTRL_NO",
+  "ROW_NUM"
+ ],
+ "범위_가1": "M-25FR B7 #1~#4 2023-08-01 ~ · 전 재질 B6 · B7 7대 2026-01-01 ~",
+ "비고": "배치 규칙 (가) — 배치 = (설비 · LVL2_RCV_STRT_DT) — 12-09 (가′), Pallet 둘에 걸친 121배치를 한 배치로, 공통값 한 번, 「사용자재 중량」 = ACTL_RST_QTY_WGT(대조 1순위 ACTL_RST_QTY 와 값이 같음 — 사용자 결정으로 WGT), 「수량」 · 「총중량」 = ACTL_RST_QTY_TOT · 혼련시작 빈 79줄 제외 · 서버에서 사라진 5 Pallet 기록만",
+ "엑셀_SEQ_No": "행 번호 — DB 에 없음. 정렬 순서로 1부터 매김",
+ "열": {
+  "공정": {
+   "db": "MKG_OP_NM",
+   "꼴": "글자"
+  },
+  "자재코드": {
+   "db": "PRDN_MTRL_CD",
+   "꼴": "글자"
+  },
+  "재질": {
+   "db": "MTRL_QLT",
+   "꼴": "글자"
+  },
+  "수량": {
+   "db": "ACTL_RST_QTY_TOT",
+   "꼴": "수"
+  },
+  "단중": {
+   "db": "NET_WGT",
+   "꼴": "수"
+  },
+  "총중량": {
+   "db": "ACTL_RST_QTY_TOT",
+   "꼴": "수"
+  },
+  "근무조": {
+   "db": "SFT_TEAM",
+   "꼴": "글자"
+  },
+  "혼련시작시각": {
+   "db": "LVL2_RCV_STRT_DT",
+   "꼴": "날짜글자"
+  },
+  "배출시각": {
+   "db": "LVL2_RCV_CMPLT_DT",
+   "꼴": "날짜글자"
+  },
+  "작업일자": {
+   "db": "WK_DT",
+   "꼴": "날짜글자"
+  },
+  "작업자": {
+   "db": "WK_PRSN",
+   "꼴": "글자"
+  },
+  "설비명": {
+   "db": "EQP_NM",
+   "꼴": "글자"
+  },
+  "바인더온도__1": {
+   "db": "LVL2_RCV_LIQUID_TEMP_1",
+   "꼴": "수"
+  },
+  "바인더온도__2": {
+   "db": "LVL2_RCV_LIQUID_TEMP_2",
+   "꼴": "수"
+  },
+  "배토온도__1": {
+   "db": "LVL2_RCV_MIXER_TEMP_1",
+   "꼴": "수"
+  },
+  "배토온도__2": {
+   "db": "LVL2_RCV_MIXER_TEMP_2",
+   "꼴": "수"
+  },
+  "배토온도__3": {
+   "db": "LVL2_RCV_MIXER_TEMP_3",
+   "꼴": "수"
+  },
+  "낙차값": {
+   "db": "LVL2_RCV_TOLER_VAL",
+   "꼴": "수"
+  },
+  "드리블값": {
+   "db": "LVL2_RCV_DRIBBLE_VAL",
+   "꼴": "수"
+  },
+  "저장위치명": {
+   "db": "STR_WRHS_NM",
+   "꼴": "글자"
+  },
+  "보관위치명": {
+   "db": "CUSTDY_LOC_NM",
+   "꼴": "글자"
+  },
+  "ERP자재": {
+   "db": "PRDN_ERP_MTRL_CD",
+   "꼴": "글자"
+  },
+  "생산 버젼": {
+   "db": "PRDN_VRSN_CD",
+   "꼴": "글자"
+  },
+  "Scrap 수량": {
+   "db": "SCRP_QTY",
+   "꼴": "수"
+  },
+  "사용재자코드": {
+   "db": "USE_MTRL_CD",
+   "꼴": "글자"
+  },
+  "평량세팅 수량": {
+   "db": "ESBTM_QTY",
+   "꼴": "수"
+  },
+  "사용자재 수량": {
+   "db": "ACTL_RST_QTY",
+   "꼴": "수"
+  },
+  "사용자재 중량": {
+   "db": "ACTL_RST_QTY_WGT",
+   "꼴": "수"
+  },
+  "원료투입(초)__소요시간": {
+   "db": "RAW_REQ_HOUR",
+   "꼴": "수"
+  },
+  "원료투입(초)__혼련시간": {
+   "db": "RAW_MIXER_HOUR",
+   "꼴": "수"
+  },
+  "액상투입(초)__소요시간": {
+   "db": "LIQUID_REQ_HOUR",
+   "꼴": "수"
+  },
+  "액상투입(초)__혼련시간": {
+   "db": "LIQUID_MIXER_HOUR",
+   "꼴": "수"
+  },
+  "미분투입(초)__소요시간": {
+   "db": "DUST_REQ_HOUR",
+   "꼴": "수"
+  },
+  "미분투입(초)__혼련시간": {
+   "db": "DUST_MIXER_HOUR",
+   "꼴": "수"
+  },
+  "배출전 혼련시간 (초)": {
+   "db": "EXIT_MIXER_HOUR",
+   "꼴": "수"
+  },
+  "총 혼련시간 (초)": {
+   "db": "TOT_MIX_PROCESS_TIME",
+   "꼴": "수"
+  },
+  "혼련물 온도": {
+   "db": "MIXER_TEMP",
+   "꼴": "수"
+  },
+  "열풍로 온도": {
+   "db": "HOT_BLAST_TEMP",
+   "꼴": "수"
+  },
+  "Mixer모터 전류값": {
+   "db": "MIXER_MOTOR_CURRENT",
+   "꼴": "수"
+  },
+  "사용 저장위치": {
+   "db": "USE_STR_WRHS_CD",
+   "꼴": "글자"
+  },
+  "혼련 Pallet No": {
+   "db": "MTRL_NO",
+   "꼴": "글자"
+  },
+  "성형 Lot No": {
+   "db": "WKLY_PLAN_LOT_NO",
+   "꼴": "글자"
+  },
+  "PO No": {
+   "db": "PO_NO",
+   "꼴": "글자"
+  },
+  "Lot No": {
+   "db": "QM_LOT_NO",
+   "꼴": "글자"
+  },
+  "오더번호": {
+   "db": "ERP_ORDER_NO",
+   "꼴": "글자"
+  },
+  "오더유형": {
+   "db": "ORD_PTRN",
+   "꼴": "글자"
+  },
+  "ERP전송__구분": {
+   "db": "ERP_TRNSF_FG",
+   "꼴": "글자"
+  },
+  "ERP전송__일시": {
+   "db": "ERP_TRNSF_DT",
+   "꼴": "날짜글자"
+  },
+  "등록일시": {
+   "db": "CRTN_DT",
+   "꼴": "날짜글자"
+  }
+ },
+ "엑셀에서_늘_빈칸(DB 짝 없음 · 빈칸으로 둠)": [
+  "협력작업 방법구분"
+ ],
+ "짝_못찾음(확인필요)": [],
+ "엑셀에_없는_서버열(넣지 않음 · 기록만)": [
+  "PRDN_FAC_CD",
+  "MKG_OP_CD",
+  "ACTL_RST_QTY_TOT_WGT",
+  "PRDN_WGT",
+  "PLT_TP_CD",
+  "WK_INDT_NO",
+  "EQP_CD",
+  "STR_WRHS_CD",
+  "CUSTDY_LOC",
+  "CHRGNG_EQP_NO",
+  "LD_CMPLTN_DT",
+  "CHRGNG_CMPLTN_DT",
+  "EMIT_CMPLTN_DT",
+  "LD_NO",
+  "CAR_NO",
+  "PRDN_ERP_MTRL_CD",
+  "OUTSOR_WK_MTH_CD",
+  "USE_MTRL_QTY",
+  "USE_MTRL_WGT",
+  "ESBTM_QTY_TOT",
+  "ACTL_RST_QTY_WGT",
+  "SEL_PLC_CD",
+  "SEL_PLC_NM",
+  "NOR_SELECT",
+  "NOR_PROCESS",
+  "ABNOR_PROCESS",
+  "PTYPE_A",
+  "PTYPE_B",
+  "PTYPE_C",
+  "PTYPE_D",
+  "PTYPE_E",
+  "PTYPE_F",
+  "PTYPE_G",
+  "PTYPE_H",
+  "PTYPE_I",
+  "PTYPE_J",
+  "BAD_TOT",
+  "TEST_EA",
+  "BAD_EDG_DFT",
+  "BAD_CRCK",
+  "BAD_PROW",
+  "BAD_PROW_3",
+  "BAD_PROW_4",
+  "BAD_BDNG",
+  "BAD_SIZE",
+  "BAD_ADH",
+  "BAD_DROP",
+  "BAD_GRN_SIZE_SEGR",
+  "BAD_SEL_WAV",
+  "BAD_MTL_BAD",
+  "BAD_OTHR",
+  "ROW_NUM",
+  "USE_ERP_MTRL_CD"
+ ],
+ "근거": "outputs/_b1/map_mes_knead_usage.json — 엑셀 · DB 1:1 짝 34,543줄 중 표본 20,000줄 칸별 대조",
+ "머리글": [
+  "SEQ",
+  "공정",
+  "자재코드",
+  "재질",
+  "수량",
+  "단중",
+  "총중량",
+  "근무조",
+  "혼련시작시각",
+  "배출시각",
+  "작업일자",
+  "작업자",
+  "설비명",
+  "바인더온도__1",
+  "바인더온도__2",
+  "배토온도__1",
+  "배토온도__2",
+  "배토온도__3",
+  "낙차값",
+  "드리블값",
+  "저장위치명",
+  "보관위치명",
+  "ERP자재",
+  "생산 버젼",
+  "협력작업 방법구분",
+  "Scrap 수량",
+  "사용재자코드",
+  "평량세팅 수량",
+  "사용자재 수량",
+  "사용자재 중량",
+  "원료투입(초)__소요시간",
+  "원료투입(초)__혼련시간",
+  "액상투입(초)__소요시간",
+  "액상투입(초)__혼련시간",
+  "미분투입(초)__소요시간",
+  "미분투입(초)__혼련시간",
+  "배출전 혼련시간 (초)",
+  "총 혼련시간 (초)",
+  "혼련물 온도",
+  "열풍로 온도",
+  "Mixer모터 전류값",
+  "사용 저장위치",
+  "혼련 Pallet No",
+  "성형 Lot No",
+  "PO No",
+  "Lot No",
+  "오더번호",
+  "오더유형",
+  "ERP전송__구분",
+  "ERP전송__일시",
+  "등록일시"
+ ],
+ "머리글_원본행": [
+  [
+   "SEQ",
+   "공정",
+   "자재코드",
+   "재질",
+   "수량",
+   "단중",
+   "총중량",
+   "근무조",
+   "혼련시작시각",
+   "배출시각",
+   "작업일자",
+   "작업자",
+   "설비명",
+   "바인더온도",
+   null,
+   "배토온도",
+   null,
+   null,
+   "낙차값",
+   "드리블값",
+   "저장위치명",
+   "보관위치명",
+   "ERP자재",
+   "생산\n버젼",
+   "협력작업\n방법구분",
+   "Scrap\n수량",
+   "사용재자코드",
+   "평량세팅\n수량",
+   "사용자재\n수량",
+   "사용자재\n중량",
+   "원료투입(초)",
+   null,
+   "액상투입(초)",
+   null,
+   "미분투입(초)",
+   null,
+   "배출전\n혼련시간\n(초)",
+   "총\n혼련시간\n(초)",
+   "혼련물\n온도",
+   "열풍로\n온도",
+   "Mixer모터\n전류값",
+   "사용\n저장위치",
+   "혼련\nPallet No",
+   "성형\nLot No",
+   "PO No",
+   "Lot No",
+   "오더번호",
+   "오더유형",
+   "ERP전송",
+   null,
+   "등록일시"
+  ],
+  [
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   "1",
+   "2",
+   "1",
+   "2",
+   "3",
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   "소요시간",
+   "혼련시간",
+   "소요시간",
+   "혼련시간",
+   "소요시간",
+   "혼련시간",
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   null,
+   "구분",
+   "일시"
+  ]
+ ]
+}

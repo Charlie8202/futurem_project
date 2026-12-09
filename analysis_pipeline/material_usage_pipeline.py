@@ -139,10 +139,11 @@ def group_of(code: str) -> str:
     return ""
 
 
-def read_batches(cfg, log=print):
-    """원본 → 배치 리스트. 배치 머리행(총중량·혼련시작시각)으로 경계를 잡는다."""
+def read_batches(cfg, log=print, key="material_usage"):
+    """원본 → 배치 리스트. 배치 머리행(총중량·혼련시작시각)으로 경계를 잡는다.
+    key = "material_usage_binder" 면 바인더유형 판정 전용 범위(1c DB 전체, 사용자 결정 12-09 ①)."""
     schema = core_config.load_schema("material_usage")
-    tables = core_sources.load_source(core_config.source_files(cfg, "material_usage"), schema, log=log)
+    tables = core_sources.load_source(core_config.source_files(cfg, key), schema, log=log)
     batches = []
     skipped = Counter()
     for table in tables:
@@ -437,6 +438,31 @@ def binder_kind(codes) -> str:
     return "미상"
 
 
+def binder_mixed_lots(batches, binder_rows):
+    """바인더 혼재 로트 → 목록. 로트마다 혼련 배치(채택 · 병합 · 제외 전부)를 시각 순으로 보고 일액형 · 이액형 · 혼재 배치 수,
+    처음 · 마지막 혼련, 바인더가 바뀐 횟수, 설비를 센다. 반환 (머리글, 행)."""
+    mixed = {(r["로트번호"], r["제품"]) for r in binder_rows if r["바인더유형_실투입"] == "혼재"}
+    per = defaultdict(list)
+    for b in batches:
+        for lot in [x.strip() for x in str(b["lot"] or "").split(",") if x.strip()]:
+            if (lot, b["product"]) in mixed:
+                per[(lot, b["product"])].append(b)
+    heads = ["로트번호", "제품", "혼련배치수", "일액형배치", "이액형배치", "혼재배치", "바인더없는배치", "바인더전환횟수",
+             "처음혼련", "마지막혼련", "설비", "판정별배치"]
+    rows = []
+    for key in sorted(per):
+        bs = sorted(per[key], key=lambda b: b["knead_start"] or "")
+        kinds = [binder_kind({base_code(c) for c, _w, _q in b["materials"]}) for b in bs]
+        seq = [k for k in kinds if k != "미상"]
+        c = Counter(kinds)
+        rows.append([key[0], key[1], len(bs), c["일액형"], c["이액형"], c["혼재"], c["미상"],
+                     sum(1 for i in range(len(seq) - 1) if seq[i] != seq[i + 1]),
+                     bs[0]["knead_start"], bs[-1]["knead_start"],
+                     " | ".join(sorted({b["equipment"] for b in bs})),
+                     " · ".join(f"{k} {v}" for k, v in sorted(Counter(b.get("판정", "") for b in bs).items()))])
+    return heads, rows
+
+
 def binder_by_lot(batches, used):
     """성형 Lot → 바인더 실투입 판정. 배치 비율 분모는 채택 배치(사용 + 병합 후)."""
     # 성형 Lot 칸에 쉼표로 두 로트가 적힌 배치(예: 240311P0046,240311P0047)는 두 로트 모두에
@@ -596,8 +622,20 @@ def main():
                   for b in sorted(batches, key=lambda x: (x["file"], x["excel_row"]))]
 
     lot_headers = list(lot_rows[0].keys()) if lot_rows else []
-    binder_rows = binder_by_lot(batches, used)
+    # 바인더유형 실투입 판정은 1c 를 (가-1) 범위 밖까지 본다(2026-12-09 사용자 결정 ① — 모든 제품).
+    # 원료 비율 · 혼련 조건 등 다른 집계는 지금 범위 그대로. config.db_sources 에 material_usage_binder 가 있을 때만.
+    if "material_usage_binder" in (cfg.get("db_sources") or {}):
+        wide, _sk = read_batches(cfg, log=lambda m: None, key="material_usage_binder")
+        classify(wide)
+        wide_used = [b for b in wide if b["판정"] == "사용"] + merge_pairs(wide)
+        binder_rows = binder_by_lot(wide, wide_used)
+    else:
+        binder_rows = binder_by_lot(batches, used)
     binder_headers = list(binder_rows[0].keys()) if binder_rows else []
+    # 바인더 혼재 로트 목록(2026-12-09 사용자 요청 — 지시하면 로트 · 제품 · 혼련 배치 수를 보여 줄 수 있게).
+    # 한 로트 안에서 일액형 배치와 이액형 배치가 섞인 로트 · 배치 안에 두 바인더가 다 든 로트. 배합은 Dataset 이 붙인다.
+    mixed_src = wide if "material_usage_binder" in (cfg.get("db_sources") or {}) else batches
+    mixed_headers, mixed_rows = binder_mixed_lots(mixed_src, binder_rows)
     data = {
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "batch_headers": batch_headers,
@@ -606,6 +644,8 @@ def main():
         "lots": [[r[h] for h in lot_headers] for r in lot_rows],
         "binder_headers": binder_headers,
         "binder_lots": [[r[h] for h in binder_headers] for r in binder_rows],
+        "binder_mixed_headers": mixed_headers,
+        "binder_mixed": mixed_rows,
         "raw_lot_link_headers": ["성형Lot", "혼련Pallet", "자재코드", "원료LotNo",
                                  "입고채취일", "혼련시각", "시간차일"],
         "raw_lot_link": link_rows,

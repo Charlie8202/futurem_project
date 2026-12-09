@@ -63,6 +63,18 @@ def source_files(cfg: dict, key: str) -> list[Path]:
     목록을 쓰는 까닭(2026-11-25): 새 MES 다운로드(`*_All_*`)가 기존 이름 규칙에도 걸려
     승인 전에 섞여 읽히는 것을 막으려고 기존 원본은 파일 이름으로 못 박는다.
     """
+    # B2(2026-12-08 사용자 승인): config.db_sources 에 걸린 원본은 엑셀 대신 직접 조회 DB 를 읽는다(core/db_source.py).
+    # run_pipeline 이 DB 를 run 폴더로 복사하고 FUTUREM_DB_ROOT 로 그 자리를 넘긴다(수집과 겹치지 않게).
+    dbs = cfg.get("db_sources") or {}
+    if key in dbs:
+        import os
+        from analysis_pipeline.core import db_source
+        db = Path(dbs[key])
+        root = os.environ.get("FUTUREM_DB_ROOT")
+        db = Path(root) / db.name if root else Path(cfg["project_dir"]) / db
+        if not db.exists():
+            raise FileNotFoundError(f"config.db_sources.{key}: DB 가 없다 — {db}")
+        return [db_source.DbSource(key, db)]
     pattern = cfg["sources"].get(key)
     if not pattern:
         raise KeyError(f"config.sources.{key} 가 정의되지 않았습니다.")

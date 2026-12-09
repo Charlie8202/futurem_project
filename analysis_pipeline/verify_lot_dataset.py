@@ -27,6 +27,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from analysis_pipeline.core import config as core_config
+from analysis_pipeline.core import db_raw as core_db_raw
 from analysis_pipeline.core import products as core_products  # noqa: E402
 from analysis_pipeline.core import sources as core_sources  # noqa: E402
 
@@ -309,8 +310,7 @@ def read_material_cfmg(cfg):
     gm = {"TCFMG_5-3": "5-3", "TCFMG_3-1": "3-1", "TCFMG_1-": "1-", "TCFMG_M": "M"}
     lot_size = dd(list)  # (lot,size) -> [ {MgO,..} ]
     for fp in core_config.source_files(cfg, "material_cfmg"):
-        wb = openpyxl.load_workbook(fp, read_only=True, data_only=True)
-        for i, row in enumerate(wb.active.iter_rows(values_only=True)):
+        for i, row in enumerate(core_db_raw.open_rows(fp)):   # B2 — DB 원본이면 독립 읽기
             if i < 2:
                 continue
             lot, g = txt(row[2]), txt(row[3])
@@ -363,8 +363,7 @@ def read_dry_furnace(cfg):
     import openpyxl
     out = {}
     for fp in core_config.source_files(cfg, "dry_furnace"):
-        wb = openpyxl.load_workbook(fp, read_only=True, data_only=True)
-        for i, row in enumerate(wb.active.iter_rows(values_only=True)):
+        for i, row in enumerate(core_db_raw.open_rows(fp)):   # B2 — DB 원본이면 독립 읽기
             if i < 1:
                 continue
             d, t = str(row[1])[:10], str(row[3]).strip()
@@ -385,8 +384,7 @@ def read_dry_plants(cfg):
     import openpyxl
     plants = set()
     for fp in core_config.source_files(cfg, "dry_furnace"):
-        wb = openpyxl.load_workbook(fp, read_only=True, data_only=True)
-        for i, row in enumerate(wb.active.iter_rows(values_only=True)):
+        for i, row in enumerate(core_db_raw.open_rows(fp)):   # B2 — DB 원본이면 독립 읽기
             if i < 1 or len(row) < 3:
                 continue
             m = re.match(r"\s*(B\d)", str(row[2] or ""))
@@ -511,7 +509,7 @@ def _check_lot_specs(cfg, data, H):
     # 커밋본 G4 의 의뢰번호 → 로트도 모은다(열 위치 직접: 의뢰번호 1 · 생산 LotNo. 4).
     import openpyxl as _ox
     for p in core_config.source_files(cfg, "group4"):
-        if "_All_" in p.name:
+        if "_All_" in p.name or core_db_raw.is_db(p):
             continue
         wb = _ox.load_workbook(p, read_only=True, data_only=True)
         for r in wb.active.iter_rows(min_row=3, values_only=True):
@@ -520,11 +518,9 @@ def _check_lot_specs(cfg, data, H):
         wb.close()
     # G3 성형검사의 「제품검사 의뢰번호」(열 2) → 생산 LotNo.(열 6) — G4 집계 · 제품검사 산출물과 같은 출처
     for p in core_config.source_files(cfg, "group3"):
-        wb = _ox.load_workbook(p, read_only=True, data_only=True)
-        for r in wb.active.iter_rows(min_row=4, values_only=True):
+        for r in core_db_raw.open_rows(p, min_row=4):   # B2 — DB 원본이면 독립 읽기
             if r and len(r) > 6 and t(r[2]) and lot_re.fullmatch(t(r[6])):
                 req2lot[t(r[2])].add(t(r[6]))
-        wb.close()
     for top in samples:
         lot = t(top[4])
         if lot and not lot_re.fullmatch(lot):
@@ -581,6 +577,71 @@ def _check_lot_specs(cfg, data, H):
             f"MES 규격행 판정 {checked}개 · 규격혼재 {mixed}개 대조; 불일치 {len(bad)}" + (f" 예 {bad[:3]}" if bad else "")]
 
 
+def _check_mix_binder(cfg, data, H):
+    """배합이력 원본 응답(xml.gz)을 직접 풀어 (재질, 배합) → 바인더 원료를 다시 짓고, 배합매핑 행의 바인더유형 ·
+    모든 행의 통계제외 · 분석제외_사유(시험 제조 · 그 밖 바인더)를 재현한다. 본체 core/mix_binder 를 쓰지 않는다."""
+    import gzip as _gz
+    import re as _re
+    from pathlib import Path as _P
+    from collections import defaultdict as _dd
+    from analysis_pipeline.collect.qm_client import mes as _mes
+    raw = _P(cfg["project_dir"]) / cfg["mix_binder"]["raw_dir"]
+    files = {}
+    for f in sorted(raw.glob("q110202150_*.xml.gz")):
+        m = _re.search(r"q110202150_(.+)_(\d{8})\.xml\.gz$", f.name)
+        if m and (m.group(1) not in files or m.group(2) > files[m.group(1)][0]):
+            files[m.group(1)] = (m.group(2), f)
+    rec = {}
+    for prod, (_d, f) in files.items():
+        ans = _mes.parse_answer(_gz.decompress(f.read_bytes()))
+        b = _dd(set)
+        for r in ans["datasets"].get("findMixInfo", {}).get("rows") or []:
+            try:
+                v = float(r.get("MIX_COST"))
+            except (TypeError, ValueError):
+                v = 0
+            if r.get("MIX_COST_TP_CD") == "B" and v > 0:
+                b[r["MIX_CD"]].add(r["ROW_MTRL_CD"])
+        for mc in ans["datasets"].get("findMixCode", {}).get("rows") or []:
+            rec[(prod, mc["MIX_CD"])] = b.get(mc["MIX_CD"], set())
+    test, one, two = {"SANX_L2", "SANX_P_CA-SA", "1002698"}, {"KRM-328"}, {"PN_L", "PN_P"}
+
+    def kind(names):
+        if names & test:
+            return "시험제조"
+        o, t = bool(names & one), bool(names & two)
+        return "혼재" if o and t else "일액형" if o else "이액형" if t else "그밖바인더"
+    excl_prod = set(cfg.get("excluded_products") or {})   # dict 면 키 · 목록이면 값 (core/products.excluded_products 와 같은 뜻)
+    bad, n_ex = [], Counter()
+    for r in data["dataset"]:
+        p = r[H["제품"]]
+        toks = [("9" if (p == "M-25FR" and x.strip() == "96") else x.strip()) for x in (r[H["배합"]] or "").split("|") if x.strip()]   # 별칭 96→9 는 M-25FR 만(12-09)
+        ks = [kind(rec[(p, x)]) if (p, x) in rec else None for x in toks]
+        reasons = (["제외 제품(config.excluded_products)"] if p in excl_prod else []) \
+            + (["시험 제조(시험 원료 바인더)"] if "시험제조" in ks else
+               ["그 밖 바인더(KRM-328 · PN_L/P 아님)"] if "그밖바인더" in ks else [])
+        exp_y = "Y" if reasons else "N"
+        if r[H["통계제외"]] != exp_y or (r[H["분석제외_사유"]] or "") != " | ".join(reasons):
+            bad.append((r[H["로트번호"]], p, r[H["배합"]], "통계제외/사유"))
+        if r[H["바인더유형_근거"]] == "배합매핑":
+            if not toks:
+                exp = "미상"
+            elif "시험제조" in ks:
+                exp = "시험제조"
+            elif "그밖바인더" in ks:
+                exp = "그밖바인더"
+            elif None in ks:
+                exp = "미매핑"
+            else:
+                exp = ks[0] if len(set(ks)) == 1 else "혼재"
+            if r[H["바인더유형"]] != exp:
+                bad.append((r[H["로트번호"]], p, r[H["배합"]], f"바인더 {r[H['바인더유형']]} != {exp}"))
+        for x in reasons:
+            n_ex[x] += 1
+    return ["배합이력 바인더 판정 · 분석 제외 재현 (품질관리 q110202150 원본 응답 독립 풀기)", "PASS" if not bad else "FAIL",
+            (f"재질 {len(files)} · 배합 {len(rec)} · 제외 {dict(n_ex)}" if not bad else f"불일치 {len(bad)} {bad[:3]}")]
+
+
 def _check_psd_specs(cfg, data, H):
     """입도 판정 MES 규격 독립 재현(2026-12-01). 입도 All 추출본을 열 위치로 직접 읽는다 —
     위 행: No(0) · 재질코드(1) · 생산 LotNo.(7) · 2.80+ 하한/상한(22/23) · 1.00+(30/31) · 0.300-(36/37). core/psd_all 을 쓰지 않는다."""
@@ -602,8 +663,26 @@ def _check_psd_specs(cfg, data, H):
         except (TypeError, ValueError):
             return None
     spec = defaultdict(set)    # (로트, 제품, 항목) → {(하한, 상한)}
-    files = [p for p in core_config.source_files(cfg, "knead_psd") if "_All_" in p.name]
-    for p in files:
+    files = [p for p in core_config.source_files(cfg, "knead_psd") if core_db_raw.is_db(p) or "_All_" in p.name]
+    # B2 — DB 원본이면 SQLite 를 직접 읽는다(본체 db_source.psd_spec_rows 를 쓰지 않음). 항목 코드: 2.80+ R3P5N090 · 1.00+ R3P5N240 · 0.300- R3P5N370
+    dbcode = {"혼련입도_2.80mm이상": "R3P5N090", "혼련입도_1.00mm이상": "R3P5N240", "혼련입도_0.300mm이하": "R3P5N370"}
+    for p in [p for p in files if core_db_raw.is_db(p)]:
+        import sqlite3 as _sq
+        con = _sq.connect(f"file:{p.db}?mode=ro", uri=True)
+        for (j,) in con.execute("SELECT data_json FROM rows"):
+            d = _json.loads(j)
+            if (d.get("INSPT_DT") or "") < "2023-01-01" or (d.get("EQP_ASMBLY") or "")[:2] not in ("B4", "B6", "B7"):
+                continue
+            lot, prod = t(d.get("WKLY_PLAN_LOT_NO")), core_products.product_of_psd(cfg, t(d.get("MTRL_CD")))
+            if not prod or not LOT.fullmatch(lot):
+                continue
+            for item, code in dbcode.items():
+                lo, hi = n(d.get(code + "_LOW")), n(d.get(code + "_UPR"))
+                if lo is None and hi is None:
+                    continue
+                spec[(lot, prod, item)].add((lo, hi))
+        con.close()
+    for p in [p for p in files if not core_db_raw.is_db(p)]:
         rows = _json.loads((project / "outputs" / "_drm_extract" / (p.name + ".json")).read_text(encoding="utf-8"))["rows"]
         rows = [r["value"] if isinstance(r, dict) and "value" in r else r for r in rows]
         for r in rows[2:]:
@@ -951,6 +1030,9 @@ def main():
     checks.append(["검사행 곱 방지 (원본행수 보존)", "PASS" if ok else "FAIL",
                    f"G3 Dataset합 {g3_sum} / 원본 {raw_g3}; G4 {g4_sum} / {raw_g4}"])
 
+    # 8b-0. 품질관리 배합이력 바인더 판정 · 분석 제외 재현 (2026-12-09) — 본체 core/mix_binder 를 쓰지 않고 원본 응답을 따로 푼다
+    if "바인더유형" in H and cfg.get("mix_binder"):
+        checks.append(_check_mix_binder(cfg, data, H))
     # 8b. 바인더유형 매핑 재현 (배합코드 → 일액형/이액형, 별칭 96→9)
     if "바인더유형" in H and "binder_type" in cfg.get("sources", {}):
         bfiles = core_config.source_files(cfg, "binder_type")
@@ -979,7 +1061,7 @@ def main():
                 table = bmap.get(product)
                 if table is None:
                     return "미매핑"
-                toks = [aliases.get(x.strip(), x.strip()) for x in s.split("|") if x.strip()]
+                toks = [("9" if (product == "M-25FR" and x.strip() == "96") else x.strip()) for x in s.split("|") if x.strip()]   # 별칭 M-25FR 만(12-09)
                 ts = {table.get(x) for x in toks}
                 if None in ts:
                     return "미매핑"
@@ -996,7 +1078,9 @@ def main():
             actual = {}
             if "material_usage" in cfg.get("sources", {}):
                 try:
-                    mfiles = core_config.source_files(cfg, "material_usage")
+                    # 바인더 판정 범위 = 1c DB 전체(사용자 결정 12-09 ①) — config.db_sources.material_usage_binder 가 있으면 그것
+                    mfiles = core_config.source_files(
+                        cfg, "material_usage_binder" if "material_usage_binder" in (cfg.get("db_sources") or {}) else "material_usage")
                 except KeyError:
                     mfiles = []
                 if mfiles:
