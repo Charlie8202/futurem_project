@@ -11,7 +11,25 @@
 
 원본이 바뀌지 않았는지는 `python run_pipeline.py` 가 자동 확인한다.
 
-## ★ 지금 이어서 할 일 (2026-12-09 오후 · B3 끝 — 새 대화 시작점)
+## ★ 지금 이어서 할 일 (2026-12-10 저녁 · C1 끝 — run 교체됨)
+
+**C1 = 성형 1타 조회용 SQLite + G4 ② 방식 + run 끝 `qm/` 사본 정리**(사용자 승인 12-10 — 대조 (가) 전 제품 · 사본 정리 함께 · G4 (나) C1 과 함께). 커밋 안 함 · 본 config 안 바꿈 · 8502 그대로.
+- 새 코드: `analysis_pipeline/shot_db_build.py`(JSON 둘 → `shot_fill/shot_points.db`, 상대충진(타) · 이상치 미리 계산) · `verify_shot_db.py`(독립 — 줄 · 칸 · 해시 · 상대충진 다시 계산).
+  대시보드 `data_access.load_shot_points_db` · `load_knead_wait_db`(고른 로트만, DB 없으면 JSON 길) · `streamlit_app._shot_points_for` · `_knead_wait_block`. 시험 때만 환경변수 `FUTUREM_SHOT_DB`.
+- G4 ②: `db_source` 키 `group4`(`_g4_table` = S3 와 같은 함수로 All → G4 양식 Table, xlsx 안 씀) · `g4_all_rows` · `db_raw.g4_all_sources`(검증용) · `product_inspection_pipeline._all_sources` · `verify_lot_dataset` · `run_pipeline`(db_sources.group4 면 S3 블록 건너뜀 · 원본 응답은 db-source-check).
+- `run_pipeline`: 단계 `shot-db-build` · `shot-db-verify` 더함 · 마무리에 `qm/` 사본 SHA-256 을 manifest `qm_copies` 에 적고 전부 PASS 면 지움(FAIL 이면 남김).
+- 시험 config `outputs/_c1/config_c1_test.json` = 본 config + `db_sources.group4` + `db_raw_dirs["quality.db"]`.
+- 결과(outputs/_c1/): ⓐ 시험 DB 247.6MB · 검증 6/6 PASS · ⓑ 대조 158조합 같음(`c1_compare.json`) · 화면 측정(시험 서버 8504 DB · 8505 JSON, 끔) · ⓒ G4 대조(`g4_compare.json`) — Table 머리글 · 역할 · 행 19,858 · 행 번호 같음, 칸 차이 = 비고 180칸 줄바꿈뿐(xlsx 를 거치면 서버 `\r\n` 이 `\n\n` 으로 바뀌던 것 — DB 길은 서버 글자 그대로), 제품검사 산출 19,858시료 칸 차이 0(원본파일 칸 이름만 `DB:product_inspect`).
+- ⚠ DRM: 사내 DRM 이 run 의 xlsx 7개 · `outputs/_source_snapshot/` 54개 · `outputs/_b1/` 92개를 다시 감쌌다(12-10 확인). 분석 입력은 DB · JSON 이라 영향 없음. `_source_snapshot` 은 run 마다 새로 지음.
+**다음**: ⓔ 보고 → 승인 뒤 ⓕ 대조 run(`--config outputs/_c1/config_c1_test.json --no-current`, watchdog · 감시 예약) → ⓖ 승인 뒤 본 config 반영 · run 교체 · 8502 다시 띄움.
+**12-10 18:28 ⓕ 대조 run = 완료 · 전체 검증 PASS** — `outputs/run_20261210_182820`(43단계: 40 PASS + 3 SKIP — `shot-db-build` · `shot-db-verify` 더함, `qm-product-inspection`(S3) 빠짐) · current.txt 그대로. 대조 `outputs/_c1/c1_runs_compare.py` → `c1_runs_compare.json`.
+- Dataset JSON 바이트까지 같음 · G4 집계 · 1c · 모델 · 조기경보 값 같음(생성 시각만 다름). 다른 것 = 출처 이름 칸만: 제품검사 원본파일 · 샘플연계 G4_파일 · G2 연결 검사파일(`4_검사_QMDB_All_불소성.xlsx` → `DB:product_inspect`).
+- `qm/` 사본 7개 해시를 manifest `qm_copies` 에 적고 지움 → run 0.58GB(현재 run 7.84GB). D 남은 공간 37GB. `shot_fill/shot_points.db` 247.6MB.
+**→ ⓖ 승인 대기**: 본 config 에 `db_sources.group4` · `db_raw_dirs["quality.db"]` 반영 · current.txt → 새 run · 8502 다시 띄움(PID 확인 뒤 그 PID 만).
+**12-10 19:0x ⓖ 끝(사용자 승인)**: 본 config 반영(이전 판 `outputs/_c1/config.before_c1.json`) · **current.txt → `outputs/run_20261210_182820`**(이전 `outputs/_c1/current.before_c1.txt`) · 8502 다시 띄움(옛 PID 22160 만 끔 → 새 PID 29984 · 8503 은 런처가 새로 띄움 30292). 화면 확인: 첫 화면 4.3초 · 성형 1타 M-25FR 74,624점 4.1초 · 제품검사 조회 정상 · 오류 0. 감시 예약은 완료 확인 뒤 스스로 지워짐(18:58).
+- 12-10 이전 run `run_20261209_132533` 의 `qm/` 7.5GB 지움(사용자 승인 · D 남은 45GB) · 커밋 · 푸시(사용자 요청). 남은 것 · 전 제품 성형 1타가 2.3초 느린 것 개선안(C1 뒤 따로) · 그 뒤 C2 날씨 API.
+
+## 이전 중단점 (2026-12-09 오후 · B3 끝)
 
 **B2 · B3 끝(LOG 79)**: 원본을 엑셀 대신 MES · 품질관리 직접 조회 DB 에서 읽는다(G1 · G2 · G3 · 1b · 원료 · 1c · 건조로 + 바인더 = 품질관리 배합이력). 본 `config.json` 반영 · **현재 run `outputs/run_20261209_132533`**(39 PASS + 3 SKIP · Dataset 6,706 × 257 · 통계제외 18) · current.txt 바꿈 · 대시보드 8502 다시 띄움(PID 17828, 이전 run 은 `outputs/_b1/current.before_b3.txt`).
 - 이전 엑셀 run `run_20261207_165721` 은 비교용으로 남김. 대조 run 1 ~ 4차(`run_20261209_083645` · `_084443` · `_104622` · `_124506`)는 정리 대기 목록에 더함(아래).
@@ -20,7 +38,8 @@
 - **바인더 혼재 목록 보기**(사용자 요청 — 지시하면 보여 줌): `python -X utf8 -m analysis_pipeline.tools.binder_mixed_list [--product M-25FR] [--dataset-only] [--csv 파일]` — 로트 · 제품 · 배합 · 공장 · 연결상태 · 혼련 배치 수(일액형 · 이액형 · 혼재 · 바인더 없음) · 이액형 배치비율 · 전환 횟수 · 처음/마지막 혼련 · 설비 · 통계제외. 현재 run 151로트(Dataset 129).
 - 한 로트번호에 제품 둘 6로트(따로 둠 — 사용자 결정 (가)): 240507P0017 M-25FR/M-25R · 240610P0023 M-25FR/MY-H53 · 240930P0004 M-25F/M-25FR · 260713P0004 MY-H3/MY-H53 · 260713P0015 M-24/M-25FR · 260819P0003 MY-G10R/MY-H51.
 **다음(계획 순서, 단계마다 보고 · 승인)**: C1 성형 1타 결과(shot_fill 166MB · shot_wait 60MB)를 조회용 SQLite 로 → C2 날씨 기상청 API(키는 저장소 밖) → B4 (나) DB 전체 2023-01~ run · 대시보드 기본 기간 2023-01 → C3 S4 매일 수집. G4 를 ② 로 옮길지도 그때 묻는다.
-**최종 완료 후 지울 파일(마지막에 승인받고 지움)**: 아래 「B · C 계획 승인」 절 목록 1 ~ 5 + 대조 run 1 ~ 4차 + `outputs/_b1/`(측정 · 대조 스크립트 · 평문 사본 `snap/` · 시험 config — 기록은 LOG 79).
+**최종 완료 후 지울 파일(마지막에 승인받고 지움)**: 아래 「B · C 계획 승인」 절 목록 1 · 2 + 대조 run 1 ~ 4차(남은 결과 약 0.35GB씩) + `outputs/_b1/`(측정 · 대조 스크립트 · 평문 사본 `snap/` · 시험 config — 기록은 LOG 79).
+**12-09 디스크 정리(사용자 승인 — D 남은 공간 6.5GB → 39GB)**: 원인 = run 마다 원본 DB 7개(7.5GB)를 `qm/` 로 복사. 지운 것: 대조 run 1 ~ 4차의 `qm/`(30.0GB — `data/` 와 SHA-256 같음 확인) · 목록 3 · 4(`data/qm_mes_knead_usage_badkey_20261207.db` · `_before_dupfix_20261208.db`) · 목록 5(`outputs/run_20261201_172656`). 현재 run 의 `qm/` 은 둠(`--resume-group2-verify` 용). 다시 쌓이지 않게 run 끝에 `qm/` 사본을 지우는 코드 변경은 C1 에서 승인받고 함.
 
 ## ★ 프로젝트 폴더 C → D 이전 (2026-12-08 14:3x ~ 14:5x · 사용자 승인)
 
@@ -31,6 +50,7 @@
   저장소 밖 `%TEMP%\liq\wd\watchdog.ps1` · `mes_chain_launch.ps1`(BOM 붙임, 백업 `*.backup_c_1208.ps1`) · 작업 스케줄러 `Futurem_Dashboard`(D 경로).
 - 대시보드 D 에서 뜸(8502 · 8503) · Dataset 7,104행 읽음. `Futurem_Dashboard_Watch` 다시 켬. `Futurem_Stage1_Watchdog` 작업은 지금 등록돼 있지 않다(파이프라인 실행 때 다시 건다).
 - 옮기지 않은 것: 보고서 공유 서버(8765 · `%TEMP%\liq\share` · C 의 `.venv` · `outputs/share`) — 감시 스크립트가 12-08 까지라 C 에 둠.
+- 보고서 공유 서버 재개(12-09 사용자 요청 · **2026-12-30 까지**): `%TEMP%\liq\share\share_server.py` 가 `D:\GitHub\futurem_project\outputs\share` 를 8765 로 내줌(첫 화면 = M-25FR 추이 보고서) · 감시 작업 `Futurem_Share_Watch` 10분마다 · 12-31 0시에 410 으로 닫힘. 링크 `http://192.168.214.57:8765/`
 - Claude Code 메모리를 `~/.claude/projects/d--GitHub-futurem-project/memory/` 로 복사(새 대화에서 실제 폴더 이름 확인).
 - **다음**: 새 대화에서 B(MES DB 직접 읽기) · C(날씨 API · 기간 확대 · 매일 수집) **계획안을 다시 보고하고 승인받는다**(사용자 지시 12-08).
 
@@ -96,7 +116,7 @@
 - 3차 → 4차 바뀐 행: 이액형 → 일액형 114(M-25F 112 — **배합 「96」**: 별칭 96 → 9 가 M-25FR 오타 규칙인데 M-25F 에도 적용돼 배합매핑이 M-25F 「9」(이액형)로 읽음. M-25F 에는 배합 96(일액형 KRM-328 3.5)이 실제로 있고 1c 실투입도 일액형 → 1c 가 바로잡음) · 혼재 → 일 · 이 39(계획대로) · 일 · 이 → 혼재 73(1c 로 보니 실제 두 바인더 배치가 섞임 — 이액형 배치비율 중앙 27%, ≤5% 17 · ≥95% 10).
 - ⚠ 남은 것: 별칭 96 → 9 를 M-25FR 에만 적용하도록 고칠지(배합매핑 M-25F 96 1행이 아직 이액형) — 사용자 확인. DB 에서 한 배치(같은 설비 · 혼련시작 · 총중량)가 Pallet 두 개로 나뉜 곳 121배치(엑셀은 머리행 하나 = 한 배치). 결정 (가) 열쇠(설비 · Pallet · 혼련시작)로는 조각 둘이 돼 기존 쪼개진 배치 병합 규칙에 걸림(병합 24 → 99) · 로트 6개 합계비율 90% 밑 → verify_material_usage 「합계비율 구간」 FAIL. Pallet 을 빼고 (설비 · 혼련시작)으로 묶으면 121배치 모두 90~110%. 성형 Lot 이 두 Pallet 에서 다른 배치 21.
 **최종 완료 후 지울 파일(마지막에 다시 승인받고 지움 — 그 전엔 지우지 않음)**:
-1 `raw/qm/product_inspect/`(= `product_inspect_allprod_20261207/` 와 파일 모두 같음 확인) · 2 `outputs/_drm_probe/`(DRM 시험 파일) · 3 `data/qm_mes_knead_usage_badkey_20261207.db`(ROW_NUM 열쇠 잘못된 판) · 4 `data/qm_mes_knead_usage_before_dupfix_20261208.db`(중복줄 고치기 전 판, 1.2GB) · 5 `outputs/run_20261201_172656`(이전 run — **B3 비교까지 둠**).
+1 `raw/qm/product_inspect/`(= `product_inspect_allprod_20261207/` 와 파일 모두 같음 확인) · 2 `outputs/_drm_probe/`(DRM 시험 파일) · ~~3 · 4 · 5~~ 12-09 지움(디스크 정리 — 위 「★」 절).
 
 ## 이전 중단점 (2026-12-08 · B 시작 전, 기록용)
 

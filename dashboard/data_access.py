@@ -204,7 +204,11 @@ def load_shot_points() -> pd.DataFrame:
     if not sf:
         return pd.DataFrame()
     raw = pd.DataFrame(sf["shots"], columns=sf["shot_headers"])
-    files, names = sf.get("files", []), sf.get("equipment_names", [])
+    return _shot_frame(raw, sf.get("files", []), sf.get("equipment_names", []))
+
+
+def _shot_frame(raw: pd.DataFrame, files, names, pre: pd.DataFrame | None = None) -> pd.DataFrame:
+    """성형 1타 원 표 → 화면 표. pre = 조회용 DB 가 미리 계산한 상대충진(타) · _무효_충진비율(타)(전체 타 기준)."""
     out = pd.DataFrame({
         "로트번호": raw["로트번호"].astype(str), "제품": raw["제품"],
         "표준shape": raw["표준shape"], "설비코드": raw["설비코드"].astype(str),
@@ -219,7 +223,12 @@ def load_shot_points() -> pd.DataFrame:
             out[lab] = pd.to_numeric(raw[c], errors="coerce")
     # 상대 충진 = 그 타 충진비율 / 같은 제품·형상 충진비율 중앙값. 형상마다 충진비율 수준이 달라
     # (형상 중앙값 1.33~3.28) 한 축에서 비교하려면 형상 기준으로 맞춘다(2026-11-09 사용자 지시).
-    if "충진비율(타)" in out:
+    if pre is not None:
+        # 조회용 DB(C1): 고른 로트만 꺼냈으므로 중앙값을 여기서 다시 내면 안 된다 — 전체 타로 미리 낸 값을 쓴다
+        out["상대충진(타)"] = pre["상대충진(타)"].to_numpy()
+        out["_무효_충진비율(타)"] = pre["_무효_충진비율(타)"].astype(bool).to_numpy()
+        out["_무효_상대충진(타)"] = out["_무효_충진비율(타)"]
+    elif "충진비율(타)" in out:
         med = out.groupby(["제품", "표준shape"])["충진비율(타)"].transform("median")
         out["상대충진(타)"] = out["충진비율(타)"] / med.where(med > 0)
         # 이상치: 형상 대비 ×1.3 초과 또는 ×(1/1.3) 미만 — 그래프에서만 숨긴다(사용자 지시 '엄격').
@@ -228,6 +237,98 @@ def load_shot_points() -> pd.DataFrame:
         out["_무효_충진비율(타)"] = bad.fillna(False)
         out["_무효_상대충진(타)"] = out["_무효_충진비율(타)"]
     return out
+
+
+# ---------------------------------------------------------------- 성형 1타 조회용 DB (C1, 2026-12-10 사용자 승인)
+# run 안 shot_fill/shot_points.db(analysis_pipeline/shot_db_build). 있으면 고른 로트의 타만 꺼내 읽는다 —
+# JSON 전체(172MB · 61MB)를 읽고 거르던 것과 같은 결과(꺼내는 범위 = 고른 로트의 타 전부, 줄 순서 = JSON 순서).
+# 없으면(예전 run) None 을 돌려 JSON 길로 간다. 시험 때만 FUTUREM_SHOT_DB 로 자리를 바꾼다.
+SHOT_DB_NAME = "shot_points.db"
+
+
+def shot_db_path() -> Path | None:
+    import os
+    env = os.environ.get("FUTUREM_SHOT_DB")
+    if env:
+        return Path(env) if Path(env).exists() else None
+    run = _current_run()
+    fp = run / "shot_fill" / SHOT_DB_NAME if run else None
+    return fp if fp and fp.exists() else None
+
+
+def _shot_db_query(table: str, lots, extra_where: str = "", params=()) -> tuple[pd.DataFrame, dict] | None:
+    """고른 로트의 줄만 rowid(JSON) 순으로. 로트 목록은 임시 표에 넣고 JOIN(IN 목록 길이 제한 회피)."""
+    import sqlite3
+    db = shot_db_path()
+    if db is None:
+        return None
+    con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+    try:
+        meta = {k: json.loads(v) for k, v in con.execute("SELECT key, value FROM meta")}
+        con.execute("CREATE TEMP TABLE pick (lot TEXT PRIMARY KEY)")
+        con.executemany("INSERT OR IGNORE INTO pick VALUES (?)", ((str(x),) for x in lots))
+        sql = (f'SELECT t.* FROM "{table}" t JOIN pick p ON t."로트번호" = p.lot'
+               f'{" WHERE " + extra_where if extra_where else ""} ORDER BY t.rowid')
+        frame = pd.read_sql_query(sql, con, params=params)
+        if frame.empty:
+            # 빈 결과는 열 꼴이 없다 — 표에 적힌 꼴로 맞춘다(JSON 길의 빈 표와 같은 꼴)
+            kinds = {r[1]: r[2] for r in con.execute(f'PRAGMA table_info("{table}")')}
+            frame = frame.astype({c: {"INTEGER": "int64", "REAL": "float64"}.get(kinds.get(c), "str")
+                                  for c in frame.columns})
+    finally:
+        con.close()
+    return frame, meta
+
+
+def load_shot_points_db(lots) -> pd.DataFrame | None:
+    """성형 1타 — 조회용 DB 에서 고른 로트만. 화면 표 꼴은 load_shot_points 와 같다. DB 없으면 None."""
+    got = _shot_db_query("shot_fill", lots)
+    if got is None:
+        return None
+    raw, meta = got
+    m = meta["shot_fill"]
+    pre = raw[["상대충진(타)", "_무효_충진비율(타)"]]
+    raw = raw[m["shot_headers"]]
+    out = _shot_frame(raw, m.get("files", []), m.get("equipment_names", []), pre=pre)
+    if out.empty:   # 번호 → 이름 되돌림 · 날짜 꼴은 빈 표에서 정해지지 않는다 — JSON 길의 빈 표와 같은 꼴로
+        out = out.astype({"성형기": "str", "원본파일": "str", "_날짜": "datetime64[us]"})
+    return out
+
+
+def load_knead_wait_db(lots, cap: float) -> dict | None:
+    """혼련물 대기시간 — 조회용 DB 에서 고른 로트 · 재고 상한 이하만. load_knead_wait 와 같은 dict 꼴
+    (shots = 이미 거른 줄). DB 없으면 None. lots=None 이면 로트로 거르지 않는다(지금 블록과 같음)."""
+    import sqlite3
+    db = shot_db_path()
+    if db is None:
+        return None
+    if lots is None:
+        con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+        try:
+            meta = {k: json.loads(v) for k, v in con.execute("SELECT key, value FROM meta")}
+            frame = pd.read_sql_query('SELECT * FROM shot_wait WHERE "혼련물대기시간h" <= ? ORDER BY rowid',
+                                      con, params=(cap,))
+        finally:
+            con.close()
+    else:
+        frame, meta = _shot_db_query("shot_wait", lots, 't."혼련물대기시간h" <= ?', (cap,))
+    m = dict(meta["shot_wait"])
+    m["shots"] = frame[m["shot_headers"]]
+    return m
+
+
+def knead_wait_meta() -> dict | None:
+    """대기시간 산출물의 표 밖 정보(scope 등)만 — 재고 상한을 먼저 알아야 거를 수 있다. DB 없으면 None."""
+    import sqlite3
+    db = shot_db_path()
+    if db is None:
+        return None
+    con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+    try:
+        row = con.execute("SELECT value FROM meta WHERE key = 'shot_wait'").fetchone()
+    finally:
+        con.close()
+    return json.loads(row[0]) if row else None
 
 
 # 제품검사 1시료(product_inspection 산출물) 측정 항목 — 산출물 열 이름 그대로(물성 4 · 화학 8).

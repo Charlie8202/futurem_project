@@ -37,3 +37,7 @@ outputs/_drm_extract/
 /data/quality_allprod_20261207.db
 /data/qm_*.db
 /data/qm_*.db-journal
+
+# 기상청 API 키 — 저장소 밖(%USERPROFILE%\.futurem)에 둔다. 혹시 안으로 옮겨져도 커밋되지 않게 (2026-12-10)
+kma_api_key*.txt
+kma_api_key*.json

@@ -284,7 +284,16 @@
 - `retry_skipped_by_material.py` — 건너뛴 날을 재질별(`<재질>*`)로 다시 조회
 - 검증: 2023~2026 34,384행 5기준 통과(LOG 74). **파이프라인 · Dataset 은 아직 이 DB 를 읽지 않는다**(S3 승인 전)
 
-## B2 — 원본을 엑셀 대신 직접 조회 DB 에서 (2026-12-08 ~ 09, LOG 79) — 이 절이 최신
+## C1 — 성형 1타 조회용 SQLite · G4 ② · run 끝 사본 정리 (2026-12-10, LOG 82) — 이 절이 최신
+
+- 현재 run `outputs/run_20261210_182820` — **43단계: 40 PASS + 3 SKIP** · Dataset **6,706 × 257**(이전 run 과 바이트 같음) · run 0.58GB(원본 DB 사본 지움)
+- `analysis_pipeline/shot_db_build.py`(새) shot_fill.json · shot_wait.json → `shot_fill/shot_points.db`(표 shot_fill · shot_wait · meta, 상대충진(타) · 이상치 미리 계산) · `verify_shot_db.py`(새, 독립)
+- 대시보드 `data_access.shot_db_path` · `load_shot_points_db` · `load_knead_wait_db` · `knead_wait_meta` · `_shot_frame` · `streamlit_app._shot_points_for` · `_knead_wait_block` — DB 있으면 고른 로트만, 없으면 JSON. 시험 때만 `FUTUREM_SHOT_DB`
+- G4 ②: `core/db_source` 키 `group4`(`_g4_table` · `g4_all_rows`) · `core/db_raw.g4_all_rows` · `g4_all_sources` · `product_inspection_pipeline._all_sources` · `verify_lot_dataset` All 읽기 · config `db_sources.group4` · `db_raw_dirs["quality.db"]`. `qm_product_inspection` 블록(S3)은 db_sources.group4 가 있으면 건너뜀(코드 · config 는 남김)
+- `run_pipeline.py` 단계 `shot-db-build` · `shot-db-verify` · 마무리 `qm_copies`(사본 해시 기록 · 전부 PASS 면 지움)
+- 알려진 것: 성형 1타 전 제품 보기는 JSON 길보다 2.3초 느림(개선안 보고 예정)
+
+## B2 — 원본을 엑셀 대신 직접 조회 DB 에서 (2026-12-08 ~ 09, LOG 79)
 
 - 현재 run `outputs/run_20261209_132533` — **42단계: 39 PASS + 3 SKIP**(g2-fill-ratio-check SKIP 추가 — DB 에 엑셀의 충진비율 열 없음) · Dataset **6,706 × 257**(+ 분석제외_사유) · 통계제외 18
 - 실행: `.venv/Scripts/python.exe -X utf8 run_pipeline.py --config analysis_pipeline/config.json` — `--no-current` 를 붙이면 current.txt 를 안 바꾼다(대조 run)

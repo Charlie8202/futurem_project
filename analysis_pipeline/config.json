@@ -365,7 +365,8 @@
     "material_inbound": "data/qm_material_inbound.db",
     "material_usage": "data/qm_mes_knead_usage.db",
     "dry_furnace": "data/qm_mes_dry_furnace.db",
-    "material_usage_binder": "data/qm_mes_knead_usage.db"
+    "material_usage_binder": "data/qm_mes_knead_usage.db",
+    "group4": "data/quality.db"
   },
   "db_raw_dirs": {
     "qm_mes_knead_usage.db": "raw/qm/mes_knead_usage",
@@ -373,9 +374,10 @@
     "qm_molding_inspect.db": "raw/qm/molding_inspect",
     "qm_knead_psd.db": "raw/qm/knead_psd",
     "qm_material_inbound.db": "raw/qm/material_inbound",
-    "qm_mes_dry_furnace.db": "raw/qm/mes_dry_furnace"
+    "qm_mes_dry_furnace.db": "raw/qm/mes_dry_furnace",
+    "quality.db": "raw/qm/product_inspect_unfired"
   },
-  "_db_sources_note": "B2(2026-12-08 사용자 승인): db_sources 원본은 엑셀 대신 직접 조회 DB(core/db_source — 대응표 schemas/db_map). run 폴더 qm/ 로 복사해 읽고, 원본 확인은 db_raw_dirs 의 원본 응답을 조회 기록 해시와 대조. 범위 (가-1). binder_type 은 결정 ③ (가)로 읽지 않음.",
+  "_db_sources_note": "C1(2026-12-10 사용자 승인): group4(제품검사)도 db_sources 로 — DB 에서 바로 읽음(S3 중간 All 양식 · xlsx 없앰, qm_product_inspection 블록은 db_sources.group4 가 있으면 건너뜀). B2(2026-12-08 사용자 승인): db_sources 원본은 엑셀 대신 직접 조회 DB(core/db_source — 대응표 schemas/db_map). run 폴더 qm/ 로 복사해 읽고, 원본 확인은 db_raw_dirs 의 원본 응답을 조회 기록 해시와 대조. 범위 (가-1). binder_type 은 결정 ③ (가)로 읽지 않음.",
   "retired_source_patterns": [
     "1_혼련_배합_바인더.xlsx",
     "1_혼련_배합_바인더_MY-H53.xlsx"

@@ -482,11 +482,7 @@ def _check_lot_specs(cfg, data, H):
         except (TypeError, ValueError):
             return None
     samples, req2lot = [], _dd(set)
-    for p in core_config.source_files(cfg, "group4"):
-        if "_All_" not in p.name:
-            continue
-        rows = _json.loads((project / "outputs" / "_drm_extract" / (p.name + ".json")).read_text(encoding="utf-8"))["rows"]
-        rows = [r["value"] if isinstance(r, dict) and "value" in r else r for r in rows]
+    for p, rows in core_db_raw.g4_all_sources(cfg, core_config.source_files(cfg, "group4")):   # C1 — DB 원본이면 DB 에서
         # 조건 ②(2026-12-07): 아래는 열 번호로 읽는다 — 양식이 기대한 53열과 다르면 엉뚱한 칸을 보므로 멈춘다.
         # 본체(core/g4_all.check_all_heads)를 쓰지 않고 따로 확인한다(독립 검증).
         h0 = [" ".join(str(v).split()) if v is not None else "" for v in rows[0]]

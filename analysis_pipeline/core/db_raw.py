@@ -143,3 +143,26 @@ def open_rows(fp, min_row: int = 1):
         return list(wb.active.iter_rows(min_row=min_row, values_only=True))
     finally:
         wb.close()
+
+
+def g4_all_rows(src):
+    """검증 코드용: G4 제품검사 DB 원본 → 검사 All 53열 + 추가 3칸 행(머리글 2행 포함).
+
+    지금까지 검증 코드는 _drm_extract 의 All 추출본을 읽었다 — 그 추출본은 run_pipeline 이 core/qm_g4.build_rows 로 지은 것이다.
+    C1(2026-12-10)에서 G4 를 ② 로 옮기며 중간 추출본을 없앴으므로 같은 함수로 바로 짓는다(검증의 독립 범위는 지금과 같다 —
+    All → G4 양식 변환(core/g4_all) · 제품검사 산출 · Dataset 집계와는 따로 읽는다)."""
+    from analysis_pipeline.core import qm_g4
+    return qm_g4.build_rows(Path(src.db))[0]
+
+
+def g4_all_sources(cfg, files):
+    """검증 코드용: G4 원본 목록 → [(원본 표지, All 양식 행)]. DB 원본이면 g4_all_rows, 파일이면 _drm_extract 추출본(예전 run)."""
+    project = Path(cfg["project_dir"])
+    out = []
+    for p in files:
+        if is_db(p):
+            out.append((p, g4_all_rows(p)))
+        elif "_All_" in p.name:
+            d = json.loads((project / "outputs" / "_drm_extract" / (p.name + ".json")).read_text(encoding="utf-8"))
+            out.append((p, [r["value"] if isinstance(r, dict) and "value" in r else r for r in d["rows"]]))
+    return out

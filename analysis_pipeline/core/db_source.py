@@ -34,7 +34,8 @@ MAP_DIR = Path(__file__).resolve().parent.parent / "schemas" / "db_map"
 SCREEN_OF = {"group3": "molding_inspect", "knead_psd": "knead_psd", "material_cfmg": "material_inbound",
              "material_inbound": "material_inbound", "group2": "mes_molding_monitor",
              "material_usage": "mes_knead_usage", "material_usage_binder": "mes_knead_usage",
-             "group1": "mes_knead_usage", "dry_furnace": "mes_dry_furnace"}
+             "group1": "mes_knead_usage", "dry_furnace": "mes_dry_furnace",
+             "group4": "product_inspect"}   # C1(2026-12-10 사용자 승인 (나)) — G4 제품검사도 ② 로(S3 의 중간 xlsx 없앰)
 
 M25 = "M-25FR"
 MYH = "MY-H53"
@@ -182,6 +183,8 @@ def _rows(con, table="rows"):
 
 def build_table(src: DbSource, schema: dict, log=print, stats: dict | None = None) -> core_sources.Table:
     """DB → Table. stats 에 건수(범위 밖 · 빈 열쇠 · 1c 배치 규칙)를 채운다."""
+    if src.key == "group4":
+        return _g4_table(src, schema, log, stats)
     m = load_map(src.screen)
     heads = m["머리글"]
     cols = m["열"]
@@ -254,6 +257,43 @@ def build_table(src: DbSource, schema: dict, log=print, stats: dict | None = Non
     start = schema.get("data_start_row", 1)    # 엑셀과 같은 행 번호(머리글 줄 다음부터) — 검증 코드가 행 번호로 짝짓는다
     return core_sources.Table(schema["name"], Path(src.name), src.screen, heads, rows, list(range(start, start + len(rows))),
                               role_index, warnings)
+
+
+def g4_all_rows(src: DbSource):
+    """G4 제품검사 DB → 검사 All 53열 + 추가 3칸 행(머리글 2행 포함) · 건수. S3 와 같은 함수(core/qm_g4.build_rows) —
+    위 행의 MES 규격(하한 · 상한)을 읽는 곳(제품검사 산출물)이 쓴다. 지금까지 _drm_extract 추출본으로 읽던 것과 같은 행."""
+    from analysis_pipeline.core import qm_g4
+    return qm_g4.build_rows(src.db)
+
+
+def _g4_table(src: DbSource, schema: dict, log, stats):
+    """G4 제품검사 DB → 기존 G4 양식(60열, 1행 = 1시료) Table — S3 길(DB → All 양식 → G4 양식 xlsx → 엑셀 로더)과 같은 행 ·
+    값 · 행 번호. 중간 xlsx 를 쓰고 다시 읽지 않는다. xlsx 로 쓸 때의 꼴 바꿈(정수로 떨어지는 실수 → int, drm_extract._cell)과
+    엑셀 로더의 빈 행 빼기 · 머리글 폭 맞춤을 그대로 따른다(DB 값은 모두 글자라 꼴 바꿈은 실제로 일어나지 않는다)."""
+    from analysis_pipeline.core import drm_extract, g4_all
+    all_rows, count = g4_all_rows(src)
+    legacy, tcount = g4_all.to_legacy_rows(all_rows)
+    heads = core_sources.combine_headers([legacy[0], legacy[1]])
+    min_cols = schema.get("min_columns")
+    if min_cols and len(heads) < min_cols:
+        raise core_sources.SchemaError(f"{schema['name']} :: {src.name}: 열 수 {len(heads)} < 최소 {min_cols}")
+    start = schema["data_start_row"]
+    rows, excel_rows = [], []
+    for excel_row, r in enumerate(legacy[start - 1:], start=start):
+        v = tuple(drm_extract._cell(x) for x in r)
+        if not core_sources._row_has_value(v):
+            continue
+        if len(v) < len(heads):
+            v = v + (None,) * (len(heads) - len(v))
+        rows.append(v)
+        excel_rows.append(excel_row)
+    role_index, warnings = core_sources._resolve_roles(schema["name"], heads, schema["roles"], src.name,
+                                                       schema.get("assert_headers", []))
+    cnt = {**count, **{f"양식_{k}": v for k, v in tcount.items()}, "넣음_행": len(rows)}
+    if stats is not None:
+        stats.update(cnt)
+    log(f"  DB 원본 {src.name}({src.key}): " + " · ".join(f"{k} {v:,}" for k, v in cnt.items()))
+    return core_sources.Table(schema["name"], Path(src.name), src.screen, heads, rows, excel_rows, role_index, warnings)
 
 
 def _g1_project(heads, rows, cnt):

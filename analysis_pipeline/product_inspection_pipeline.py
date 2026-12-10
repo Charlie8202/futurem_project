@@ -81,14 +81,25 @@ def verdict(value, lo, hi) -> str:
     return "적합"
 
 
+def _all_sources(cfg):
+    """검사 All 양식 행(머리글 2행 포함)의 출처 목록 [(원본 표지, 행)]. G4 가 DB 원본(C1 — config.db_sources.group4)이면
+    DB 에서 All 양식을 바로 짓고(core/db_source.g4_all_rows), 아니면 지금까지처럼 _drm_extract 추출본을 읽는다."""
+    from analysis_pipeline.core import db_source as core_db_source
+    project = Path(cfg["project_dir"])
+    out = []
+    for p in core_config.source_files(cfg, "group4"):
+        if isinstance(p, core_db_source.DbSource):
+            out.append((p, core_db_source.g4_all_rows(p)[0]))
+        elif "_All_" in p.name:
+            out.append((p, core_dx.load_extract(project / "outputs" / "_drm_extract" / (p.name + ".json"))["rows"]))
+    return out
+
+
 def read_all_samples(cfg):
     """검사 All 추출본 → 시료(위 행 규격 + 아래 행 측정값). 추출본(.json)에서 직접 읽는다 — 실행용 사본은 규격 행을 버린다."""
     project = Path(cfg["project_dir"])
-    pats = [p for p in core_config.source_files(cfg, "group4") if "_All_" in p.name]
     out = []
-    for snap_path in pats:
-        ext = project / "outputs" / "_drm_extract" / (snap_path.name + ".json")
-        rows = core_dx.load_extract(ext)["rows"]
+    for snap_path, rows in _all_sources(cfg):
         heads = core_sources.combine_headers([rows[0], rows[1]])
         a = {h: i for i, h in enumerate(heads)}
         named = {it[1] for it in ITEMS}
@@ -114,7 +125,7 @@ def read_committed_samples(cfg, spec_doc):
     import openpyxl
     out = []
     for fp in core_config.source_files(cfg, "group4"):
-        if "_All_" in fp.name:
+        if "_All_" in fp.name or type(fp).__name__ == "DbSource":
             continue
         wb = openpyxl.load_workbook(fp, read_only=True, data_only=True)
         it = wb.active.iter_rows(values_only=True)
@@ -269,10 +280,8 @@ def verify(cfg, rows, scope, spec_doc):
     checks = []
     n_all = 0
     project = Path(cfg["project_dir"])
-    for p in core_config.source_files(cfg, "group4"):
-        if "_All_" not in p.name:
-            continue
-        rs = core_dx.load_extract(project / "outputs" / "_drm_extract" / (p.name + ".json"))["rows"]
+    from analysis_pipeline.core import db_raw as core_db_raw
+    for _p, rs in core_db_raw.g4_all_sources(cfg, core_config.source_files(cfg, "group4")):
         for i in range(2, len(rs)):
             no = _t(rs[i][0]) if rs[i] else ""
             if no.isdigit() and (len(rs[i]) <= 8 or _t(rs[i][8]) not in core_g4_all.SUMMARY):

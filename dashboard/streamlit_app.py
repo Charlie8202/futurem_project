@@ -32,6 +32,10 @@ from data_access import (
     load_process_ranges,
     load_sample_points,
     load_shot_points,
+    load_shot_points_db,
+    load_knead_wait_db,
+    knead_wait_meta,
+    shot_db_path,
     load_quality_specs,
     load_product_inspection,
     INSPECTION_ITEMS,
@@ -570,6 +574,31 @@ def _shot_points():
 @st.cache_data(show_spinner="혼련 대기시간 불러오는 중…")
 def _knead_wait():
     return load_knead_wait()
+
+
+# 성형 1타 조회용 DB(C1, 2026-12-10) — 고른 로트만 꺼낸다. 캐시 키 = DB 자리 · 수정 시각 · 로트 묶음(최근 몇 개만 둔다)
+@st.cache_data(show_spinner="성형 1타 불러오는 중…", max_entries=6)
+def _shot_points_db(db_key: tuple, lots: tuple):
+    return load_shot_points_db(lots)
+
+
+@st.cache_data(show_spinner="혼련 대기시간 불러오는 중…", max_entries=6)
+def _knead_wait_db(db_key: tuple, lots: tuple, cap: float):
+    return load_knead_wait_db(lots, cap)
+
+
+def _shot_db_key():
+    db = shot_db_path()
+    return (str(db), db.stat().st_mtime) if db else None
+
+
+def _shot_points_for(lots) -> pd.DataFrame:
+    """고른 로트의 성형 1타. 조회용 DB 가 있으면 그 로트만 꺼내고, 없으면(예전 run) JSON 전체에서 거른다."""
+    key = _shot_db_key()
+    if key:
+        return _shot_points_db(key, tuple(sorted(lots)))
+    raw = _shot_points()
+    return raw[raw["로트번호"].isin(lots)] if not raw.empty else raw
 
 
 @st.cache_data(show_spinner="제품검사 시료 불러오는 중…")
@@ -1197,11 +1226,11 @@ def _knead_wait_block(key: str, compact: bool = False):
     대기시간 변동의 35% 가 로트 안에서 생기고 관계도 로트 내에서만 나타나
     로트 평균으로 누르면 사라지기 때문이다.
     """
-    wait = _knead_wait()
-    if not wait or not wait.get("shots"):
+    db_key = _shot_db_key()   # 성형 1타 조회용 DB(C1) — 있으면 고른 로트 · 재고 상한 이하만 꺼낸다
+    wait = knead_wait_meta() if db_key else _knead_wait()
+    if not wait or (not db_key and not wait.get("shots")):
         st.caption("혼련 대기시간 산출물이 없습니다. `run_pipeline.py` 를 실행하세요.")
         return
-    h = {n: i for i, n in enumerate(wait["shot_headers"])}
     sc = wait.get("scope", {})
 
     # 사이드바 필터(제품·공장·shape)를 타 단위에도 적용한다
@@ -1210,14 +1239,18 @@ def _knead_wait_block(key: str, compact: bool = False):
     cap = next((float(m.group(1)) for k in sc
                 if (m := re.match(r"^([\d.]+)h초과_타$", k))), 4.0)
     lots = set(f["로트번호"].astype(str)) if "로트번호" in f.columns else None
-    rows = [r for r in wait["shots"] if r[h["혼련물대기시간h"]] <= cap
-            and (lots is None or str(r[h["로트번호"]]) in lots)]
-    if len(rows) < 100:
-        st.caption(f"현재 필터에 해당하는 타가 {len(rows):,}개로 적어 표시하지 않습니다. "
+    if db_key:
+        sw = _knead_wait_db(db_key, tuple(sorted(lots)) if lots is not None else None, cap)["shots"].copy()
+    else:
+        h = {n: i for i, n in enumerate(wait["shot_headers"])}
+        rows = [r for r in wait["shots"] if r[h["혼련물대기시간h"]] <= cap
+                and (lots is None or str(r[h["로트번호"]]) in lots)]
+        sw = pd.DataFrame(rows, columns=wait["shot_headers"])
+    if len(sw) < 100:
+        st.caption(f"현재 필터에 해당하는 타가 {len(sw):,}개로 적어 표시하지 않습니다. "
                    "사이드바 필터를 넓혀 주세요.")
         return
 
-    sw = pd.DataFrame(rows, columns=wait["shot_headers"])
     # 그룹(로트+설비+shape) 평균 대비 편차 — 형상·설비 차이를 제거
     gk = ["로트번호", "설비코드", "표준shape"]
     sw["깊이편차"] = sw["충진깊이"] - sw.groupby(gk)["충진깊이"].transform("mean")
@@ -1550,12 +1583,18 @@ def _quality_trend():
                 lot_attr = f.drop_duplicates("로트번호").set_index("로트번호")[by]
                 src[by] = src["로트번호"].map(lot_attr)
         else:
-            raw = (_batch_points() if grain == "점 · 혼련 배치" else
-                   _shot_points() if grain == "점 · 성형 1타" else _sample_points())
-            if raw.empty:
-                out.info(f"{grain} 산출물이 없습니다(현재 run).")
-                return
-            src = raw[raw["로트번호"].isin(lots)].copy()
+            if grain == "점 · 성형 1타":
+                # 고른 로트만 꺼낸다(C1 조회용 DB — 없으면 JSON 전체에서 거름). 산출물 유무는 DB · JSON 둘 다 본다
+                src = _shot_points_for(lots).copy()
+                if src.empty and shot_db_path() is None and _shot_points().empty:
+                    out.info(f"{grain} 산출물이 없습니다(현재 run).")
+                    return
+            else:
+                raw = _batch_points() if grain == "점 · 혼련 배치" else _sample_points()
+                if raw.empty:
+                    out.info(f"{grain} 산출물이 없습니다(현재 run).")
+                    return
+                src = raw[raw["로트번호"].isin(lots)].copy()
             # 혼련 배치는 혼련기가 원본에 직접 있다. 사이드바 혼련기 필터는 로트가 아니라
             # 배치 자신의 혼련기로 건다 — 로트로만 걸면 #3+#4 공유 로트의 #4 배치가 섞인다.
             if grain == "점 · 혼련 배치" and sel_mixers:

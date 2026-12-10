@@ -119,6 +119,10 @@ def main():
         # 조회 기록과 대조(조건 ③ — 이미 받은 원본이 바뀌거나 없으면 멈춤, 늘어난 것은 기록만) → All 양식(53열 + 추가 3칸)을
         # outputs/_drm_extract/ 에 추출본으로 쓴다(All 읽기 · 독립 검증이 이것을 읽는다). 실행용 G4 양식 사본은 스냅숏 뒤에 쓴다.
         qcfg = cfg.get("qm_product_inspection")
+        if "group4" in (cfg.get("db_sources") or {}):
+            # C1(2026-12-10 사용자 승인 (나)): G4 도 ② — db_sources.group4 로 DB 에서 바로 읽는다(중간 All 양식 · xlsx 없음).
+            # 원본 응답 대조는 아래 db-source-check 가 맡는다(db_raw_dirs 의 quality.db).
+            qcfg = None
         qm_rows = None
         if qcfg:
             import shutil as _sh
@@ -601,6 +605,20 @@ def main():
     if r.returncode != 0:
         man.save(); raise SystemExit(1)
 
+    # 5a-2c. 성형 1타 조회용 DB (C1, 2026-12-10 사용자 승인) ---------------------
+    # 대시보드가 고른 로트의 타만 꺼내 읽게 두 JSON(성형 1타 · 대기시간)을 SQLite 로 옮긴다. JSON 은 그대로 둔다(검증 · 예전 run).
+    shot_db = run_dir / "shot_fill" / "shot_points.db"
+    r = run([PY, "-m", "analysis_pipeline.shot_db_build", "--shot-fill-json", str(shot_fill_json),
+             "--shot-wait-json", str(wait_json), "--output-db", str(shot_db)], "성형 1타 조회용 DB")
+    man.step("shot-db-build", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+    if r.returncode != 0:
+        man.save(); raise SystemExit(1)
+    r = run([PY, "-m", "analysis_pipeline.verify_shot_db", "--shot-fill-json", str(shot_fill_json),
+             "--shot-wait-json", str(wait_json), "--db", str(shot_db)], "성형 1타 조회용 DB 독립 검증")
+    man.step("shot-db-verify", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+    if r.returncode != 0:
+        man.save(); raise SystemExit(1)
+
     # 5a-3. 샘플 단위 연계 (벽돌 1매 단위 별도 산출물) --------------------
     # 품질 변동의 31~33% 가 로트 '안' 에서 생기고 로트의 54~69% 가 한 로트 안에서
     # 적합·이탈이 공존한다. 로트 평균을 라벨로 쓰면 그 절반이 부정확하다.
@@ -721,6 +739,26 @@ def main():
             stale.unlink()
 
     # 4. 마무리 -------------------------------------------------------------
+    # 원본 DB 사본(qm/) 정리(C1, 2026-12-10 사용자 승인): 모든 단계가 PASS 면 사본의 SHA-256 을 manifest 에 적고 지운다
+    # (run 마다 7.5GB 가 쌓였다). FAIL 이 있으면 남긴다 — 그 run 을 이어 돌리거나 원인을 볼 때 쓴다.
+    qm_dir = run_dir / "qm"
+    if qm_dir.exists():
+        import hashlib as _hl
+        copies = {}
+        for fp in sorted(qm_dir.glob("*.db")):
+            h = _hl.sha256()
+            with open(fp, "rb") as fh:
+                while b := fh.read(1 << 24):
+                    h.update(b)
+            copies[fp.name] = {"sha256": h.hexdigest(), "bytes": fp.stat().st_size}
+        man.data["qm_copies"] = {"files": copies, "removed": False}
+        if man.ok:
+            import shutil as _sh3
+            _sh3.rmtree(qm_dir)
+            man.data["qm_copies"]["removed"] = True
+            print(f"  원본 DB 사본 {len(copies)}개 해시 기록 · 지움({sum(c['bytes'] for c in copies.values()) / 2**30:.1f}GB)")
+        else:
+            print("  FAIL 항목이 있어 원본 DB 사본(qm/)을 남긴다")
     man.save()
     if not args.no_current:
         core_manifest.update_current_pointer(output_root, run_dir)
