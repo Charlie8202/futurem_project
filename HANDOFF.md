@@ -11,7 +11,26 @@
 
 원본이 바뀌지 않았는지는 `python run_pipeline.py` 가 자동 확인한다.
 
-## ★ 지금 이어서 할 일 (2026-12-10 저녁 · C1 끝 — run 교체됨)
+## ★ 지금 이어서 할 일 (2026-12-11 오전 · 수집 사본 12-10 까지 갱신 · Parquet 코드 끝 — B4 계획 승인 대기)
+
+- **수집 사본 갱신(12-11)**: 8 원본 2026-12 를 12-01 ~ 12-10 으로 다시 받음(LOG 83 — 늘어난 줄 · 값 바뀜 0 · 원본 응답 같음 · DRMONE 0). 갱신 전 DB `outputs/_c2/*.db`. **대시보드엔 아직 반영 안 됨**(run 다시 돌려야).
+- ⚠ ep-login 이 EP 로그인용 창으로 로그인함 → 사용자 평소 Edge 의 메일 · 일정 · EP 포털 앱 띄우기가 끊긴 상태. 작업 끝나고 사용자에게 「EP 돌려줘」 여부 물어 `login.sh --give-back`.
+- **성형 1타 Parquet 코드 끝**(대조 run · 교체 전): 시험 `outputs/_c1p/` · 158조합 같음 · 대조 `outputs/_c1p/c1p_compare.json`. 현재 run 은 SQLite 라 대시보드는 JSON 길.
+- 배합이력: 12-09 판. C3 매일 수집에 넣기로 제안(collect 로 옮김).
+**다음 = B4 계획 보고 · 승인**(범위 2023-01-01 ~ 2026-12-10 · 대시보드 기본 기간 2023-01 · 대조 run 이 Parquet 도 확인할지 · 배합이력 다시 받을지).
+
+## 이전 중단점 (2026-12-11 · C2 끝 — run 교체됨)
+
+**C2 = 날씨를 기상청 API허브 DB 로**(사용자 승인 12-10 — 범위 (가) 지금 CSV 범위 2023-08-01 ~ 2026-11-23, 넓히는 것은 B4). 커밋 안 함.
+- 수집 `analysis_pipeline/collect/collect_kma_weather.py`(읽기 · kma_sfctm3 · 지점 138 · 한 달 한 번 조회) → 원본 응답 `raw/kma/sfctm3_138/<연도>/*.txt.gz` 48개 · DB `data/kma_weather.db`(fetch_log SHA-256 · rows = 시각 하나). 2023-01 ~ 2026-12-10 18시 34,555시간 · 빠진 시간 0. 키 = `%USERPROFILE%\.futurem\kma_api_key.json`(저장소 · 로그 · 원본에 키 글자 없음 확인).
+- 대조 `outputs/_c2/c2_compare.py`: CSV 29,041시간 7칸(기온 · 습도 · 강수 · 풍속 · 풍향 · 증기압 · 이슬점) 모두 같음 — 풍향 API 36방위 ×10 = CSV, 기온 · 이슬점 −9.0 ℃ 는 실제 값(결측 = −99).
+- 파이프라인: `db_source` 키 `weather`(`_weather_table` · `weather_rows` — CSV 17칸 꼴 · 풍향 ×10 · 결측 빈칸) · 검증 `db_raw.weather_csv_rows` · `open_csv_rows`(verify_lot_dataset · verify_weather_link). run 없이 대조 `c2_load_compare.py` load_hourly 29,041시간 같음.
+- 대조 run `outputs/run_20261210_193525` 전체 PASS(40 + 3 SKIP) · C1 run 과 JSON 12개 바이트 같음 · 날씨 2개는 출처 이름만 · 모델 · 조기경보 같음 · 원본 해시 「DB 로 바뀜」 16 → 21(날씨 CSV 5).
+- **교체(12-11 사용자 승인)**: 본 config `db_sources.weather` · `db_raw_dirs["kma_weather.db"]`(이전 `outputs/_c2/config.before_c2.json`) · current.txt → `run_20261210_193525`(이전 `outputs/_c2/current.before_c2.txt`) · 8502 다시 띄움(29984 → 23052, 8503 30292 → 30036). 화면 오류 0 · 대기시간 블록 같음 · 일 기온 1,211일.
+- 날씨 CSV 6개는 원본으로 그대로 둠(분석 입력에서만 빠짐).
+**다음**: 성형 1타 (가) Parquet(사용자 승인 12-10 — 약 2시간 · 대조 run 1회) → B4 (나) DB 전체 2023-01~ → C3 매일 수집. 커밋은 요청 때(C2 코드 + raw/kma 48개, DB 제외).
+
+## 이전 중단점 (2026-12-10 저녁 · C1 끝 — run 교체됨)
 
 **C1 = 성형 1타 조회용 SQLite + G4 ② 방식 + run 끝 `qm/` 사본 정리**(사용자 승인 12-10 — 대조 (가) 전 제품 · 사본 정리 함께 · G4 (나) C1 과 함께). 커밋 안 함 · 본 config 안 바꿈 · 8502 그대로.
 - 새 코드: `analysis_pipeline/shot_db_build.py`(JSON 둘 → `shot_fill/shot_points.db`, 상대충진(타) · 이상치 미리 계산) · `verify_shot_db.py`(독립 — 줄 · 칸 · 해시 · 상대충진 다시 계산).

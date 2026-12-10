@@ -284,7 +284,15 @@
 - `retry_skipped_by_material.py` — 건너뛴 날을 재질별(`<재질>*`)로 다시 조회
 - 검증: 2023~2026 34,384행 5기준 통과(LOG 74). **파이프라인 · Dataset 은 아직 이 DB 를 읽지 않는다**(S3 승인 전)
 
-## C1 — 성형 1타 조회용 SQLite · G4 ② · run 끝 사본 정리 (2026-12-10, LOG 82) — 이 절이 최신
+## C2 — 날씨 DB · 성형 1타 Parquet (2026-12-10 ~ 11, LOG 83) — 이 절이 최신
+
+- 현재 run `outputs/run_20261210_193525` — **43단계: 40 PASS + 3 SKIP** · Dataset 6,706 × 257 · 원본 = 전부 직접 조회 DB(날씨 포함) · 파일 원본 = reference 만
+- `analysis_pipeline/collect/collect_kma_weather.py`(새) 기상청 API허브 kma_sfctm3 · `--from/--to/--until/--refetch` · `data/kma_weather.db` · `raw/kma/sfctm3_138/`
+- `core/db_source` 키 `weather`(`_weather_table` · `weather_rows` · `WEATHER_FROM/TO` = 2023-08-01 ~ 2026-11-23) · `core/db_raw.weather_csv_rows` · `open_csv_rows` · config `db_sources.weather` · `db_raw_dirs["kma_weather.db"]`
+- `shot_db_build` · `verify_shot_db` = **Parquet**(`--out-dir` · `--dir`) · 대시보드 `data_access.shot_db_path`(폴더) · `_shot_read`(pyarrow.dataset) — 현재 run 은 아직 SQLite(`shot_points.db`)라 대시보드는 JSON 길로 읽는다(새 run 에서 Parquet)
+- 알려진 것: 전 제품 성형 1타 화면 시간의 대부분은 칸 집계 · 브라우저 그리기(읽기 아님) · 배합이력은 따로 받는 스크립트(`outputs/_b1/collect_mix_history.py`)
+
+## C1 — 성형 1타 조회용 SQLite · G4 ② · run 끝 사본 정리 (2026-12-10, LOG 82)
 
 - 현재 run `outputs/run_20261210_182820` — **43단계: 40 PASS + 3 SKIP** · Dataset **6,706 × 257**(이전 run 과 바이트 같음) · run 0.58GB(원본 DB 사본 지움)
 - `analysis_pipeline/shot_db_build.py`(새) shot_fill.json · shot_wait.json → `shot_fill/shot_points.db`(표 shot_fill · shot_wait · meta, 상대충진(타) · 이상치 미리 계산) · `verify_shot_db.py`(새, 독립)

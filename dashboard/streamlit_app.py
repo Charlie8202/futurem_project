@@ -588,8 +588,8 @@ def _knead_wait_db(db_key: tuple, lots: tuple, cap: float):
 
 
 def _shot_db_key():
-    db = shot_db_path()
-    return (str(db), db.stat().st_mtime) if db else None
+    d = shot_db_path()     # 조회용 파일 폴더(C1 · 12-11 Parquet) — 캐시 열쇠 = 폴더 · meta 수정 시각
+    return (str(d), (d / "shot_points_meta.json").stat().st_mtime) if d else None
 
 
 def _shot_points_for(lots) -> pd.DataFrame:

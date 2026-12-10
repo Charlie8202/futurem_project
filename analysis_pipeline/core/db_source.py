@@ -35,7 +35,8 @@ SCREEN_OF = {"group3": "molding_inspect", "knead_psd": "knead_psd", "material_cf
              "material_inbound": "material_inbound", "group2": "mes_molding_monitor",
              "material_usage": "mes_knead_usage", "material_usage_binder": "mes_knead_usage",
              "group1": "mes_knead_usage", "dry_furnace": "mes_dry_furnace",
-             "group4": "product_inspect"}   # C1(2026-12-10 사용자 승인 (나)) — G4 제품검사도 ② 로(S3 의 중간 xlsx 없앰)
+             "group4": "product_inspect",
+             "weather": "kma_sfctm3"}       # C2(2026-12-10 사용자 승인) — 날씨 = 기상청 API허브 지상관측 시간자료(collect_kma_weather)   # C1(2026-12-10 사용자 승인 (나)) — G4 제품검사도 ② 로(S3 의 중간 xlsx 없앰)
 
 M25 = "M-25FR"
 MYH = "MY-H53"
@@ -185,6 +186,8 @@ def build_table(src: DbSource, schema: dict, log=print, stats: dict | None = Non
     """DB → Table. stats 에 건수(범위 밖 · 빈 열쇠 · 1c 배치 규칙)를 채운다."""
     if src.key == "group4":
         return _g4_table(src, schema, log, stats)
+    if src.key == "weather":
+        return _weather_table(src, schema, log, stats)
     m = load_map(src.screen)
     heads = m["머리글"]
     cols = m["열"]
@@ -294,6 +297,68 @@ def _g4_table(src: DbSource, schema: dict, log, stats):
         stats.update(cnt)
     log(f"  DB 원본 {src.name}({src.key}): " + " · ".join(f"{k} {v:,}" for k, v in cnt.items()))
     return core_sources.Table(schema["name"], Path(src.name), src.screen, heads, rows, excel_rows, role_index, warnings)
+
+
+# ── 날씨(C2) ─────────────────────────────────────────────────────────────────────────────────────────────
+# 지금 CSV(기상청 ASOS 시간자료, 사용자 다운로드)와 같은 17칸 · 같은 글자 꼴로 짓는다 — 하위(load_weather · 검증)는 고치지 않는다.
+# 칸 대응(2026-12-10 대조: 2023-08-01 ~ 2026-11-23 29,041시간 7칸 모두 같음): 기온 TA · 강수량 RN · 풍속 WS · 풍향 WD×10
+# (API 36방위 = 10° 단위 · CSV 는 도) · 습도 HM · 증기압 PV · 이슬점 TD. QC 플래그 · 적설은 API 에 없어 빈칸(파이프라인이 읽지 않음).
+# 결측(API 표시 → 빈칸): 기온 · 이슬점은 −50 이하(−99 류)만 — −9.0 ℃ 는 실제 값이다(CSV 도 같은 시각 −9). 그 밖 칸은 음수
+# (−9 · −9.0 — 습도 · 풍속 · 풍향 · 증기압 · 강수는 음수가 될 수 없다). 그 밖 값은 서버 글자 그대로.
+# 범위(사용자 결정 12-10 (가)): 지금 CSV 범위 2023-08-01 00:00 ~ 2026-11-23 00:00 — 넓히는 것은 B4.
+WEATHER_HEADS = ["지점", "지점명", "일시", "기온(°C)", "기온 QC플래그", "강수량(mm)", "강수량 QC플래그", "풍속(m/s)",
+                 "풍속 QC플래그", "풍향(16방위)", "풍향 QC플래그", "습도(%)", "습도 QC플래그", "증기압(hPa)", "이슬점온도(°C)",
+                 "적설(cm)", "3시간신적설(cm)"]
+WEATHER_FROM, WEATHER_TO = "202308010000", "202611230000"
+STATION_NAME = {"138": "포항"}
+
+
+def _wx_val(v, col):
+    if v is None or v == "":
+        return None
+    try:
+        f = float(v)
+    except ValueError:
+        return v
+    if col in ("TA", "TD"):
+        return None if f <= -50 else v
+    if f < 0:
+        return None
+    if col == "WD":
+        return str(int(round(f * 10)))
+    return v
+
+
+def weather_rows(con, lo=WEATHER_FROM, hi=WEATHER_TO):
+    """kma_weather.db rows → CSV 꼴 값 줄(머리글 빼고), 시각 순."""
+    out = []
+    for k, j in con.execute("SELECT row_key, data_json FROM rows WHERE row_key BETWEEN ? AND ? ORDER BY row_key", (lo, hi)):
+        d = json.loads(j)
+        t = f"{k[:4]}-{k[4:6]}-{k[6:8]} {k[8:10]}:{k[10:12]}"
+        stn = d.get("STN")
+        out.append([stn, STATION_NAME.get(stn, stn), t, _wx_val(d.get("TA"), "TA"), None, _wx_val(d.get("RN"), "RN"), None,
+                    _wx_val(d.get("WS"), "WS"), None, _wx_val(d.get("WD"), "WD"), None, _wx_val(d.get("HM"), "HM"), None,
+                    _wx_val(d.get("PV"), "PV"), _wx_val(d.get("TD"), "TD"), None, None])
+    return out
+
+
+def _weather_table(src: DbSource, schema: dict, log, stats):
+    con = sqlite3.connect(f"file:{src.db}?mode=ro", uri=True)
+    try:
+        rows = weather_rows(con)
+        total = con.execute("SELECT COUNT(*) FROM rows").fetchone()[0]
+    finally:
+        con.close()
+    rows = [tuple(r) for r in rows]
+    cnt = {"DB 시각": total, "범위밖": total - len(rows), "넣음": len(rows)}
+    if stats is not None:
+        stats.update(cnt)
+    log(f"  DB 원본 {src.name}({src.key}): " + " · ".join(f"{k} {v:,}" for k, v in cnt.items()))
+    role_index, warnings = core_sources._resolve_roles(schema["name"], WEATHER_HEADS, schema["roles"], src.name,
+                                                       schema.get("assert_headers", []))
+    start = schema.get("data_start_row", 2)
+    return core_sources.Table(schema["name"], Path(src.name), src.screen, list(WEATHER_HEADS), rows,
+                              list(range(start, start + len(rows))), role_index, warnings)
 
 
 def _g1_project(heads, rows, cnt):

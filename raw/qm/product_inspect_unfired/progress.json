@@ -801,6 +801,22 @@
     }
    },
    "at": "2026-12-07T14:40:50"
+  },
+  "20261201_20261210": {
+   "mode": "month",
+   "rows": 50,
+   "split": null,
+   "detail": {
+    "findAll": {
+     "rows": 50,
+     "dup": 0,
+     "new": 42,
+     "same": 8,
+     "changed_rows": 0,
+     "changed_cells": 0
+    }
+   },
+   "at": "2026-12-11T07:33:17"
   }
  }
 }

@@ -166,3 +166,45 @@ def g4_all_sources(cfg, files):
             d = json.loads((project / "outputs" / "_drm_extract" / (p.name + ".json")).read_text(encoding="utf-8"))
             out.append((p, [r["value"] if isinstance(r, dict) and "value" in r else r for r in d["rows"]]))
     return out
+
+
+def weather_csv_rows(src):
+    """검증 코드용: 날씨 DB 원본 → CSV 를 csv.reader 로 읽을 때와 같은 꼴의 줄(머리글 줄 포함, 빈칸 = '').
+
+    본체(core/db_source.weather_rows)와 따로 적는다 — 범위 2023-08-01 00:00 ~ 2026-11-23 00:00(사용자 결정 12-10 (가)) ·
+    기온 · 이슬점 결측 = −50 이하 · 그 밖 칸 결측 = 음수 · 풍향 ×10."""
+    heads = ["지점", "지점명", "일시", "기온(°C)", "기온 QC플래그", "강수량(mm)", "강수량 QC플래그", "풍속(m/s)", "풍속 QC플래그",
+             "풍향(16방위)", "풍향 QC플래그", "습도(%)", "습도 QC플래그", "증기압(hPa)", "이슬점온도(°C)", "적설(cm)", "3시간신적설(cm)"]
+
+    def val(v, col):
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            return "" if v is None else str(v)
+        if (col in ("TA", "TD") and f <= -50) or (col not in ("TA", "TD") and f < 0):
+            return ""
+        return str(int(round(f * 10))) if col == "WD" else str(v)
+
+    out = [heads]
+    con = sqlite3.connect(f"file:{Path(src.db)}?mode=ro", uri=True)
+    try:
+        recs = sorted((k, json.loads(j)) for k, j in con.execute("SELECT row_key, data_json FROM rows"))
+    finally:
+        con.close()
+    for k, d in recs:
+        if not ("202308010000" <= k <= "202611230000"):
+            continue
+        t = f"{k[0:4]}-{k[4:6]}-{k[6:8]} {k[8:10]}:{k[10:12]}"
+        out.append([d["STN"], "포항" if d["STN"] == "138" else d["STN"], t, val(d.get("TA"), "TA"), "",
+                    val(d.get("RN"), "RN"), "", val(d.get("WS"), "WS"), "", val(d.get("WD"), "WD"), "",
+                    val(d.get("HM"), "HM"), "", val(d.get("PV"), "PV"), val(d.get("TD"), "TD"), "", ""])
+    return out
+
+
+def open_csv_rows(fp, encoding="cp949"):
+    """검증 코드용: 날씨 원본 하나 → csv.reader 줄 목록. DB 원본이면 weather_csv_rows."""
+    if is_db(fp):
+        return weather_csv_rows(fp)
+    import csv
+    with open(fp, encoding=encoding, newline="") as fh:
+        return list(csv.reader(fh))

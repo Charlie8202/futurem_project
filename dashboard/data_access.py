@@ -239,54 +239,49 @@ def _shot_frame(raw: pd.DataFrame, files, names, pre: pd.DataFrame | None = None
     return out
 
 
-# ---------------------------------------------------------------- 성형 1타 조회용 DB (C1, 2026-12-10 사용자 승인)
-# run 안 shot_fill/shot_points.db(analysis_pipeline/shot_db_build). 있으면 고른 로트의 타만 꺼내 읽는다 —
-# JSON 전체(172MB · 61MB)를 읽고 거르던 것과 같은 결과(꺼내는 범위 = 고른 로트의 타 전부, 줄 순서 = JSON 순서).
-# 없으면(예전 run) None 을 돌려 JSON 길로 간다. 시험 때만 FUTUREM_SHOT_DB 로 자리를 바꾼다.
-SHOT_DB_NAME = "shot_points.db"
+# ---------------------------------------------------------------- 성형 1타 조회용 파일 (C1, 2026-12-10 · 12-11 Parquet, 사용자 승인)
+# run 안 shot_fill/shot_fill.parquet · shot_wait.parquet · shot_points_meta.json(analysis_pipeline/shot_db_build).
+# 있으면 고른 로트의 타만 읽는다 — JSON 전체(172MB · 61MB)를 읽고 거르던 것과 같은 결과(꺼내는 범위 = 고른 로트의 타 전부,
+# 줄 순서 = JSON 순서 = _rowid). 없으면(예전 run) None 을 돌려 JSON 길로 간다. 시험 때만 FUTUREM_SHOT_DB(폴더)로 자리를 바꾼다.
+SHOT_META_NAME = "shot_points_meta.json"
 
 
 def shot_db_path() -> Path | None:
+    """조회용 파일이 든 폴더(meta 가 있으면). 없으면 None."""
     import os
     env = os.environ.get("FUTUREM_SHOT_DB")
-    if env:
-        return Path(env) if Path(env).exists() else None
-    run = _current_run()
-    fp = run / "shot_fill" / SHOT_DB_NAME if run else None
-    return fp if fp and fp.exists() else None
+    d = Path(env) if env else (_current_run() / "shot_fill" if _current_run() else None)
+    return d if d and (d / SHOT_META_NAME).exists() and (d / "shot_fill.parquet").exists() else None
 
 
-def _shot_db_query(table: str, lots, extra_where: str = "", params=()) -> tuple[pd.DataFrame, dict] | None:
-    """고른 로트의 줄만 rowid(JSON) 순으로. 로트 목록은 임시 표에 넣고 JOIN(IN 목록 길이 제한 회피)."""
-    import sqlite3
-    db = shot_db_path()
-    if db is None:
-        return None
-    con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
-    try:
-        meta = {k: json.loads(v) for k, v in con.execute("SELECT key, value FROM meta")}
-        con.execute("CREATE TEMP TABLE pick (lot TEXT PRIMARY KEY)")
-        con.executemany("INSERT OR IGNORE INTO pick VALUES (?)", ((str(x),) for x in lots))
-        sql = (f'SELECT t.* FROM "{table}" t JOIN pick p ON t."로트번호" = p.lot'
-               f'{" WHERE " + extra_where if extra_where else ""} ORDER BY t.rowid')
-        frame = pd.read_sql_query(sql, con, params=params)
-        if frame.empty:
-            # 빈 결과는 열 꼴이 없다 — 표에 적힌 꼴로 맞춘다(JSON 길의 빈 표와 같은 꼴)
-            kinds = {r[1]: r[2] for r in con.execute(f'PRAGMA table_info("{table}")')}
-            frame = frame.astype({c: {"INTEGER": "int64", "REAL": "float64"}.get(kinds.get(c), "str")
-                                  for c in frame.columns})
-    finally:
-        con.close()
-    return frame, meta
+def _shot_meta(d: Path) -> dict:
+    return json.loads((d / SHOT_META_NAME).read_text(encoding="utf-8"))
+
+
+def _shot_read(d: Path, table: str, lots, cap: float | None = None) -> pd.DataFrame:
+    """고른 로트의 줄만(Parquet 행 거르기) · JSON 순서로. cap 이 있으면 혼련물대기시간h ≤ cap 도."""
+    import pyarrow as pa
+    import pyarrow.compute as pc
+    import pyarrow.dataset as ds
+    dset = ds.dataset(str(d / f"{table}.parquet"), format="parquet")
+    flt = None
+    if lots is not None:   # 빈 목록도 글자 꼴로(빈 결과) — 꼴 없는 빈 목록은 pyarrow 가 거절한다
+        flt = pc.field("로트번호").isin(pa.array([str(x) for x in lots], type=pa.string()))
+    if cap is not None:
+        c = pc.field("혼련물대기시간h") <= cap
+        flt = c if flt is None else (flt & c)
+    t = dset.to_table(filter=flt)
+    frame = t.to_pandas()
+    return frame.sort_values("_rowid", kind="stable").drop(columns="_rowid").reset_index(drop=True)
 
 
 def load_shot_points_db(lots) -> pd.DataFrame | None:
-    """성형 1타 — 조회용 DB 에서 고른 로트만. 화면 표 꼴은 load_shot_points 와 같다. DB 없으면 None."""
-    got = _shot_db_query("shot_fill", lots)
-    if got is None:
+    """성형 1타 — 조회용 파일에서 고른 로트만. 화면 표 꼴은 load_shot_points 와 같다. 파일 없으면 None."""
+    d = shot_db_path()
+    if d is None:
         return None
-    raw, meta = got
-    m = meta["shot_fill"]
+    m = _shot_meta(d)["shot_fill"]
+    raw = _shot_read(d, "shot_fill", lots)
     pre = raw[["상대충진(타)", "_무효_충진비율(타)"]]
     raw = raw[m["shot_headers"]]
     out = _shot_frame(raw, m.get("files", []), m.get("equipment_names", []), pre=pre)
@@ -296,39 +291,21 @@ def load_shot_points_db(lots) -> pd.DataFrame | None:
 
 
 def load_knead_wait_db(lots, cap: float) -> dict | None:
-    """혼련물 대기시간 — 조회용 DB 에서 고른 로트 · 재고 상한 이하만. load_knead_wait 와 같은 dict 꼴
-    (shots = 이미 거른 줄). DB 없으면 None. lots=None 이면 로트로 거르지 않는다(지금 블록과 같음)."""
-    import sqlite3
-    db = shot_db_path()
-    if db is None:
+    """혼련물 대기시간 — 조회용 파일에서 고른 로트 · 재고 상한 이하만. load_knead_wait 와 같은 dict 꼴
+    (shots = 이미 거른 줄). 파일 없으면 None. lots=None 이면 로트로 거르지 않는다(지금 블록과 같음)."""
+    d = shot_db_path()
+    if d is None:
         return None
-    if lots is None:
-        con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
-        try:
-            meta = {k: json.loads(v) for k, v in con.execute("SELECT key, value FROM meta")}
-            frame = pd.read_sql_query('SELECT * FROM shot_wait WHERE "혼련물대기시간h" <= ? ORDER BY rowid',
-                                      con, params=(cap,))
-        finally:
-            con.close()
-    else:
-        frame, meta = _shot_db_query("shot_wait", lots, 't."혼련물대기시간h" <= ?', (cap,))
-    m = dict(meta["shot_wait"])
+    m = dict(_shot_meta(d)["shot_wait"])
+    frame = _shot_read(d, "shot_wait", lots, cap)
     m["shots"] = frame[m["shot_headers"]]
     return m
 
 
 def knead_wait_meta() -> dict | None:
-    """대기시간 산출물의 표 밖 정보(scope 등)만 — 재고 상한을 먼저 알아야 거를 수 있다. DB 없으면 None."""
-    import sqlite3
-    db = shot_db_path()
-    if db is None:
-        return None
-    con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
-    try:
-        row = con.execute("SELECT value FROM meta WHERE key = 'shot_wait'").fetchone()
-    finally:
-        con.close()
-    return json.loads(row[0]) if row else None
+    """대기시간 산출물의 표 밖 정보(scope 등)만 — 재고 상한을 먼저 알아야 거를 수 있다. 파일 없으면 None."""
+    d = shot_db_path()
+    return _shot_meta(d).get("shot_wait") if d else None
 
 
 # 제품검사 1시료(product_inspection 산출물) 측정 항목 — 산출물 열 이름 그대로(물성 4 · 화학 8).

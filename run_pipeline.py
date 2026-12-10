@@ -605,16 +605,16 @@ def main():
     if r.returncode != 0:
         man.save(); raise SystemExit(1)
 
-    # 5a-2c. 성형 1타 조회용 DB (C1, 2026-12-10 사용자 승인) ---------------------
-    # 대시보드가 고른 로트의 타만 꺼내 읽게 두 JSON(성형 1타 · 대기시간)을 SQLite 로 옮긴다. JSON 은 그대로 둔다(검증 · 예전 run).
-    shot_db = run_dir / "shot_fill" / "shot_points.db"
+    # 5a-2c. 성형 1타 조회용 파일 (C1, 2026-12-10 · 12-11 Parquet, 사용자 승인) ---------------------
+    # 대시보드가 고른 로트의 타만 꺼내 읽게 두 JSON(성형 1타 · 대기시간)을 Parquet 으로 옮긴다. JSON 은 그대로 둔다(검증 · 예전 run).
+    shot_dir = run_dir / "shot_fill"
     r = run([PY, "-m", "analysis_pipeline.shot_db_build", "--shot-fill-json", str(shot_fill_json),
-             "--shot-wait-json", str(wait_json), "--output-db", str(shot_db)], "성형 1타 조회용 DB")
+             "--shot-wait-json", str(wait_json), "--out-dir", str(shot_dir)], "성형 1타 조회용 파일(Parquet)")
     man.step("shot-db-build", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
     if r.returncode != 0:
         man.save(); raise SystemExit(1)
     r = run([PY, "-m", "analysis_pipeline.verify_shot_db", "--shot-fill-json", str(shot_fill_json),
-             "--shot-wait-json", str(wait_json), "--db", str(shot_db)], "성형 1타 조회용 DB 독립 검증")
+             "--shot-wait-json", str(wait_json), "--dir", str(shot_dir)], "성형 1타 조회용 파일 독립 검증")
     man.step("shot-db-verify", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
     if r.returncode != 0:
         man.save(); raise SystemExit(1)

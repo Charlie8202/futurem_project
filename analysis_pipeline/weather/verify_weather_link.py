@@ -92,9 +92,9 @@ def lot_tokens(v):
 def read_weather_csv(cfg):
     station = str(cfg.get("weather_station") or "").strip()
     by_hour = {}
+    from analysis_pipeline.core import db_raw as core_db_raw
     for pattern_file in core_config.source_files(cfg, "weather"):
-        with open(pattern_file, encoding="cp949", newline="") as fh:
-            rows = list(csv.reader(fh))
+        rows = core_db_raw.open_csv_rows(pattern_file)   # C2 — 날씨 DB 원본이면 독립 읽기
         for row in rows[1:]:
             if not any(c.strip() for c in row):
                 continue

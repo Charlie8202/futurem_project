@@ -421,8 +421,7 @@ def read_weather(cfg):
     station = str(cfg.get("weather_station") or "").strip()
     by_hour = {}
     for p in core_config.source_files(cfg, "weather"):
-        with open(p, encoding="cp949", newline="") as fh:
-            rows = list(csv.reader(fh))
+        rows = core_db_raw.open_csv_rows(p)   # C2 — 날씨 DB 원본이면 독립 읽기
         for row in rows[1:]:
             if not any(c.strip() for c in row):
                 continue
