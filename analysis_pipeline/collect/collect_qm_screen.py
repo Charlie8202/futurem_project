@@ -25,7 +25,7 @@ import traceback
 from pathlib import Path
 
 from analysis_pipeline.collect import collect_product_inspect as base
-from analysis_pipeline.collect import qm_client
+from analysis_pipeline.collect import ep_guard, qm_client
 
 PROJECT = base.PROJECT
 PAUSE = base.PAUSE
@@ -309,8 +309,8 @@ class Run:
         prog = json.loads(self.progress.read_text(encoding="utf-8")) if self.progress.exists() else {"done": {}}
         q = MesReader() if self.spec.get("system") == "MES" else qm_client.Qm()
         try:
-            if not q.alive():
-                q.login()
+            # 2026-12-11 사용자 결정: 사람의 평소 Edge EP 로그인만 빌린다(ep_guard) — 안 서면 멈추고 알린다(종료 3)
+            ep_guard.stand(q._m if isinstance(q, MesReader) else q)
             self.log(f"== {self.spec['title']} · 로그인 {q.user.get('USER_ID')}")
             for y in years:
                 self.log(f"== {y}년 시작")
@@ -353,7 +353,7 @@ class Run:
                 self.log(f"== {y}년 끝 — 행 {total}")
             self.log("ALL DONE")
             return 0
-        except qm_client.SessionExpired as exc:
+        except (qm_client.SessionExpired, ep_guard.EpNotStanding) as exc:
             self.log(f"STOP 세션 끊김: {exc}")
             return 3
         except Exception as exc:  # noqa: BLE001

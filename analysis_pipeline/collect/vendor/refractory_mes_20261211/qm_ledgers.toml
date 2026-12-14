@@ -1,0 +1,237 @@
+# 품질관리(QM) 원장 정의 — 원장 하나가 검사실적조회 화면 하나의 받을 표 하나다. qm.py fetch 가 이 파일을 읽어 기간을 나눠 받는다.
+#
+# 칸
+#   menu       사람이 부르는 메뉴 이름(검사실적조회 > 내화물공장)
+#   service    화면 서비스(<화면>-service)
+#   actions    보낼 동작 — 여럿이면 같은 줄을 동작마다 다른 열로 채우는 화면이다. 줄을 key 로 맞춰 빈 칸을 채워 합친다(동작끼리 같은
+#              칸의 값이 어긋나면 받기를 멈춘다)
+#   dataset    답에서 받을 표
+#   key        한 날 안에서 줄을 가르는 열 — 동작을 합칠 때만 쓴다(원장은 날을 통째로 바꿔 끼워 키를 안 세운다)
+#   keep       {열 = 값} 인 줄만 담는다 — 한 답에 두 꼴의 줄이 섞인 화면
+#   chunk      한 요청에 보내는 날 수 — 1 이면 하루씩. 기간 하나가 그 날들의 합과 같은 줄을 낸다고 잰 원장만 1 보다 크다
+#   note       재서 안 이 원장의 문제 — 원장 목록이 「알려진 문제」로 그대로 싣는다
+#   again      오늘부터 거슬러 이 날 수 안의 날은 받아 두었어도 다시 받는다 — 검사가 뒤늦게 붙어 받아 둔 날에 줄이 느는 화면
+#   [ledger.<이름>.dates]  from · to = 날짜 칸 이름 · column = 서버가 날 거름을 거는 열(없으면 요청한 날이 그 줄의 날 — chunk 가 1 이어야 한다)
+#   [ledger.<이름>.fixed]  늘 같은 조건 — 화면의 나머지 조건은 빈 글자(전부)로 간다
+#   [ledger.<이름>.melt]   항목마다 열을 늘어놓은 넓은 표(「<항목 코드>_<값 종류>」)를 「줄 × 항목」 한 줄씩으로 펼친다 — fields = 값 종류 열 ·
+#                          names = 같은 답의 항목 이름 표(INSPT_ITEM_CD → INSPT_ITEM_NM)
+#
+# 원장에 안 든 메뉴 — MHP가공실적(q110207180): 서버의 조회 SQL 이 틀려(ORA-00904) 줄이 안 온다 · 품질경향(q110s00020): 제품 검사실적
+# 줄의 부분 집합이라 그 원장을 쓴다
+
+[ledger.raw_receipt]
+menu = "원부재료 입고검사실적 조회"
+note = "평균값(이 원장)과 회차값 원장(raw_receipt_round)의 값이 20176 칸 가운데 326 칸 어긋난다 — 어느 쪽이 화면의 값인가는 안 쟀다"
+service = "q110d01110-service"
+actions = ["find"]
+dataset = "findResult"
+chunk = 31
+again = 31
+[ledger.raw_receipt.dates]
+from = "p_strFromDt"
+to = "p_strToDt"
+column = "SMPLNG_DT"
+[ledger.raw_receipt.fixed]
+p_strPlnt = "P100"
+
+[ledger.raw_receipt_round]
+menu = "원부재료 입고검사실적 조회(회차값)"
+note = "평균값 원장(raw_receipt)과 326 칸이 어긋난다 — 어느 쪽이 화면의 값인가는 안 쟀다"
+service = "q110d01110-service"
+actions = ["findRaw"]
+dataset = "findValResult"
+chunk = 1
+again = 31
+[ledger.raw_receipt_round.dates]
+from = "p_strFromDt"
+to = "p_strToDt"
+[ledger.raw_receipt_round.fixed]
+p_strPlnt = "P100"
+
+[ledger.crush_full]
+menu = "분쇄 전절목 실적 조회"
+service = "q110203120-service"
+actions = ["find"]
+dataset = "findResult"
+chunk = 31
+[ledger.crush_full.dates]
+from = "v_dFrom"
+to = "v_dTo"
+column = "RQST_DT"
+
+[ledger.crush_ctrl]
+menu = "분쇄 관리절목 검사실적 조회"
+service = "q110203130-service"
+actions = ["find"]
+dataset = "findResult"
+chunk = 31
+[ledger.crush_ctrl.dates]
+from = "v_dFrom"
+to = "v_dTo"
+column = "RQST_DT"
+
+[ledger.mix_full]
+menu = "혼련 전절목 실적 조회"
+service = "q110204120-service"
+actions = ["find"]
+dataset = "findResult"
+chunk = 31
+[ledger.mix_full.dates]
+from = "v_dFrom"
+to = "v_dTo"
+column = "RQST_DT"
+
+[ledger.mix_ctrl]
+menu = "혼련 관리절목 검사실적 조회"
+service = "q110204130-service"
+actions = ["find"]
+dataset = "findResult"
+chunk = 31
+[ledger.mix_ctrl.dates]
+from = "v_dFrom"
+to = "v_dTo"
+column = "INSPT_DT"
+
+[ledger.mix_recipe]
+menu = "혼련 관리절목 검사실적 조회(배합)"
+service = "q110204130-service"
+actions = ["findInsptMix"]
+dataset = "findResult"
+keep = { DT_TP = "2_MIX_VAL" }
+chunk = 1                       # 배합 줄에는 날 열이 없다 — 서버가 검사일로 거른 하루씩 받는다
+[ledger.mix_recipe.dates]
+from = "v_dFrom"
+to = "v_dTo"
+
+[ledger.forming]
+menu = "성형 검사실적조회"
+service = "q110206120-service"
+actions = ["find"]
+dataset = "findResult"
+chunk = 31
+[ledger.forming.dates]
+from = "v_dFrom"
+to = "v_dTo"
+column = "RQST_DT"
+
+[ledger.firing]
+menu = "소성 검사실적조회"
+service = "q110205120-service"
+actions = ["findAll"]
+dataset = "findResult"
+chunk = 31
+[ledger.firing.dates]
+from = "v_dFrom"
+to = "v_dTo"
+column = "RQST_DT"
+
+[ledger.sorting]
+menu = "선별 검사실적조회"
+service = "m310100110-service"
+actions = ["find"]
+dataset = "oprtRsltResult"
+chunk = 1
+[ledger.sorting.dates]
+from = "P_FROM_WK_DAY"
+to = "P_TO_WK_DAY"
+column = "WK_DT"
+[ledger.sorting.fixed]
+P_MKG_OP = "Q"
+
+[ledger.product]
+menu = "제품 검사실적조회"
+service = "q110207140-service"
+actions = ["findAll", "find40", "find21"]
+dataset = "findResult"
+key = ["RQST_NO", "INSPT_SEQ"]
+chunk = 31
+again = 14
+[ledger.product.dates]
+from = "v_dFrom"
+to = "v_dTo"
+column = "RQST_DT"
+[ledger.product.fixed]
+p_strDtTp = "R"
+
+[ledger.cip]
+menu = "CIP제품 검사실적 조회"
+service = "q110207190-service"
+actions = ["find"]
+dataset = "rqstNoResult"
+chunk = 31
+again = 14
+[ledger.cip.dates]
+from = "p_strFromDt"
+to = "p_strToDt"
+column = "RQST_DT"
+
+[ledger.shipping]
+menu = "출하제품 검사실적조회"
+service = "q110207200-service"
+actions = ["findAll"]
+dataset = "findShipList"
+chunk = 31
+[ledger.shipping.dates]
+from = "p_strFromDt"
+to = "p_strToDt"
+column = "SHP_DAY"
+
+[ledger.sourcing]
+menu = "소싱품 검사실적 조회"
+service = "q110208130-service"
+actions = ["find"]
+dataset = "findResult"
+chunk = 31
+again = 366
+[ledger.sourcing.dates]
+from = "strFromDt"
+to = "strToDt"
+column = "RQST_DT"
+[ledger.sourcing.melt]           # 항목 130 개 × 값 종류 일곱의 넓은 표를 「의뢰 × 항목」 줄로 — 값이 든 항목만 줄이 된다
+fields = ["RST_VAL1_1", "RST_VAL1_2", "RST_VAL2_1", "RST_VAL2_2", "CERT_VAL", "LOW_SPEC", "UPR_SPEC"]
+names = "findInsptItemNm"
+
+[ledger.functional]
+menu = "기능성 진행현황 조회"
+service = "q110f00050-service"
+actions = ["find"]
+dataset = "findResult"
+chunk = 31
+again = 31
+[ledger.functional.dates]
+from = "p_strFromDt"
+to = "p_strToDt"
+column = "PLAN_DT"
+
+# 공정 추적 — 주간계획 로트(WKLY_PLAN_LOT_NO) 하나를 공정 차례로 따라가는 뷰 lot_trace 의 갈래. 받아 둔 원장만 뷰에 든다.
+# 칸: step 공정 이름 · order 차례 · 나머지는 그 원장에서 뷰의 열로 갈 열 이름(없으면 기본 — rqst RQST_NO · seq INSPT_SEQ · material
+# MTRL_CD · verdict VLTN_CD · pallet 없음). 빈 글자는 그 원장에 그 열이 없다는 뜻이다
+[trace.mix_ctrl]
+step = "혼련"
+order = 1
+
+[trace.forming]
+step = "성형"
+order = 2
+
+[trace.firing]
+step = "소성"
+order = 3
+
+[trace.sorting]
+step = "선별"
+order = 4
+rqst = "MAX_RQST_NO"
+seq = ""
+material = "PRDN_MTRL_CD"
+verdict = ""
+pallet = "MTRL_NO"
+
+[trace.product]
+step = "제품"
+order = 5
+pallet = "PLT_NO"
+
+[trace.cip]
+step = "CIP제품"
+order = 6

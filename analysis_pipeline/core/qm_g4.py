@@ -43,8 +43,8 @@ EXTRA_COL = {"대차번호": "PLT_NO", "성형 조건": "PRSR_PRE", "재검사":
 BASE_WIDTH = 53
 WIDTH = BASE_WIDTH + len(EXTRA_COL)
 LONG_PRODUCTS = ("M-25FR", "MY-H53")   # 커밋 G4 가 있던 재질 — 2023-07-07~
-LONG_FROM = "2023-07-07"
-OTHER_FROM = "2026-01-01"
+LONG_FROM = "2023-01-01"     # B4(2026-12-11 사용자 결정 (가)): 수집 사본 전체 — 재질 구분 없이 2023-01-01 부터
+OTHER_FROM = "2023-01-01"
 OUT_NAME = "4_검사_QMDB_All_불소성.xlsx"   # config.sources.group4 에 이 이름 하나 — 「_All_」 이 들어가 All 읽기 길을 탄다
 
 

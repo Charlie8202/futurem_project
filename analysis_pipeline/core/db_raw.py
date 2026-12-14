@@ -40,50 +40,50 @@ def _fmt(v, kind):
 
 
 def _in_scope(key, d):
-    """범위 (가-1) — db_source.SCOPES 와 같은 규칙을 따로 적음(검증 독립)."""
+    """범위 — db_source.SCOPES 와 같은 규칙을 따로 적음(검증 독립). B4(2026-12-11 사용자 결정 (가)): 수집 사본 전체 2023-01-01 ~,
+    설비 범위는 그대로(1b B4 · B6 · B7 · 1c B6 · B7 · 원료 CFMG/CFMH/CFMR)."""
     g = d.get
+    lo = "2023-01-01"
     if key == "group3":
-        return (g("RQST_DT") or "") >= "2023-07-01"
+        return (g("RQST_DT") or "") >= lo
     if key == "knead_psd":
-        return (g("INSPT_DT") or "") >= "2023-01-01" and (g("EQP_ASMBLY") or "")[:2] in ("B4", "B6", "B7")
+        return (g("INSPT_DT") or "") >= lo and (g("EQP_ASMBLY") or "")[:2] in ("B4", "B6", "B7")
     if key in ("material_cfmg", "material_inbound"):
         fam = (g("MTRL_CD") or "").split("_")[0]
-        start = {"TCFMG": "2023-08-04", "TCFMH": "2023-09-18", "TCFMR": "2023-08-02"}
-        if key == "material_cfmg" and fam != "TCFMG":
-            return False
-        return fam in start and (g("ENSTEHDAT") or "") >= start[fam]
+        fams = ("TCFMG",) if key == "material_cfmg" else ("TCFMG", "TCFMH", "TCFMR")
+        return fam in fams and (g("ENSTEHDAT") or "") >= lo
     if key == "dry_furnace":
-        return (g("MSRM_DT") or "") >= "2023-08-01"
+        return (g("MSRM_DT") or "") >= lo
     if key == "group2":
-        t, erp = g("WK_DT") or "", g("ERP_MTRL_CD") or ""
-        if erp.startswith("F25FR-"):
-            return t >= "2023-08-01"
-        if erp.startswith("FYH53-"):
-            return t >= "2023-10-15"
-        return t >= "2026-01-01"
+        return (g("WK_DT") or "") >= lo
     if key == "material_usage":
-        t, eq = g("LVL2_RCV_STRT_DT") or "", g("EQP_NM") or ""
-        if t >= "2026-01-01":
-            return eq[:2] in ("B6", "B7")
-        return t >= "2023-08-01" and eq[:2] == "B7" and g("MTRL_QLT") == "M-25FR"
+        return (g("LVL2_RCV_STRT_DT") or "") >= lo and (g("EQP_NM") or "")[:2] in ("B6", "B7")
     raise KeyError(key)
 
 
-def iter_rows(src):
-    """DB 원본 → [머리글 줄..., 값 줄...] (tuple). 1c 는 배치 첫 줄만 배치 공통값을 둔다(엑셀과 같은 꼴)."""
+def _gen_rows(src):
+    """iter_rows 와 같은 줄을 하나씩 낸다(메모리 — 줄 목록 전체를 들지 않는다, B4 2026-12-14)."""
     key, db = src.key, Path(src.db)
     m = json.loads((MAP_DIR / f"{src.screen}.json").read_text(encoding="utf-8"))
     heads, cols = m["머리글"], m["열"]
-    out = [tuple(r) for r in m["머리글_원본행"]]
+    for r in m["머리글_원본행"]:
+        yield tuple(r)
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
-    recs = [json.loads(j) for (j,) in con.execute("SELECT data_json FROM rows")]
+    # 메모리(B4, 2026-12-14 사용자 승인 — 1c 146만 줄 · G2 426만 줄): 범위를 읽으면서 거르고, 이 함수가 쓰는 서버 칸만 남긴다.
+    # 값 · 차례는 같다(거르기는 아래 recs 거르기와 같은 _in_scope · 정렬은 안정 정렬이라 남긴 칸만으로 같은 차례).
+    need = {c["db"][5:] if c["db"].startswith("rows.") else c["db"] for c in cols.values() if "항목코드" not in c}
+    need |= set(m["정렬"]) | {"EQP_CD", "LVL2_RCV_STRT_DT", "LOT_NO", "INSPT_SEQ"}
+    recs = []
+    for (j,) in con.execute("SELECT data_json FROM rows"):
+        d = json.loads(j)
+        if _in_scope(key, d):
+            recs.append({k: d[k] for k in need if k in d})
     if src.screen == "material_inbound":
         vals = defaultdict(dict)
         for (j,) in con.execute("SELECT data_json FROM set_findValResult"):
             v = json.loads(j)
             vals[(v["LOT_NO"], str(v["INSPT_SEQ"]))][v["INSPT_ITEM_CD"]] = v.get("INSPT_VAL")
     con.close()
-    recs = [d for d in recs if _in_scope(key, d)]
 
     def sk(d):
         out_ = []
@@ -128,15 +128,20 @@ def iter_rows(src):
             if "값바꿈" in c and not _blank(v):
                 v = c["값바꿈"].get(v, v)
             row.append(_fmt(v, c["꼴"]))
-        out.append(tuple(row))
-    return out
+        yield tuple(row)
+
+
+def iter_rows(src):
+    """DB 원본 → [머리글 줄..., 값 줄...] (tuple). 1c 는 배치 첫 줄만 배치 공통값을 둔다(엑셀과 같은 꼴)."""
+    return list(_gen_rows(src))
 
 
 def open_rows(fp, min_row: int = 1):
     """검증 코드용: 원본 하나 → 줄 목록(엑셀 iter_rows(values_only) 와 같은 꼴). 파일이면 openpyxl, DB 원본이면 iter_rows.
     min_row 는 엑셀과 같은 1부터 번호(머리글 줄 포함)."""
     if is_db(fp):
-        return iter_rows(fp)[min_row - 1:]
+        import itertools
+        return itertools.islice(_gen_rows(fp), min_row - 1, None)   # 하나씩(메모리 — B4 2026-12-14). 부르는 곳은 다 for 로 돈다
     import openpyxl
     wb = openpyxl.load_workbook(fp, read_only=True, data_only=True)
     try:
@@ -171,7 +176,7 @@ def g4_all_sources(cfg, files):
 def weather_csv_rows(src):
     """검증 코드용: 날씨 DB 원본 → CSV 를 csv.reader 로 읽을 때와 같은 꼴의 줄(머리글 줄 포함, 빈칸 = '').
 
-    본체(core/db_source.weather_rows)와 따로 적는다 — 범위 2023-08-01 00:00 ~ 2026-11-23 00:00(사용자 결정 12-10 (가)) ·
+    본체(core/db_source.weather_rows)와 따로 적는다 — 범위 2023-01-01 ~ 수집 끝(B4, 12-11 사용자 결정 (가)) ·
     기온 · 이슬점 결측 = −50 이하 · 그 밖 칸 결측 = 음수 · 풍향 ×10."""
     heads = ["지점", "지점명", "일시", "기온(°C)", "기온 QC플래그", "강수량(mm)", "강수량 QC플래그", "풍속(m/s)", "풍속 QC플래그",
              "풍향(16방위)", "풍향 QC플래그", "습도(%)", "습도 QC플래그", "증기압(hPa)", "이슬점온도(°C)", "적설(cm)", "3시간신적설(cm)"]
@@ -192,7 +197,7 @@ def weather_csv_rows(src):
     finally:
         con.close()
     for k, d in recs:
-        if not ("202308010000" <= k <= "202611230000"):
+        if k < "202301010000":          # B4(12-11): 수집 사본 전체
             continue
         t = f"{k[0:4]}-{k[4:6]}-{k[6:8]} {k[8:10]}:{k[10:12]}"
         out.append([d["STN"], "포항" if d["STN"] == "138" else d["STN"], t, val(d.get("TA"), "TA"), "",

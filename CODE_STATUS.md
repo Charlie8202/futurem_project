@@ -284,7 +284,16 @@
 - `retry_skipped_by_material.py` — 건너뛴 날을 재질별(`<재질>*`)로 다시 조회
 - 검증: 2023~2026 34,384행 5기준 통과(LOG 74). **파이프라인 · Dataset 은 아직 이 DB 를 읽지 않는다**(S3 승인 전)
 
-## C2 — 날씨 DB · 성형 1타 Parquet (2026-12-10 ~ 11, LOG 83) — 이 절이 최신
+## B4 — 수집 사본 전 기간 · 메모리 · MES 손 사본 (2026-12-11 ~ 14, LOG 84) — 이 절이 최신
+
+- 현재 run `outputs/run_20261214_082205` — **43단계: 40 PASS + 3 SKIP** · Dataset **7,859 × 257** · 범위 2023-01-01 ~ 2026-12-10 · 대시보드 첫 화면 기간 2026-01-01
+- 범위: `core/db_source.SCOPE_FROM` · `core/db_raw._in_scope` · `core/qm_g4.LONG_FROM/OTHER_FROM` · 날씨 `WEATHER_FROM/TO`
+- 메모리: `db_source._g2_rows`(G2) · `db_raw._gen_rows`(검증 읽기 하나씩 · `open_rows` 는 islice)
+- 검증 기준: `verify_material_usage` 원료 Lot 실연결 = 입고검사 대상만 전수 · `lot_specs.apply` 제품 빈칸 행엔 규격 안 붙임
+- 수집: `collect/vendor/refractory_mes_20261211/`(MES 스킬 사본) · `collect/qm_client`(사본 싣고 ep-login 이름 확인) · `collect/ep_guard.py` · `collect/ep/ordinary_only.js`(평소 Edge 로그인만) · `collect/collect_mix_history.py`
+- 알려진 것: 1c 집계 · 성형 1타 검증 단계는 이 PC 에서 여유 메모리 0.3 ~ 0.7GB 까지 내려감(통과) · 매일 run(C3)이면 다른 큰 작업과 겹치지 않게
+
+## C2 — 날씨 DB · 성형 1타 Parquet (2026-12-10 ~ 11, LOG 83)
 
 - 현재 run `outputs/run_20261210_193525` — **43단계: 40 PASS + 3 SKIP** · Dataset 6,706 × 257 · 원본 = 전부 직접 조회 DB(날씨 포함) · 파일 원본 = reference 만
 - `analysis_pipeline/collect/collect_kma_weather.py`(새) 기상청 API허브 kma_sfctm3 · `--from/--to/--until/--refetch` · `data/kma_weather.db` · `raw/kma/sfctm3_138/`

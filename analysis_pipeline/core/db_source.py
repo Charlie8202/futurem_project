@@ -40,7 +40,10 @@ SCREEN_OF = {"group3": "molding_inspect", "knead_psd": "knead_psd", "material_cf
 
 M25 = "M-25FR"
 MYH = "MY-H53"
-OTHER_FROM = "2026-01-01"
+# 범위 B4(2026-12-11 사용자 결정 (가)): 수집 사본 기간 전체 — 첫날 2023-01-01 부터(끝은 수집한 마지막 날). 예전 (가-1) 엑셀 시작일
+# (M-25FR 2023-08 · MY-H53 2023-10 · 그 밖 재질 2026-01 · G3 2023-07 · 원료 2023-08/09 · 건조로 2023-08)은 없앴다.
+# 설비 범위는 그대로: G2 = DB 가 B7 #1~#4 만 · 1c = B6 · B7 혼련기 · G1 혼련 조건 = B7 · 1b 입도 = B4 · B6 · B7 · 원료 = CFMG/CFMH/CFMR.
+SCOPE_FROM = "2023-01-01"
 
 
 def _prod_of_code(code: str) -> str:
@@ -48,23 +51,19 @@ def _prod_of_code(code: str) -> str:
     return code
 
 
-# 범위 (가-1) — 원본 키마다 (날짜 열, 판정 함수). 판정 함수는 서버 줄 dict → True 면 넣는다.
-def _scope_group3(d):          # G3 성형검사 All 2307~: 전 설비 · 전 재질
-    return (d.get("RQST_DT") or "") >= "2023-07-01"
+# 범위 — 원본 키마다 판정 함수(서버 줄 dict → True 면 넣는다).
+def _scope_group3(d):          # G3 성형검사: 전 설비 · 전 재질
+    return (d.get("RQST_DT") or "") >= SCOPE_FROM
 
 
-def _scope_psd(d):             # 1b 입도 All 2301~: B6 · B7 혼련기 + B4 혼련기(엑셀 All 이 B4 6줄을 담았다 — 12-08 대조). U2 · B1 · 설비 빈칸은 엑셀에 없음
-    return (d.get("INSPT_DT") or "") >= "2023-01-01" and (d.get("EQP_ASMBLY") or "").startswith(("B4", "B6", "B7"))
-
-
-_MAT_FROM = {"TCFMG": "2023-08-04", "TCFMH": "2023-09-18", "TCFMR": "2023-08-02"}
+def _scope_psd(d):             # 1b 입도: B4 · B6 · B7 혼련기(U2 · B1 · 설비 빈칸은 엑셀에 없었다 — 그대로 뺀다)
+    return (d.get("INSPT_DT") or "") >= SCOPE_FROM and (d.get("EQP_ASMBLY") or "").startswith(("B4", "B6", "B7"))
 
 
 def _scope_material(families):
     def f(d):
-        code = d.get("MTRL_CD") or ""
-        fam = code.split("_")[0]
-        return fam in families and (d.get("ENSTEHDAT") or "") >= _MAT_FROM.get(fam, "9999")
+        fam = (d.get("MTRL_CD") or "").split("_")[0]
+        return fam in families and (d.get("ENSTEHDAT") or "") >= SCOPE_FROM
     return f
 
 
@@ -76,42 +75,24 @@ def _g2_family(erp: str) -> str:
     return ("MY-" if m.group(1) else "M-") + m.group(2)
 
 
-def _scope_g2(d):              # M-25FR 2023-08-01~ · MY-H53 2023-10-15~ · 그 밖 2026-01-01~ (B7 #1~#4 — DB 가 B7 만)
-    t = d.get("WK_DT") or ""
-    fam = _g2_family(d.get("ERP_MTRL_CD") or "")
-    if fam == M25:
-        return t >= "2023-08-01"
-    if fam == MYH:
-        return t >= "2023-10-15"
-    return t >= OTHER_FROM
+def _scope_g2(d):              # G2 성형 모니터링: 전 재질(DB 가 B7 #1~#4 만)
+    return (d.get("WK_DT") or "") >= SCOPE_FROM
 
 
-def _scope_usage(d):           # 1c: M-25FR B7 2023-08-01~ · 전 재질 B6 · B7 2026-01-01~
-    t = d.get("LVL2_RCV_STRT_DT") or ""
-    eq = d.get("EQP_NM") or ""
-    if t >= OTHER_FROM:
-        return eq.startswith(("B6", "B7"))
-    return t >= "2023-08-01" and eq.startswith("B7") and d.get("MTRL_QLT") == M25
+def _scope_usage(d):           # 1c: 전 재질 · B6 · B7 혼련기
+    return (d.get("LVL2_RCV_STRT_DT") or "") >= SCOPE_FROM and (d.get("EQP_NM") or "").startswith(("B6", "B7"))
 
 
-def _scope_g1(d):              # G1 혼련 조건(1c 에서 지음): B7 만 · M-25FR 2023-08-01~ · MY-H53 2023-10-15~ · 그 밖 2026-01-01~
-    t = d.get("LVL2_RCV_STRT_DT") or ""
-    if not (d.get("EQP_NM") or "").startswith("B7"):
-        return False
-    q = d.get("MTRL_QLT")
-    if q == M25:
-        return t >= "2023-08-01"
-    if q == MYH:
-        return t >= "2023-10-15"
-    return t >= OTHER_FROM
+def _scope_g1(d):              # G1 혼련 조건(1c 에서 지음): B7 만 · 전 재질
+    return (d.get("LVL2_RCV_STRT_DT") or "") >= SCOPE_FROM and (d.get("EQP_NM") or "").startswith("B7")
 
 
-def _scope_usage_binder(d):    # 바인더유형 판정 전용(사용자 결정 12-09 ① — 1c 를 (가-1) 범위 밖까지): 혼련시작이 있는 모든 1c 줄
+def _scope_usage_binder(d):    # 바인더유형 판정 전용(사용자 결정 12-09 ①): 혼련시작이 있는 모든 1c 줄
     return bool(d.get("LVL2_RCV_STRT_DT"))
 
 
 def _scope_dry(d):
-    return (d.get("MSRM_DT") or "") >= "2023-08-01"
+    return (d.get("MSRM_DT") or "") >= SCOPE_FROM
 
 
 SCOPES = {"group3": _scope_group3, "knead_psd": _scope_psd, "material_cfmg": _scope_material({"TCFMG"}),
@@ -233,7 +214,12 @@ def build_table(src: DbSource, schema: dict, log=print, stats: dict | None = Non
                 recs.append({k: d.get(k) for k in keep})
             recs.sort(key=lambda d: tuple(_sort_val(d.get(k)) for k in order))
             rows = [to_row(d, d.get("__blank__")) for d in _usage_batches(recs, cnt, stats)]
-        else:                                   # 큰 표(G2 424만 줄)는 줄 dict 를 두지 않고 바로 행으로
+        elif src.key == "group2":
+            # G2 성형 모니터링(B4 — 426만 줄, 2026-12-11 사용자 승인 (나)): 값은 같고 메모리만 줄인다.
+            # 칸마다 「서버 글자 → 바꾼 값」을 한 번만 짓고 같은 값이면 같은 객체를 쓴다(칸마다 고유값이 수십 ~ 수만 개 — 작업일시 · Pallet 만 많다).
+            # 행은 처음부터 tuple 로 짓고(목록 → tuple 사본을 안 만든다), 정렬 열쇠도 칸마다 캐시한다. 정렬 = 같은 열쇠 · 같은 안정 정렬.
+            rows = _g2_rows(con, plan, order, scope, cnt, heads.index(seq_head) if seq_head is not None else None)
+        else:                                   # 그 밖 표 — 줄 dict 를 두지 않고 바로 행으로
             keyed = []
             for d in _rows(con):
                 if not scope(d):
@@ -245,13 +231,14 @@ def build_table(src: DbSource, schema: dict, log=print, stats: dict | None = Non
             del keyed
     finally:
         con.close()
-    if seq_head is not None:
+    if seq_head is not None and not (rows and isinstance(rows[0], tuple)):   # G2 는 _g2_rows 가 이미 매겼다
         si = heads.index(seq_head)
         for i, r in enumerate(rows, start=1):
             r[si] = str(i)                      # 엑셀 SEQ · No 는 글자 '1' 꼴
     if src.key == "group1":
         heads, rows = _g1_project(heads, rows, cnt)
-    rows = [tuple(r) for r in rows]
+    if rows and not isinstance(rows[0], tuple):
+        rows = [tuple(r) for r in rows]
     cnt["넣음"] = len(rows)
     stats.update(dict(cnt))
     log(f"  DB 원본 {src.name}({src.key}): " + " · ".join(f"{k} {v:,}" for k, v in cnt.items()))
@@ -305,11 +292,11 @@ def _g4_table(src: DbSource, schema: dict, log, stats):
 # (API 36방위 = 10° 단위 · CSV 는 도) · 습도 HM · 증기압 PV · 이슬점 TD. QC 플래그 · 적설은 API 에 없어 빈칸(파이프라인이 읽지 않음).
 # 결측(API 표시 → 빈칸): 기온 · 이슬점은 −50 이하(−99 류)만 — −9.0 ℃ 는 실제 값이다(CSV 도 같은 시각 −9). 그 밖 칸은 음수
 # (−9 · −9.0 — 습도 · 풍속 · 풍향 · 증기압 · 강수는 음수가 될 수 없다). 그 밖 값은 서버 글자 그대로.
-# 범위(사용자 결정 12-10 (가)): 지금 CSV 범위 2023-08-01 00:00 ~ 2026-11-23 00:00 — 넓히는 것은 B4.
+# 범위: C2(12-10)는 CSV 범위 2023-08-01 ~ 2026-11-23 · B4(12-11 사용자 결정 (가))부터 수집 사본 전체.
 WEATHER_HEADS = ["지점", "지점명", "일시", "기온(°C)", "기온 QC플래그", "강수량(mm)", "강수량 QC플래그", "풍속(m/s)",
                  "풍속 QC플래그", "풍향(16방위)", "풍향 QC플래그", "습도(%)", "습도 QC플래그", "증기압(hPa)", "이슬점온도(°C)",
                  "적설(cm)", "3시간신적설(cm)"]
-WEATHER_FROM, WEATHER_TO = "202308010000", "202611230000"
+WEATHER_FROM, WEATHER_TO = "202301010000", "999912312300"   # B4(12-11): 수집 사본 전체(첫날부터 받은 마지막 시각까지)
 STATION_NAME = {"138": "포항"}
 
 
@@ -359,6 +346,59 @@ def _weather_table(src: DbSource, schema: dict, log, stats):
     start = schema.get("data_start_row", 2)
     return core_sources.Table(schema["name"], Path(src.name), src.screen, list(WEATHER_HEADS), rows,
                               list(range(start, start + len(rows))), role_index, warnings)
+
+
+def _g2_rows(con, plan, order, scope, cnt, seq_index=None):
+    """G2 줄 → 정렬된 tuple 행. build_table 의 일반 길(to_row · _sort_val · 안정 정렬)과 같은 값 · 같은 차례를 낸다.
+    다른 점은 메모리뿐 — 칸마다 (서버 글자 → 바꾼 값) · (서버 글자 → 정렬 값) 을 캐시해 같은 값 객체를 함께 쓴다."""
+    conv = [dict() for _ in plan]
+    sortc = {k: {} for k in order}
+    keyed = []
+    for d in _rows(con):
+        if not scope(d):
+            cnt["범위밖"] += 1
+            continue
+        row = []
+        for i, p in enumerate(plan):
+            if p is None:
+                row.append(None)
+                continue
+            col, kind, remap, _head = p
+            v = d.get(col)
+            c = conv[i]
+            try:
+                row.append(c[v])
+                continue
+            except KeyError:
+                pass
+            except TypeError:                     # 해시 안 되는 값(없을 일) — 일반 길로
+                w = remap.get(v, v) if remap and not _blank(v) else v
+                row.append(convert(w, kind))
+                continue
+            w = remap.get(v, v) if remap and not _blank(v) else v
+            c[v] = out = convert(w, kind)
+            row.append(out)
+        sk = []
+        for k in order:
+            v = d.get(k)
+            cache = sortc[k]
+            try:
+                sk.append(cache[v])
+            except KeyError:
+                cache[v] = sv = _sort_val(v)
+                sk.append(sv)
+        keyed.append((tuple(sk), row))
+        del d
+    del conv, sortc
+    keyed.sort(key=lambda x: x[0])
+    rows = []
+    for n, (_k, row) in enumerate(keyed, start=1):
+        if seq_index is not None:
+            row[seq_index] = str(n)             # 엑셀 SEQ 는 글자 '1' 꼴 — 일반 길과 같다
+        rows.append(tuple(row))
+        keyed[n - 1] = None                      # 다 쓴 짝은 바로 놓는다(목록 · tuple 이 동시에 다 서지 않게)
+    del keyed
+    return rows
 
 
 def _g1_project(heads, rows, cnt):

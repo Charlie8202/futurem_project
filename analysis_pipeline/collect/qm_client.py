@@ -19,10 +19,21 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-MES_SKILL = Path.home() / ".claude" / "skills" / "refractory-mes-data" / "scripts"
-if str(MES_SKILL) not in sys.path:
-    sys.path.insert(0, str(MES_SKILL))
-import mes  # noqa: E402  — 세션 바탕 · XML 꼴 · 응답 풀기
+# MES 손 = 저장소 안 사본(vendor/refractory_mes_20261211 — 2026-12-14 사용자 결정 (가): 스킬 설치와 상관없이 돌고 판을 고정).
+# 사본이 싣는 EP 세션 손(ep_session · ep_command · data_root)은 ep-login 스킬 자리에서 싣는다 — 회사 스킬과 함께 쓰는 손이다.
+MES_SKILL = Path(__file__).resolve().parent / "vendor" / "refractory_mes_20261211"
+EP_LOGIN = Path.home() / ".claude" / "skills" / "ep-login" / "scripts"
+for _p in (MES_SKILL, EP_LOGIN):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+try:
+    import mes  # noqa: E402  — 세션 바탕 · XML 꼴 · 응답 풀기
+except ImportError as _exc:  # ep-login 스킬이 없거나 판이 바뀌어 이름이 없다 — 데이터를 틀리게 받지 않고 멈춘다
+    raise ImportError(f"MES 손을 못 실었다({_exc}) — ep-login 스킬({EP_LOGIN})이 있는지 · 판이 바뀌었는지 확인") from None
+_NEED = ("AppSession", "load_jar", "sso_fields", "session_path", "SessionExpired", "SSO_HANDOVER")
+_missing = [n for n in _NEED if not hasattr(mes.ep_session, n)]
+if _missing:
+    raise ImportError(f"ep-login 스킬 판이 바뀌어 앱 손이 기대는 이름이 없다: {_missing} — 사본(vendor) 판과 맞는지 확인")
 
 QM = "http://qm.poscochemtech.com"
 LAUNCH_PAGE = QM + "/IspJsp/index.jsp"

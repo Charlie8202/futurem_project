@@ -27,7 +27,7 @@ import time
 import traceback
 from pathlib import Path
 
-from analysis_pipeline.collect import qm_client
+from analysis_pipeline.collect import ep_guard, qm_client
 
 PROJECT = Path(__file__).resolve().parents[2]
 RAW_DIR = PROJECT / "raw" / "qm" / "product_inspect_unfired"
@@ -202,8 +202,9 @@ def main() -> int:
     q = qm_client.Qm()
     con = db()
     try:
-        if not q.alive():          # 받아 둔 MEQM 쿠키가 있으면 그대로 쓴다 — EP SSO 토큰은 한 번 쓰면 다시 못 쓴다(12-07 확인)
-            q.login()
+        # 받아 둔 MEQM 쿠키가 있으면 그대로 쓴다 — EP SSO 토큰은 한 번 쓰면 다시 못 쓴다(12-07 확인).
+        # 2026-12-11 사용자 결정: 다시 설 때는 사람의 평소 Edge EP 로그인만 빌린다(ep_guard) — 안 서면 멈추고 알린다(종료 3)
+        ep_guard.stand(q)
         log(f"로그인 {q.user.get('USER_ID')}")
         for y in args.years:
             log(f"== {y}년 시작")
@@ -282,7 +283,7 @@ def main() -> int:
             log(f"== {y}년 끝 — 행 {n}")
         log("ALL DONE")
         return 0
-    except qm_client.SessionExpired as exc:
+    except (qm_client.SessionExpired, ep_guard.EpNotStanding) as exc:
         log(f"STOP 세션 끊김: {exc}")
         return 3
     except Exception as exc:  # noqa: BLE001

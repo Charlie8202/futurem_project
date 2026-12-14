@@ -340,12 +340,36 @@ def main():
     checks.append(["재생 원료 3종 분리 집계", "PASS" if ok else "FAIL",
                    " · ".join(f"{c.split('_')[1]} {n}로트 중앙 {m}%" for c, (n, m) in vals.items())])
 
-    # 7. 원료 Lot 실연결 — 매칭 전수, 자재코드 C→T 변환
-    ok = (sc["원료Lot_실연결"]["미매칭"] == 0
-          and sc["원료Lot_실연결"]["시간차"]["건수"] == len(data["raw_lot_link"]))
-    st = sc["원료Lot_실연결"]["시간차"]
+    # 7. 원료 Lot 실연결 — 매칭 전수, 자재코드 C→T 변환.
+    # 기준(B4, 2026-12-11 사용자 결정 (가)): 입고검사 대상 원료(CFMG · CFMH · CFMR)의 Lot 은 모두 입고 기록과 매칭돼야 PASS.
+    # 그 밖 원료(1c 에 Lot 이 적힌 것은 CGRP98_100- 한 Lot 뿐 — 2025-11 ~ 12 · B6)는 입고 수집 범위 밖이라 미매칭을 FAIL 로 보지 않고
+    # 원료 · Lot · 건수를 적는다. 본체 수(매칭 · 미매칭)는 여기서 원본으로 다시 세어 대조한다(본체 함수를 쓰지 않음).
+    in_lots = set()
+    key_in = "material_inbound" if "material_inbound" in cfg.get("sources", {}) else "material_cfmg"
+    if key_in in cfg.get("sources", {}):
+        for fp in core_config.source_files(cfg, key_in):
+            for n, row in enumerate(core_db_raw.open_rows(fp)):
+                if n >= 2 and row and txt(row[IN_C["lot"]]):
+                    in_lots.add(txt(row[IN_C["lot"]]))
+    target_miss, other_miss, n_match = 0, Counter(), 0
+    for b in used:
+        if b["start"] is None and not b["date"]:
+            continue
+        for code, raw in b["raws"]:
+            if raw in in_lots:
+                n_match += 1
+            elif strip_plant(code).startswith(("CCFMG", "CCFMH", "CCFMR")):
+                target_miss += 1
+            else:
+                other_miss[(strip_plant(code), raw)] += 1
+    body = sc["원료Lot_실연결"]
+    st = body["시간차"]
+    same_counts = (body["매칭"] == n_match and body["미매칭"] == target_miss + sum(other_miss.values()))
+    ok = (target_miss == 0 and same_counts and st["건수"] == len(data["raw_lot_link"]))
+    others = " · ".join(f"{c} Lot {r} {k}건" for (c, r), k in other_miss.most_common(5))
     checks.append(["원료 Lot No 실연결 (쉼표 분해 · C→T 변환)", "PASS" if ok else "FAIL",
-                   f"매칭 {sc['원료Lot_실연결']['매칭']} · 미매칭 {sc['원료Lot_실연결']['미매칭']}; "
+                   f"매칭 {body['매칭']} · 미매칭 {body['미매칭']}(재계산 매칭 {n_match} · 입고검사 대상 미매칭 {target_miss} · "
+                   f"그 밖 원료 미매칭 {sum(other_miss.values())}{' — ' + others if others else ''}); "
                    f"시간차 중앙 {st['중앙']}일 · P95 {st['P95']}일 · 창 적중 {st['창_t45_t0_적중률'] * 100:.1f}%"])
 
     # 8. 시간차에 음수가 없는지 (혼련이 입고 채취보다 먼저일 수 없다)

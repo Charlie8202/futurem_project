@@ -155,8 +155,10 @@ def apply(record: dict, spec_doc: dict, insp: dict, psd: dict | None = None) -> 
     """record(Dataset 한 행)에 적용 규격 · 판정 열을 채운다(제자리)."""
     key = (record["로트번호"], record["제품"], record["표준shape"])
     qs = core_products.resolve_specs(spec_doc, record["제품"] or "")
-    mes = insp.get(key, {})
-    pmes = (psd or {}).get((record["로트번호"], record["제품"]), {})
+    # 제품이 빈칸(분석 대상 밖 재질 — 예 MY-H43, 12-07 결정으로 넣지 않음)인 행에는 MES 규격 · 판정을 붙이지 않는다
+    # (B4 2026-12-11 사용자 결정 (가) — 독립 검증과 같은 규칙. 시료의 제품도 빈칸이라 (로트, '', '') 열쇠로 붙던 것)
+    mes = insp.get(key, {}) if record["제품"] else {}
+    pmes = (psd or {}).get((record["로트번호"], record["제품"]), {}) if record["제품"] else {}
     for field, item in SPEC_FIELDS.items():
         s = short(field)
         lo = hi = None
