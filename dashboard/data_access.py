@@ -338,6 +338,32 @@ def load_product_inspection() -> dict:
             "rules": pi.get("rules", []), "rule_headers": pi.get("rule_headers", ["구분", "적용기준"])}
 
 
+def load_spc_alarm() -> dict:
+    """3σ 조기경보 산출물(run/alarm/spc_alarm.json · 2026-12-14). 없으면(예전 run) {}.
+    시험 때만 환경변수 FUTUREM_SPC_JSON(파일)으로 자리를 바꾼다. 돌려주는 것: summary · params · alarms · units · r3 · chart
+    (목록은 DataFrame) + verification."""
+    import os
+    env = os.environ.get("FUTUREM_SPC_JSON")
+    if env:
+        fp = Path(env)
+    else:
+        run = _current_run()
+        fp = run / "alarm" / "spc_alarm.json" if run else None
+    if not fp or not fp.exists():
+        return {}
+    d = json.loads(fp.read_text(encoding="utf-8"))
+    vf = fp.with_name("spc_alarm_verify.json")
+    out = {"summary": d.get("summary", {}), "params": d.get("params", {}),
+           "verification": json.loads(vf.read_text(encoding="utf-8")).get("verification", []) if vf.exists() else []}
+    for k in ("alarms", "units", "r3", "chart"):
+        df = pd.DataFrame(d.get(k, []))
+        for c in ("의뢰번호", "자재코드"):
+            if c in df.columns:
+                df[c] = df[c].fillna("").astype(str)
+        out[k] = df
+    return out
+
+
 def load_quality_specs() -> dict:
     """analysis_pipeline/quality_specs.json — 확정 규격(min/max) + 미확정 목록."""
     fp = PROJECT / "analysis_pipeline" / "quality_specs.json"

@@ -52,7 +52,9 @@ ITEMS = [
 ]
 INFO = {"req": "의뢰번호", "material": "자재코드", "customer": "고객사", "lot": "생산 LotNo.", "recipe": "배합명",
         "round": "검사 차수", "eval": "평가", "inspect_type": "검사유형", "retest": "재검사", "molder": "성형설비명",
-        "req_time": "의뢰일시", "sample": "채취일자", "inspect": "검사일자", "memo": "비고"}
+        "req_time": "의뢰일시", "sample": "채취일자", "inspect": "검사일자", "memo": "비고",
+        # 공장 연결 ①②(2026-12-14) — 품질관리 DB 를 펼친 All 에만 있다(core/qm_g4 추가 칸). 없으면 None.
+        "molding_req": "추가__성형검사 의뢰번호", "src_req": "추가__재분석 원 의뢰번호"}
 # 고객사 제출용에서 빼는 검사유형 — 사내 참고에만 들어간다(사용자 결정 2026-11-30)
 CUSTOMER_EXCLUDE_TYPES = {"TEST", "실로 TEST"}
 
@@ -166,6 +168,7 @@ def build(cfg, spec_doc):
         for name, *_ in ITEMS:
             r[f"{name}_하한"], r[f"{name}_상한"] = a[f"{name}_하한"], a[f"{name}_상한"]
         r["spec_source"] = "MES 규격행"
+        r["molding_req"], r["src_req"] = a.get("molding_req"), a.get("src_req")   # 공장 연결 ①② 칸도 All 에서
     samples = committed + added
 
     # 의뢰번호 → 로트 (G4 집계와 같은 출처: LotNo 적힌 시료 + G3 제품검사 의뢰번호)
@@ -176,10 +179,15 @@ def build(cfg, spec_doc):
     g3 = core_sources.load_source(core_config.source_files(cfg, "group3"), core_config.load_schema("group3"),
                                   log=lambda m: None)
     lot_plant = {}
+    req_plant = defaultdict(set)   # 공장 연결 ① — G3 성형검사 의뢰번호 → 성형기 공장
     for table in g3:
         i_f = table.index("final_req_no") if table.has_role("final_req_no") else None
         i_l, i_m = table.index("lot"), table.index("molder")
+        i_r = table.index("req_no")
         for _er, row in table.iter_rows():
+            p = core_products.plant_of(text(row[i_m]))
+            if p and text(row[i_r]):
+                req_plant[text(row[i_r])].add(p)
             lot = text(row[i_l])
             if not LOT_PATTERN.fullmatch(lot):
                 continue
@@ -210,10 +218,33 @@ def build(cfg, spec_doc):
         for i, r in enumerate(samples)])
     for i, lot in inferred.items():
         staged[i] = [lot, core_lot_infer.SOURCE]
-    for r, (lot, src) in zip(samples, staged):
+    # 공장 정하기(2026-12-14 사용자 승인 · LOG 86): 성형설비명 → 연결 로트의 G3 성형기 → ① 성형검사 의뢰번호의 G3 성형기
+    # → ② 재분석 원 의뢰(앞 셋으로 공장이 정해진 의뢰 · 한 단계만) → 미상. 공장이 둘 이상 나오면 그 근거는 쓰지 않는다.
+    # 비고 9자리 의뢰번호(③) · 같은 날 성형검사 추정(④)은 넣지 않는다(사용자 12-14).
+    plants = []
+    for r, (lot, _src) in zip(samples, staged):
+        p = core_products.plant_of(_t(r["molder"]))
+        how = "성형설비"
+        if not p and lot_plant.get(lot):
+            p, how = lot_plant[lot], "로트"
+        if not p:
+            cand = req_plant.get(_t(r.get("molding_req")), set())
+            if len(cand) == 1:
+                p, how = next(iter(cand)), "성형검사의뢰"
+        plants.append([p, how if p else ""])
+    plant_of_req = defaultdict(set)
+    for r, (p, _how) in zip(samples, plants):
+        if p:
+            plant_of_req[_t(r["req"])].add(p)
+    for r, pl in zip(samples, plants):
+        if not pl[0] and _t(r.get("src_req")):
+            cand = plant_of_req.get(_t(r.get("src_req")), set())
+            if len(cand) == 1:
+                pl[:] = [next(iter(cand)), "원의뢰"]
+    for r, (lot, src), (plant, plant_how) in zip(samples, staged, plants):
         product, shape = core_products.split_material(cfg, _t(r["material"]))
         molder = _t(r["molder"])
-        plant = core_products.plant_of(molder) or lot_plant.get(lot, "") or "미상"
+        plant, plant_how = plant or "미상", plant_how or "미상"
         sample_dt = as_dt(r["sample"])
         rec = {
             "의뢰번호": _t(r["req"]), "자재코드": _t(r["material"]), "제품": product, "표준shape": shape,
@@ -222,7 +253,8 @@ def build(cfg, spec_doc):
             # 고객제출 = 생산 LotNo 칸에 로트(P형)가 적힌 시료 중 TEST · 실로 TEST 가 아닌 것(사용자 결정 2026-11-30).
             # 사내 참고 = 로트에 연결된 시료 전체(고객제출 포함) — 따로 구분하지 않는다.
             "고객제출": "Y" if src == "원본" and _t(r["inspect_type"]) not in CUSTOMER_EXCLUDE_TYPES else "",
-            "성형설비": molder, "공장": plant,
+            "성형설비": molder, "공장": plant, "공장근거": plant_how,
+            "성형검사의뢰번호": _t(r.get("molding_req")), "원의뢰번호": _t(r.get("src_req")),
             "의뢰일시": _t(r["req_time"]), "채취일": sample_dt.isoformat(sep=" ") if sample_dt else _t(r["sample"]),
             "검사일": _t(r["inspect"]), "평가": _t(r["eval"]), "검사유형": _t(r["inspect_type"]),
             "재검사": _t(r["retest"]), "비고": _t(r["memo"]),
@@ -334,14 +366,74 @@ def verify(cfg, rows, scope, spec_doc):
     pat = _re.compile(r"\d{6}P\d{4}")
     bad_c = sum(1 for r in rows if (r["고객제출"] == "Y") != (bool(pat.fullmatch(r["원본LotNo"] or "")) and r["검사유형"] not in ("TEST", "실로 TEST")))
     checks.append(["고객제출 표시 재현 (LotNo 칸 로트 · TEST 제외)", "PASS" if not bad_c else "FAIL", f"불일치 {bad_c}"])
+    checks += _verify_plant(cfg, rows)
     keys = Counter((r["의뢰번호"], r["자재코드"], r["검사차수"]) for r in rows)
     dup = sum(1 for v in keys.values() if v > 1)
     checks.append(["시료 키 중복(의뢰번호+자재코드+차수)", "PASS", f"중복 키 {dup} (재검사 등 원본 그대로 보존)"])
     return checks
 
 
+def _verify_plant(cfg, rows):
+    """공장 연결 ①② 독립 재현(2026-12-14). 본체의 Table 읽기 · 역할 이름을 쓰지 않고 원본을 열 번호로 다시 읽는다.
+    G3 줄 = 열 1 의뢰번호 · 열 5 성형기 · 열 6 생산 LotNo.(verify_lot_dataset 과 같은 자리) · All 위 행 = 열 1 의뢰번호 · 2 자재코드 ·
+    7 차수 · 53 + 3 성형검사 의뢰번호 · 53 + 4 재분석 원 의뢰번호."""
+    import re as _re
+    from analysis_pipeline.core import db_raw as core_db_raw
+    lot_re = _re.compile(r"\d{6}P\d{4}")
+    pl_re = _re.compile(r"^\s*(B\d)")
+
+    def plant(name):
+        m = pl_re.match(_t(name))
+        return m.group(1) if m else ""
+    g3_req, g3_lot = defaultdict(set), {}
+    for p in core_config.source_files(cfg, "group3"):
+        for r in core_db_raw.open_rows(p, min_row=4):
+            if not r or len(r) <= 6:
+                continue
+            pp = plant(r[5])
+            if pp and _t(r[1]):
+                g3_req[_t(r[1])].add(pp)
+            if pp and lot_re.fullmatch(_t(r[6])):
+                g3_lot.setdefault(_t(r[6]), pp)
+    link = {}
+    for _p, rs in core_db_raw.g4_all_sources(cfg, core_config.source_files(cfg, "group4")):
+        h = core_sources.combine_headers([rs[0], rs[1]])
+        if len(h) < 58 or h[56:58] != ["추가__성형검사 의뢰번호", "추가__재분석 원 의뢰번호"]:
+            continue   # 추가 칸이 없는 예전 All — 빈칸
+        for top in rs[2:]:
+            if top and _t(top[0]).isdigit():
+                link[(_t(top[1]), _t(top[2]), _t(top[7]))] = (_t(top[56]) if len(top) > 56 else "",
+                                                             _t(top[57]) if len(top) > 57 else "")
+    bad_link = sum(1 for r in rows if (r["성형검사의뢰번호"], r["원의뢰번호"]) !=
+                   link.get((r["의뢰번호"], r["자재코드"], r["검사차수"]), ("", "")))
+    exp = []
+    for r in rows:
+        p = plant(r["성형설비"])
+        if p:
+            exp.append((p, "성형설비")); continue
+        p = g3_lot.get(r["로트번호"], "") if r["로트번호"] else ""
+        if p:
+            exp.append((p, "로트")); continue
+        c = g3_req.get(r["성형검사의뢰번호"], set()) if r["성형검사의뢰번호"] else set()
+        exp.append((next(iter(c)), "성형검사의뢰") if len(c) == 1 else ("", ""))
+    by_req = defaultdict(set)
+    for r, (p, _h) in zip(rows, exp):
+        if p:
+            by_req[r["의뢰번호"]].add(p)
+    for i, r in enumerate(rows):
+        if not exp[i][0] and r["원의뢰번호"]:
+            c = by_req.get(r["원의뢰번호"], set())
+            if len(c) == 1:
+                exp[i] = (next(iter(c)), "원의뢰")
+    bad = sum(1 for r, (p, h) in zip(rows, exp) if (r["공장"], r["공장근거"]) != (p or "미상", h or "미상"))
+    n = Counter(h or "미상" for _p, h in exp)
+    return [["공장 연결 칸(성형검사 의뢰번호 · 원 의뢰) 원본 재현", "PASS" if not bad_link else "FAIL", f"불일치 {bad_link}"],
+            ["공장 · 공장근거 재현(성형설비 → 로트 → ① → ②)", "PASS" if not bad else "FAIL",
+             f"불일치 {bad} · " + " · ".join(f"{k} {v:,}" for k, v in sorted(n.items()))]]
+
+
 HEADERS_FIXED = ["의뢰번호", "자재코드", "제품", "표준shape", "검사차수", "고객사", "배합명", "원본LotNo", "로트번호", "로트연결", "고객제출",
-                 "성형설비", "공장", "의뢰일시", "채취일", "검사일", "평가", "검사유형", "재검사", "비고", "판정근거",
+                 "성형설비", "공장", "공장근거", "성형검사의뢰번호", "원의뢰번호", "의뢰일시", "채취일", "검사일", "평가", "검사유형", "재검사", "비고", "판정근거",
                  "이탈항목", "이탈항목수"]
 
 
@@ -372,6 +464,7 @@ def main():
         "이탈시료_로트미연결": sum(1 for r in rows if r["이탈항목수"] and r["로트연결"] == "미연결"),
         "항목별_판정": {k: dict(v) for k, v in vd.items()},
         "공장": dict(Counter(r["공장"] for r in rows)),
+        "공장근거": dict(Counter(r["공장근거"] for r in rows)),
         "규격이력_구간": len(hist), "규격변경_재질항목": [list(x) for x in changed],
     }
     out = {
@@ -390,7 +483,9 @@ def main():
             ["LotNo비정형", "생산 LotNo 칸에 값이 있는데 로트 꼴(숫자6 + P + 숫자4)이 아닌 시료(S형 등) — 로트에서 제외(사용자 결정)"],
             ["고객제출", "Y = 생산 LotNo 칸에 로트가 적힌 시료 중 TEST · 실로 TEST 가 아닌 것. 고객사 판정은 이 시료만. "
                          "사내 참고(판정_<항목>) = 로트에 연결된 시료 전체(고객제출 포함)"],
-            ["공장", "시료 성형설비명 앞머리 → 없으면 연결 로트의 G3 성형기 공장 → 없으면 미상"],
+            ["공장", "시료 성형설비명 앞머리 → 없으면 연결 로트의 G3 성형기 공장 → 없으면 ① 성형검사 의뢰번호(R4P7_RQST_NO)의 "
+                     "G3 성형기 공장 → 없으면 ② 재분석 원 의뢰(REREQ_SRC_RQST_NO)의 공장(앞 셋으로 정해진 것 · 한 단계) → 없으면 미상. "
+                     "근거는 「공장근거」 칸(성형설비 · 로트 · 성형검사의뢰 · 원의뢰 · 미상). 공장이 둘 이상 나오는 근거는 쓰지 않는다"],
             ["규격 이력", "재질 · 항목별로 (하한, 상한)이 같은 연속 구간. 채취일 순. 값이 바뀌면 구간을 나눈다"],
         ],
         "verification_headers": ["항목", "결과", "비고"], "verification": checks,

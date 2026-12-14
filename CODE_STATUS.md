@@ -284,7 +284,19 @@
 - `retry_skipped_by_material.py` — 건너뛴 날을 재질별(`<재질>*`)로 다시 조회
 - 검증: 2023~2026 34,384행 5기준 통과(LOG 74). **파이프라인 · Dataset 은 아직 이 DB 를 읽지 않는다**(S3 승인 전)
 
-## B4 — 수집 사본 전 기간 · 메모리 · MES 손 사본 (2026-12-11 ~ 14, LOG 84) — 이 절이 최신
+## ② 3σ 조기경보 + 공장 연결 ①② (2026-12-14 ~ 15, LOG 87 · 88) — 이 절이 최신 · 대조 run PASS · 교체됨
+
+- 공장 연결 ①②: `core/qm_g4.EXTRA_COL` 에 `성형검사 의뢰번호`(R4P7_RQST_NO) · `재분석 원 의뢰번호`(REREQ_SRC_RQST_NO) 추가(All 추가 칸 5개) · `core/g4_all.LINK_EXTRA`(G4 양식으로 옮기지 않음) · `product_inspection_pipeline.build` 공장 순서 성형설비 → 로트 → ① → ② → 미상 · 새 칸 `공장근거` · `성형검사의뢰번호` · `원의뢰번호` · 독립 검증 `_verify_plant`(2항목)
+- 새 단계 `spc-alarm` = `analysis_pipeline/spc_alarm_pipeline.py` → `run/alarm/spc_alarm.json`(summary · params · alarms · units · r3 · chart) · `spc-alarm-verify` = `verify_spc_alarm.py`(본체 안 가져옴 · 10항목 · `spc_alarm_verify.json`). `run_pipeline.py` 4-c(product-inspection 바로 뒤)
+- 대시보드: `data_access.load_spc_alarm`(시험용 `FUTUREM_SPC_JSON`) · `streamlit_app._spc_panel` · `_spc_chart` — 첫 화면 KPI 아래. 산출물 없는 예전 run 이면 숨김
+- 시험(run 없이 · 현재 run 데이터 · `outputs/_spc/`): 공장 연결 전 = LOG 86 성적 그대로 · 검증 10/10 PASS · 화면 8504 오류 0
+
+## 대시보드 규격 표시 · 첫 화면 정리 (2026-12-14, LOG 85)
+
+- `dashboard/streamlit_app.py` 만: `_settings`(규격 칸 조건 · 지표 1개면 정규화 잠금) · `_attach_spec`(`_평균밖` · `_근거`) · `_spec_layers`(속 빈 점 · 범위 밖 규격 글자 · 범례) · `kpi_row`(데이터 기준일) · `render_dashboard`(변수 중요도 · 품질 예측 · 관찰 목록 칸 뺌)
+- 파이프라인 · run 불변. 관리자 「품질 예측」 · 「모델 성능」 화면 그대로
+
+## B4 — 수집 사본 전 기간 · 메모리 · MES 손 사본 (2026-12-11 ~ 14, LOG 84)
 
 - 현재 run `outputs/run_20261214_082205` — **43단계: 40 PASS + 3 SKIP** · Dataset **7,859 × 257** · 범위 2023-01-01 ~ 2026-12-10 · 대시보드 첫 화면 기간 2026-01-01
 - 범위: `core/db_source.SCOPE_FROM` · `core/db_raw._in_scope` · `core/qm_g4.LONG_FROM/OTHER_FROM` · 날씨 `WEATHER_FROM/TO`

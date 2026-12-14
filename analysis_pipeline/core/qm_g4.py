@@ -24,7 +24,7 @@ ALL_TOP = ["No", "의뢰번호", "자재코드", "고객사", "생산 LotNo.", "
            "건조\n시간", "물성"] + [None] * 7 + ["성분"] + [None] * 15 + [
            "온도(℃)", "혼련물\n온도(℃)", "습도(%)", "평가", "검사유형", "의뢰구분", "재검사\n의뢰횟수", "재검사", "제품구분",
            "성형설비명", "의뢰일시", "채취일자", "접수일자", "검사일자", "요청자", "검사자", "검사\n소요\n일수", "비고"]
-ALL_TOP_EXTRA = ["추가__대차번호", "추가__성형 조건", "추가__재검사"]
+ALL_TOP_EXTRA = ["추가__대차번호", "추가__성형 조건", "추가__재검사", "추가__성형검사 의뢰번호", "추가__재분석 원 의뢰번호"]
 ALL_SUB = [None] * 11 + ["기공율", None, "부피비중", None, "압축강도", None, "열간곡강도\n(at 1400℃)", None,
                          "MgO", None, "F.C", None, "T.C", None, "Al2O3", None, "SiO2", None, "CaO", None, "Fe2O3", None,
                          "Ig-loss", None] + [None] * 18
@@ -39,7 +39,10 @@ INFO_COL = {1: "RQST_NO", 2: "MTRL_CD", 3: "PRTNR", 4: "WKLY_PLAN_LOT_NO", 6: "M
             51: "DAY_CNT", 52: "RMRK"}
 # (가) 추가 칸(2026-12-07 사용자 승인) — All 양식 53열 뒤에 붙인다. 기존 All 엑셀에는 없다(빈칸 = 지금과 같음).
 # core/g4_all 이 이 이름의 칸이 있으면 G4 양식의 같은 칸(대차번호 · 성형 조건 · 재검사)으로 옮긴다.
-EXTRA_COL = {"대차번호": "PLT_NO", "성형 조건": "PRSR_PRE", "재검사": "REREQ_NM"}
+EXTRA_COL = {"대차번호": "PLT_NO", "성형 조건": "PRSR_PRE", "재검사": "REREQ_NM",
+             # 공장 연결 ①②(2026-12-14 사용자 승인 · LOG 86) — 제품검사 산출물이 공장 「미상」 시료의 공장을 찾는 데만 쓴다.
+             # G4 양식에는 옮기지 않는다(core/g4_all.LINK_EXTRA).
+             "성형검사 의뢰번호": "R4P7_RQST_NO", "재분석 원 의뢰번호": "REREQ_SRC_RQST_NO"}
 BASE_WIDTH = 53
 WIDTH = BASE_WIDTH + len(EXTRA_COL)
 LONG_PRODUCTS = ("M-25FR", "MY-H53")   # 커밋 G4 가 있던 재질 — 2023-07-07~

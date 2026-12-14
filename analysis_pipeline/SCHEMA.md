@@ -51,6 +51,9 @@ analysis_pipeline/
   build_lot_dataset.py         # 층1 5조각 → 로트+표준shape 통합 Dataset (층2)
   verify_lot_dataset.py        # 통합 Dataset 원본 독립 재현 검증
   export_dataset.py            # 통합 Dataset 검토용 xlsx
+  product_inspection_pipeline.py  # 제품검사 시료 단위 · 규격 이력 · 공장(성형설비 → 로트 → 성형검사 의뢰 → 원 의뢰)
+  spc_alarm_pipeline.py        # 3σ 조기경보(R1 · 경보선 d 규칙 · 기준선 365일/20점) → run/alarm/spc_alarm.json
+  verify_spc_alarm.py          # 3σ 조기경보 독립 재현 검증
   models/
     train_models.py            # 소지비중·부피비중·기공률·압축강도 회귀 (Ridge/RF/GB 비교, 5-fold CV + 시간순 홀드아웃)
     verify_models.py           # 결정성 재현 + 구조 무결성 검증

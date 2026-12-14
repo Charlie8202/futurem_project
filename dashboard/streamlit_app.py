@@ -38,6 +38,7 @@ from data_access import (
     shot_db_path,
     load_quality_specs,
     load_product_inspection,
+    load_spc_alarm,
     INSPECTION_ITEMS,
     read_source_hashes,
     run_paths,
@@ -825,7 +826,7 @@ with st.sidebar:
         help=(f"기본 {DEFAULT_PRODUCT}. 제품별 자재코드 체계로 구분 (config.products). "
               "비우면 전체입니다. 여러 제품을 고르면 규격이 서로 달라 "
               "적합 판정을 하지 않고 측정값만 표시합니다. "
-              + (f"통계 제외 대상: {', '.join(excluded)}" if excluded else "")
+              + (f"통계제외 로트가 있는 제품: {', '.join(excluded)}(그 로트만 빠짐 — 아래 체크)" if excluded else "")
               + " 괄호 = 지금 고른 공장 · 기간의 로트 수(로트+shape 1개 = 1). 많은 순으로 정렬합니다."),
     )
     # 아래 화면들이 쓰는 단일 라벨 — 1개 선택이면 그 제품, 그 밖에는 (전체)
@@ -833,9 +834,21 @@ with st.sidebar:
     multi_product = len(sel_products) > 1
     hide_excluded = True
     if excluded:
+        # 체크 글 · 도움말 = 실제 제외 까닭(2026-12-14 사용자 요청 — 「확인필요 제품」이라던 옛 글을 고침).
+        # 제품 전체가 아니라 그 제품의 일부 로트만 빠진다(분석제외_사유 — 품질관리 재질별 배합이력의 바인더 원료 근거, LOG 79).
+        _ex = df[df["통계제외"] == "Y"]
+        _n_ex = _ex.groupby("제품").size()
+        _why = (_ex["분석제외_사유"].fillna("(사유 없음)").value_counts() if "분석제외_사유" in _ex.columns
+                else pd.Series(dtype=int))
         hide_excluded = st.checkbox(
-            f"통계제외 제품 숨기기 ({', '.join(excluded)})", value=True,
-            help="근거가 확실하지 않아 '확인필요'로 남긴 제품. 행은 보존하되 수치 통계에서 제외합니다.",
+            f"통계제외 로트 숨기기 ({len(_ex):,}로트 · " + ", ".join(f"{p} {n}" for p, n in _n_ex.items()) + ")",
+            value=True,
+            help=("제품 전체가 아니라 아래 까닭의 로트만 통계 · 그래프에서 뺍니다(행은 보존 · 끄면 다시 들어감). "
+                  "근거 = 품질관리 재질별 배합이력의 그 배합 바인더 원료 · 로트마다 「분석제외_사유」 칸.\n\n"
+                  + "\n".join(f"- {k} {v}로트" for k, v in _why.items())
+                  + "\n\n시험 제조 = 시험용 바인더 원료(SANX_L2 · SANX_P_CA-SA · 1002698)를 쓴 배합(2024-03 ~ 2025-01 시험 생산). "
+                  "그 밖 바인더 = 일반 바인더(KRM-328 · PN_L/P)가 아닌 바인더. 한 로트에 시험 배합과 일반 배합이 함께 적혀 있으면 "
+                  "로트째 뺍니다. 괄호 = 제품별 빠지는 로트 수."),
         )
 
     # 공장(B5·B6·B7): 성형검사 원본에 3개 공장이 함께 들어 있다(B7 약 40%).
@@ -998,7 +1011,7 @@ def _apply_filters(frame, products, binders, mixers, plants, dates, shapes, reci
             # 통계제외 제품을 명시적으로 고른 경우가 아니면 숨긴다
             out = out[out["통계제외"] != "Y"]
     elif hide_ex and "통계제외" in out:
-        # 전체 보기에서도 '확인필요' 제품은 기본 제외 (수치 통계 오염 방지)
+        # 전체 보기에서도 통계제외 로트(시험 제조 · 그 밖 바인더)는 기본 제외 (수치 통계 오염 방지)
         out = out[out["통계제외"] != "Y"]
     if binders:
         out = out[out["바인더유형"].isin(binders)]
@@ -1386,6 +1399,7 @@ def _attach_spec(src, grain, cols):
                 if f"{x}_판정" in src.columns:
                     src[f"_하한::{x}"], src[f"_상한::{x}"] = src[f"{x}_하한"], src[f"{x}_상한"]
                     src[f"_이탈::{x}"] = src[f"{x}_판정"] == "이탈"
+                    src[f"_평균밖::{x}"] = src[f"_이탈::{x}"]
             continue
         sh = _spec_short(c)
         if not sh:
@@ -1396,6 +1410,20 @@ def _attach_spec(src, grain, cols):
                 src[f"_하한::{x}"] = pd.to_numeric(src[lo_c], errors="coerce")
                 src[f"_상한::{x}"] = pd.to_numeric(src[hi_c], errors="coerce")
                 src[f"_이탈::{x}"] = src[f"판정_{sh}"] == "이탈"
+                # 점 = 로트 평균, 판정 = 물성 3개 최악값(MES 불량허용 0) — 평균이 규격 안인데 이탈인 로트는 속 빈 빨간 점
+                v = pd.to_numeric(src[x], errors="coerce")
+                lo, hi = src[f"_하한::{x}"], src[f"_상한::{x}"]
+                src[f"_평균밖::{x}"] = src[f"_이탈::{x}"] & ((lo.notna() & (v < lo)) | (hi.notna() & (v > hi)))
+                why = pd.Series("", index=src.index, dtype=object)
+                wc = WORST_COLS.get(c)
+                if wc and all(k in src.columns for k in wc):
+                    mn = pd.to_numeric(src[wc[0]], errors="coerce")
+                    mx = pd.to_numeric(src[wc[1]], errors="coerce")
+                    b_lo = lo.notna() & (mn < lo)
+                    b_hi = hi.notna() & (mx > hi) & ~b_lo
+                    why[b_lo] = [f"시료 최소 {a:g} < 하한 {b:g}" for a, b in zip(mn[b_lo], lo[b_lo])]
+                    why[b_hi] = [f"시료 최대 {a:g} > 상한 {b:g}" for a, b in zip(mx[b_hi], hi[b_hi])]
+                src[f"_근거::{x}"] = why
         elif grain == "점 · 벽돌 1매":
             if lot_spec is None:
                 lot_spec = {}
@@ -1413,6 +1441,7 @@ def _attach_spec(src, grain, cols):
                 v = pd.to_numeric(src[x], errors="coerce")
                 src[f"_하한::{x}"], src[f"_상한::{x}"] = lo, hi
                 src[f"_이탈::{x}"] = (lo.notna() & (v < lo)) | (hi.notna() & (v > hi))
+                src[f"_평균밖::{x}"] = src[f"_이탈::{x}"]
 
 
 def _spec_step_rows(pt, bound):
@@ -1465,41 +1494,131 @@ def _bin_points(pt, keys):
     return g.drop(columns=["_bx", "_by"]), len(g)
 
 
-def _spec_layers(chart, pt, enc):
-    """규격 하한 · 상한(빨간 점선 계단) + 이탈 점(빨강)을 겹친다. → (차트, 안내문)."""
+SPEC_BAD_FILLED = "규격 이탈"
+SPEC_BAD_HOLLOW = "규격 이탈 — 평균은 규격 안(시료 이탈)"
+SPEC_LINE_LABEL = "규격선(하한 · 상한)"
+
+
+def _spec_layers(chart, pt, enc, lines_on=True):
+    """규격 하한 · 상한(빨간 점선 계단) + 이탈 점(빨강)을 겹친다. → (차트, 안내문).
+
+    - 지표가 2개 이상이면 아무것도 그리지 않는다 — 어느 지표의 선 · 점인지 구분되지 않는다(2026-12-14 사용자 결정).
+    - lines_on=False = 제품 여러 개를 제품별로 나눠 그린 그래프 — 제품마다 규격이 달라 선은 긋지 않고 이탈 점만 칠한다.
+    - 채운 빨간 점 = 점 값이 규격 밖 / 속 빈 빨간 점 = 점(로트 평균)은 규격 안이지만 시료 중 하나가 이탈(최악값 판정).
+    - 그래프에 찍힌 값 범위 밖의 규격선은 긋지 않는다 — 축이 늘어나 점이 눌린다. 안내문에 값만 적는다.
+    """
+    if pt.empty or pt["지표"].nunique() > 1:
+        return chart, "**규격 표시 없음** — 지표가 여러 개라 어느 지표의 규격인지 구분되지 않습니다. 지표를 1개만 고르면 규격선 · 이탈 점이 나옵니다."
     lines = pd.concat([_spec_step_rows(pt, "_하한"), _spec_step_rows(pt, "_상한")], ignore_index=True)
-    bad = pt[pt["_이탈"].fillna(False).astype(bool)] if "_이탈" in pt.columns else pt.iloc[0:0]
-    if lines.empty and bad.empty:
+    has_spec = not lines.empty
+    bad = pt[pt["_이탈"].fillna(False).astype(bool)].copy() if "_이탈" in pt.columns else pt.iloc[0:0].copy()
+    if not has_spec and bad.empty:
         return chart, "**규격선** — 선택한 지표에 이 재질의 규격이 없습니다(규격 항목 아님 · 규격 미확정)."
+    off, off_rows = [], []
+    if lines_on and has_spec:
+        v = pd.to_numeric(pt["값"], errors="coerce")
+        vmin, vmax = v.min(), v.max()
+        pad = (vmax - vmin) * 0.05 if vmax > vmin else abs(vmax) * 0.05
+        inside = lines["규격"].between(vmin - pad, vmax + pad)
+        # 정규화를 켜면 선 값도 0~1 눈금이다 — 안내에는 원래 규격 값을 적는다(_하한원 · _상한원)
+        for (b, val), _ in lines[~inside].groupby(["경계", "규격"]):
+            raw = val
+            col, rcol = f"_{b}", f"_{b}원"
+            if rcol in pt.columns:
+                m = pd.to_numeric(pt[col], errors="coerce").sub(val).abs() < 1e-9
+                if m.any():
+                    raw = pd.to_numeric(pt.loc[m, rcol], errors="coerce").iloc[0]
+            off.append(f"{b} {raw:.4g}")
+        x0 = pd.to_datetime(pt["_날짜"]).min()
+        for b, rows in lines[~inside].groupby("경계"):
+            vals = [o.split(" ", 1)[1] for o in off if o.startswith(b + " ")]
+            up = b == "상한"
+            off_rows.append({"_날짜": x0, "y": vmax if up else vmin, "기준": "top" if up else "bottom",
+                             "글": f"{'▲' if up else '▼'} {b} {' · '.join(vals)} — 그래프 범위 {'위' if up else '아래'}"})
+        lines = lines[inside]
+    else:
+        lines = lines.iloc[0:0]
     if not lines.empty:
-        chart = chart + alt.Chart(lines).mark_line(color=SPEC_RED, strokeDash=[5, 3], strokeWidth=1.4).encode(
+        lines["_규격선"] = SPEC_LINE_LABEL   # 이탈 점(_범례)과 열 이름을 나눈다 — 같으면 Vega 가 범례를 합쳐 선 기호가 사라진다
+        chart = chart + alt.Chart(lines).mark_line(color=SPEC_RED, strokeWidth=1.4).encode(
             x="_날짜:T", y="규격:Q", detail="_선:N",
+            strokeDash=alt.StrokeDash("_규격선:N", title=None, scale=alt.Scale(domain=[SPEC_LINE_LABEL], range=[[5, 3]]),
+                                      legend=alt.Legend(symbolType="stroke", symbolStrokeColor=SPEC_RED, symbolStrokeWidth=2,
+                                                         symbolOpacity=1, labelLimit=0)),
             tooltip=["지표", "경계", alt.Tooltip("규격:Q", format=".4g"),
                      alt.Tooltip("_날짜:T", title="날짜", format="%Y-%m-%d")])
+    n_fill = n_hollow = 0
     if not bad.empty:
-        chart = chart + alt.Chart(bad).mark_point(filled=True, color=SPEC_RED, size=34, opacity=0.95).encode(
-            x=enc["x"], y=enc["y"], tooltip=enc["tooltip"])
-    n_lab = pt["지표"].nunique()
+        out_m = bad["_평균밖"].fillna(True).astype(bool) if "_평균밖" in bad.columns else pd.Series(True, index=bad.index)
+        bad["_범례"] = [SPEC_BAD_FILLED if o else SPEC_BAD_HOLLOW for o in out_m]
+        n_fill, n_hollow = int(out_m.sum()), int((~out_m).sum())
+        dom = [SPEC_BAD_FILLED] + ([SPEC_BAD_HOLLOW] if n_hollow else [])
+        # 채움 · 테두리를 같은 열 · 같은 범례로 묶는다 — 범례 기호도 채운 점 · 속 빈 점으로 갈린다
+        leg = _count_legend({SPEC_BAD_FILLED: n_fill, SPEC_BAD_HOLLOW: n_hollow},
+                            symbolType="circle", symbolSize=70, symbolOpacity=1, symbolStrokeWidth=1.6)
+        fill = alt.Fill("_범례:N", title=None, scale=alt.Scale(domain=dom, range=[SPEC_RED, "#ffffff"][:len(dom)]),
+                        legend=leg)
+        stroke = alt.Stroke("_범례:N", title=None, scale=alt.Scale(domain=dom, range=["#ffffff", SPEC_RED][:len(dom)]),
+                            legend=leg)
+        tip = list(enc["tooltip"]) + ([alt.Tooltip("_근거:N", title="이탈 근거")] if "_근거" in bad.columns else [])
+        if n_fill:
+            # 흰 테두리 — 계열 색(주황 등)과 겹쳐도 이탈 점이 갈린다
+            chart = chart + alt.Chart(bad[out_m]).mark_point(filled=True, strokeWidth=0.8,
+                                                             size=46, opacity=0.95).encode(
+                x=enc["x"], y=enc["y"], fill=fill, stroke=stroke, tooltip=tip)
+        if n_hollow:
+            chart = chart + alt.Chart(bad[~out_m]).mark_point(filled=True, strokeWidth=1.6,
+                                                              size=46, opacity=0.95).encode(
+                x=enc["x"], y=enc["y"], fill=fill, stroke=stroke, tooltip=tip)
+    # 범위 밖 규격 — 그래프 안에 빨간 글자로(상한 = 왼쪽 위 · 하한 = 왼쪽 아래, 2026-12-14 사용자 지시)
+    for r in off_rows:
+        chart = chart + alt.Chart(pd.DataFrame([r])).mark_text(
+            color=SPEC_RED, fontWeight="bold", fontSize=12, align="left", baseline=r["기준"], dx=6,
+            dy=4 if r["기준"] == "top" else -4).encode(x="_날짜:T", y="y:Q", text="글:N")
+    bad_txt = (f"**빨간 점 = 규격 이탈 {n_fill + n_hollow:,}개**"
+               + (f"(채운 점 {n_fill:,} = 값이 규격 밖 · **속 빈 점 {n_hollow:,} = 로트 평균은 규격 안이지만 시료 중 하나가 이탈** — "
+                  "물성은 시료 최악값으로 판정합니다(MES 불량허용 0) · 툴팁에 이탈 근거)" if n_hollow else ""))
+    if not lines_on:
+        return chart, (bad_txt + " — 점마다 그 제품에 적용된 규격으로 판정했습니다. "
+                       "제품마다 규격이 달라 규격선은 긋지 않습니다(제품을 1개만 고르면 규격선이 나옵니다).")
     changes = []
     if not lines.empty:
         for (lab, b), g in lines.groupby(["지표", "경계"]):
             k = g["규격"].nunique()
             if k > 1:
                 changes.append(f"{lab} {b} {k}단계")
-    # 규격 없는 점 — 규격이 있는 지표 안에서만 센다(규격 항목이 아닌 지표 · 고압측정 등의 점은 세지 않는다)
     no_spec = 0
-    if {"_하한", "_상한"} <= set(pt.columns) and not lines.empty:
-        has = pt["지표"].isin(set(lines["지표"]))
-        no_spec = int((has & pt["_하한"].isna() & pt["_상한"].isna()).sum())
-    note = (f"**규격선** = 점마다 실제 적용된 규격(빨간 점선, 하한 · 상한) · **빨간 점 = 규격 이탈 {len(bad):,}개** · "
+    if {"_하한", "_상한"} <= set(pt.columns) and has_spec:
+        no_spec = int((pt["_하한"].isna() & pt["_상한"].isna()).sum())
+    note = ("**규격선** = 점마다 실제 적용된 규격(빨간 점선, 하한 · 상한) · " + bad_txt + " · "
             + ("기간 중 규격 변경: " + ", ".join(changes) if changes else "기간 중 규격 변경 없음")
+            + (f" · 그래프 값 범위 밖이라 긋지 않은 규격: {', '.join(off)}" if off else "")
             + (f" · 규격 없는 점 {no_spec:,}개(선 없음)" if no_spec else ""))
-    if n_lab > 1:
-        note += " · 지표가 여러 개면 선도 지표마다 그립니다(툴팁으로 구분)."
     return chart, note
 
 
+# 품질 Trend 지표 표시 이름 — G1 · G2 · G3 · G4 기호 대신 공정 이름 · 「검사행수」 → 「검사건수」(2026-12-14 사용자 결정).
+# 화면 이름만 바꾼다 — Dataset 열 이름 · 파이프라인 · 검증 · 모델은 그대로(G1 = 혼련 · G2 = 성형 모니터링 · G3 = 성형검사 · G4 = 제품검사).
+# 검사행수 = 그 로트에 연결된 검사 기록 줄 수(차수마다 한 줄) = 검사 건수. G1 원본행수 = 혼련 배치 수(1c 배치 머리행) ·
+# G2 행수 = 성형 1타 수.
+TREND_RENAME = {
+    "연결그룹수": "연결공정수",
+    "G1혼련설비수": "혼련_설비수", "G1원본행수": "혼련_배치수",
+    "G2전체행수": "성형_전체타수", "G2통계사용행수": "성형_통계사용타수",
+    "전체0행수": "성형_비가동0타수", "조정품행수": "성형_조정품타수",
+    "G3검사행수": "성형검사_건수", "G3합격건수": "성형검사_합격건수", "G3불합격건수": "성형검사_불합격건수",
+    "G3불합격비율": "성형검사_불합격비율",
+    "G4검사행수": "제품검사_건수", "G4합격건수": "제품검사_합격건수", "G4불합격건수": "제품검사_불합격건수",
+    "G4불합격비율": "제품검사_불합격비율", "G4재검사건수": "제품검사_재검사건수",
+    "제품화학_유효행수": "제품검사_화학건수",
+    "혼련입도_검사행수": "혼련입도_검사건수",
+    "혼련물온도_계측실패행수": "혼련물온도_계측실패배치수",
+}
+
+
 def _trend_label(c):
+    if c in TREND_RENAME:
+        return TREND_RENAME[c].replace("혼련입도_", "입도 ")
     if c in BINDER_LABELS:
         return BINDER_LABELS[c]
     if c in PI_ONLY:
@@ -1549,7 +1668,7 @@ def _quality_trend():
             used[lab] = c
 
     def _points(out, use, by, norm, grain, key, hide_bad=True, trend=False, window=TREND_DEFAULT_WINDOW,
-                spec_on=False, sub_sel=None, draw_all=False):
+                spec_on=False, sub_sel=None, draw_all=False, spec_lines=True):
         """평균 없이 값을 점으로 모두 찍는다. 가로축 = 실제 날짜.
 
         로트 = 필터된 Dataset 그대로. 혼련 배치·벽돌 1매 = 필터에 걸린 로트의 행만 남긴다
@@ -1650,7 +1769,8 @@ def _quality_trend():
                 else:
                     flag = f"_무효_{x}"
                     extra = {k: k for k in ("원본파일", "엑셀행", flag, "_미연결", "의뢰번호") if k in src.columns}
-                    extra.update({f"{k}::{x}": k for k in ("_하한", "_상한", "_이탈") if f"{k}::{x}" in src.columns})
+                    extra.update({f"{k}::{x}": k for k in ("_하한", "_상한", "_이탈", "_평균밖", "_근거")
+                                  if f"{k}::{x}" in src.columns})
                     part = src[["_날짜", "로트번호", x] + byc + list(extra)].dropna(subset=[x, "_날짜"])
                     part = part.rename(columns={x: "값", **extra})
                     none = pd.Series(False, index=part.index)
@@ -1702,6 +1822,9 @@ def _quality_trend():
             if draw_all and n_pts > POINT_ALL_MAX:
                 out.caption(f"⚠ 점이 {n_pts:,}개로 {POINT_ALL_MAX:,}개를 넘어 칸 집계로 그렸습니다. 모든 점을 보려면 사이드바에서 기간 · 혼련기를 좁혀 주세요.")
         if norm:
+            for k in ("_하한", "_상한"):
+                if k in pt.columns:
+                    pt[f"{k}원"] = pd.to_numeric(pt[k], errors="coerce")
             # 원본이 정수뿐인 지표(혼련물온도·총혼련시간 등)는 '값' 이 int64 라 0~1 소수를 제자리에 못 쓴다 — 실수로 바꾼다
             pt["값"] = pd.to_numeric(pt["값"], errors="coerce").astype(float)
             if not steps.empty:
@@ -1768,7 +1891,7 @@ def _quality_trend():
             chart = alt.Chart(pt).mark_point(filled=True, opacity=op, size=22).encode(**enc)
         spec_note = None
         if spec_on:
-            chart, spec_note = _spec_layers(chart, pt, enc)
+            chart, spec_note = _spec_layers(chart, pt, enc, lines_on=spec_lines)
         if not steps.empty:
             # 혼련 지표 계단선 — 혼련기 색 고정(MIXER_COLORS), 지표는 선 모양으로 구분
             steps["_선"] = steps["혼련기"].astype(str) + " · " + steps["지표"] + " #" + steps["_구간"].astype(str)
@@ -1887,8 +2010,12 @@ def _quality_trend():
                               help="평균(합산) = 선택 지표를 월 평균 하나로. "
                                    "분리 기준을 고르면 그 값별로 선을 나눠 그린다 "
                                    "(여러 배합·제품이 한 평균에 섞이는 것을 피할 때).")
-        norm = cc3.checkbox("정규화(0~1)", value=norm_default, key=f"{key}_norm",
-                            help="지표별 최소~최대를 0~1로 스케일. 스케일이 다른 지표를 한 그래프에서 비교할 때 사용")
+        # 지표 1개면 정규화를 끄고 잠근다 — 원래 값 · 단위로 본다(2026-12-14 사용자 지시). 키를 나눠 여러 지표일 때 고른 값은 남긴다
+        multi_ind = len(picked or default) > 1
+        norm = cc3.checkbox("정규화(0~1)", value=norm_default if multi_ind else False,
+                            key=f"{key}_norm" if multi_ind else f"{key}_norm_single", disabled=not multi_ind,
+                            help="지표별 최소~최대를 0~1로 스케일. 스케일이 다른 지표를 한 그래프에서 비교할 때 사용. "
+                                 "지표가 1개면 원래 값으로 그리도록 꺼진다.")
         hide_bad = cc5.checkbox("이상치 숨기기", value=True, key=f"{key}_hidebad",
                                 help="점 그래프에서 이상치를 숨긴다. ① 계측실패(평균에서도 빠짐): 혼련물온도 0℃ 이하 · "
                                      "바인더온도(1) 150℃ 초과 · 바인더온도(2) 0℃ · Mixer모터전류 0A · 총혼련시간 0초. "
@@ -1909,11 +2036,25 @@ def _quality_trend():
                               help="월 평균 = 선 그래프. 나머지는 평균 없이 값을 점으로 모두 찍는다 — "
                                    "로트(로트+shape 1개=점 1개) · 혼련 배치(혼련 원본 행, 혼련 변수만) · "
                                    "벽돌 1매(성형검사↔후공정 같은 벽돌, 물성만). 가로축은 실제 날짜다.")
-        spec_ok = len(sel_products) == 1 and grain in SPEC_LINE_GRAINS
-        spec_on = cc8.checkbox("규격선 표시", value=False, key=f"{key}_spec", disabled=not spec_ok,
-                               help="제품(재질)을 **1개** 골랐을 때만 켤 수 있다(재질마다 규격이 달라서). "
-                                    "점마다 실제로 적용된 규격의 하한 · 상한을 빨간 점선으로 그리고, 규격을 벗어난 점은 빨갛게 칠한다. "
-                                    "기간 중 규격이 바뀌면 계단선이 된다. 점 · 로트 / 벽돌 1매 / 제품검사 1시료에서만.")
+        # 규격 표시(2026-12-14 사용자 결정 — 조건이 맞으면 처음부터 켜져 있고, 칸은 끄는 용도):
+        #  제품 1개 → 규격선 + 이탈 점 빨강 / 제품 여러 개 + 분리 기준 「제품」 + 지표 1개 → 이탈 점 빨강만
+        #  (제품마다 규격이 달라 선은 긋지 않는다) / 그 밖(제품이 한 계열에 섞임) → 표시 없음
+        #  지표가 2개 이상이면 표시 없음(어느 지표의 선 · 점인지 구분되지 않는다)
+        one_prod = len(sel_products) == 1
+        one_ind = len(picked or default) == 1
+        multi_split = (not one_prod) and split == "제품"
+        spec_ok = grain in SPEC_LINE_GRAINS and one_ind and (one_prod or multi_split)
+        # 잠긴 칸은 체크 없이 보인다 — 켜진 것처럼 보이면 표시가 없는 까닭을 헷갈린다. 키를 나눠 사용자가 끈 값은 남긴다
+        spec_on = cc8.checkbox("규격선 표시", value=True if spec_ok else False,
+                               key=f"{key}_spec" if spec_ok else f"{key}_spec_locked", disabled=not spec_ok,
+                               help="제품(재질) **1개**: 점마다 실제로 적용된 규격의 하한 · 상한을 빨간 점선으로 그리고, "
+                                    "규격을 벗어난 점은 빨갛게 칠한다(기간 중 규격이 바뀌면 계단선). "
+                                    "점 · 로트는 점이 로트 평균이라, 평균은 규격 안인데 시료 중 하나가 벗어난 로트는 속 빈 빨간 점. "
+                                    "제품 **여러 개** + 분리 기준 「제품」 + 지표 1개: 제품마다 규격이 달라 선은 긋지 않고, "
+                                    "점마다 그 제품의 규격으로 벗어난 점만 빨갛게 칠한다. "
+                                    "제품이 한 계열에 섞이면(분리 기준이 제품이 아님) · 지표가 2개 이상이면 표시하지 않는다. "
+                                    "점 · 로트 / 벽돌 1매 / 제품검사 1시료에서만. 조건이 맞으면 처음부터 켜져 있다.")
+        spec_lines = bool(spec_on and spec_ok and one_prod)
         spec_on = spec_on and spec_ok
         use = picked or default
         sub_sel = {}
@@ -1933,7 +2074,7 @@ def _quality_trend():
                      f"켜도 칸 집계로 그린다. 점이 {POINT_BIN_FROM:,}개 이하면 이 칸과 관계없이 모든 점을 그린다.")
         return {"use": tuple(use), "split": split, "norm": bool(norm), "hide_bad": bool(hide_bad),
                 "trend": bool(trend), "window": window, "grain": grain, "spec_on": bool(spec_on),
-                "sub_sel": {k: tuple(v) for k, v in sub_sel.items()}, "draw_all": bool(draw_all)}
+                "spec_lines": spec_lines, "sub_sel": {k: tuple(v) for k, v in sub_sel.items()}, "draw_all": bool(draw_all)}
 
     def _draw(out, cfg, key, note=None):
         """저장된 설정(cfg)으로 그래프 1개를 그린다. 출력은 모두 out(그릇)에."""
@@ -1951,7 +2092,7 @@ def _quality_trend():
             out.warning(BINDER_MIXER4_NOTE, icon="🔍")
         if grain != "월 평균":
             _points(out, use, by, norm, grain, key, hide_bad, trend, window, spec_on,
-                    sub_sel=cfg["sub_sel"], draw_all=cfg["draw_all"])
+                    sub_sel=cfg["sub_sel"], draw_all=cfg["draw_all"], spec_lines=cfg.get("spec_lines", True))
             if note:
                 out.caption(note)
             return
@@ -2207,8 +2348,267 @@ def kpi_row():
                     if fr is not None else
                     (f"{sel_product} 규격 미확정 — 적합 판정하지 않음"
                      if pending_note else "판정 대상 없음")))
-    k5.metric("모델 버전", models.get("model_version", "미구축"),
-              help="저장된 품질 예측 모델(회귀 4종)이 마지막으로 학습된 날짜. 상세는 \"모델 성능\" 화면 참고")
+    # 「모델 버전」 → 「데이터 기준일」(2026-12-14 사용자 결정 — 회귀 · ML 조기경보는 신뢰도가 낮아 첫 화면에서 내림)
+    _last = pd.to_datetime(df["_생산시각"], errors="coerce").max() if "_생산시각" in df.columns else None
+    _run_at = str(manifest.get("run_at", ""))[:16].replace("T", " ")
+    k5.metric("데이터 기준일", _last.strftime("%Y-%m-%d") if _last is not None and pd.notna(_last) else "—",
+              help=f"전체 Dataset 에서 가장 늦은 로트 생산 시각(필터와 무관). 갱신(run) 시각 {_run_at or '—'}.")
+
+
+# ================================================================ 3σ 조기경보 (2026-12-14 사용자 승인 · LOG 86)
+SPC_COLORS = {"경보": "#e03131", "주의": "#f08c00"}
+
+
+@st.cache_data(show_spinner="3σ 조기경보 불러오는 중…")
+def _spc_cached(ver: float = 0.0):
+    return load_spc_alarm()
+
+
+def _spc():
+    import os
+    fp = Path(os.environ.get("FUTUREM_SPC_JSON") or Path(__file__).resolve().parent.parent / "outputs" / "current.txt")
+    return _spc_cached(fp.stat().st_mtime if fp.exists() else 0.0)
+
+
+def _spc_chart(spc, prod, plant, item, mark_day=None, mark_req=None):
+    """한 단위(재질 · 공장 · 항목) 관리도 — 점 = 의뢰 1건(1·2차 평균) · 중심선 μ · 경보선 · 주의선(판정일마다 직전 365일 기준선) · 규격.
+    mark_day · mark_req = 표에서 고른 줄 — 그 날 세로 점선 · 그 의뢰 점에 검은 고리."""
+    ch = spc["chart"]
+    c = ch[(ch["제품"] == prod) & (ch["공장"] == plant) & (ch["항목"] == item)].copy()
+    chart_from = spc.get("params", {}).get("관리도_시작", "2025-01-01")
+    if c.empty:
+        st.caption(f"관리도 점이 없습니다({chart_from[:7]} 이후 점만 싣습니다).")
+        return
+    if mark_day and str(mark_day)[:10] < chart_from:
+        st.caption(f"고른 줄({str(mark_day)[:10]})은 관리도 범위 밖입니다({chart_from[:7]} 이후 점만 싣습니다).")
+    al = spc["alarms"]
+    al = al[(al["제품"] == prod) & (al["공장"] == plant) & (al["항목"] == item)]
+    first = set(zip(al["시작일"], al["의뢰번호"], al["자재코드"]))
+    if "울림" not in c.columns:   # 예전 산출물(12-14 첫 판) — 묶음 첫 점만 안다
+        g1 = dict(zip(zip(al["시작일"], al["의뢰번호"], al["자재코드"]), al["첫_등급"]))
+        c["울림"] = [g1.get(k, "") for k in zip(c["day"], c["의뢰번호"], c["자재코드"])]
+    c["울림"] = c["울림"].fillna("")
+    c["묶음"] = ["첫 점" if k in first else ("묶음 안" if g else "")
+                for k, g in zip(zip(c["day"], c["의뢰번호"], c["자재코드"]), c["울림"])]
+    if "평균_규격이탈" not in c.columns:
+        c["평균_규격이탈"] = c["규격이탈"]
+    c["평균_규격이탈"] = c["평균_규격이탈"].fillna("")
+    c["점"] = ["평균 규격 이탈" if a == "Y" else ("시료 하나만 이탈" if b == "Y" else "규격 안")
+              for a, b in zip(c["평균_규격이탈"], c["규격이탈"])]
+    c["day"] = pd.to_datetime(c["day"])
+    long = []
+    for col, lab in (("μ", "중심(직전 365일 평균)"), ("경보선_하", "경보선"), ("경보선_상", "경보선"),
+                     ("주의선_하", "주의선"), ("주의선_상", "주의선"), ("하한", "규격"), ("상한", "규격")):
+        if col in c.columns and c[col].notna().any():
+            t = c[["day", col]].dropna().groupby("day", as_index=False)[col].first().rename(columns={col: "선값"})
+            t["선"], t["쪽"] = lab, col
+            long.append(t)
+    base = alt.Chart(c)
+    x = alt.X("day:T", title=None, axis=alt.Axis(format="%y-%m"))
+    layers = []
+    if long:
+        L = pd.concat(long)
+        dom = [d for d in ("중심(직전 365일 평균)", "경보선", "주의선", "규격") if d in set(L["선"])]
+        rng = {"중심(직전 365일 평균)": "#868e96", "경보선": SPC_COLORS["경보"], "주의선": SPC_COLORS["주의"], "규격": "#212529"}
+        dash = {"중심(직전 365일 평균)": [1, 0], "경보선": [6, 3], "주의선": [2, 2], "규격": [1, 0]}
+        layers.append(alt.Chart(L).mark_line(interpolate="step-after", strokeWidth=1.5).encode(
+            x=x, y=alt.Y("선값:Q"), detail="쪽:N",
+            color=alt.Color("선:N", title=None, scale=alt.Scale(domain=dom, range=[rng[d] for d in dom]),
+                            legend=alt.Legend(orient="top")),
+            strokeDash=alt.StrokeDash("선:N", scale=alt.Scale(domain=dom, range=[dash[d] for d in dom]), legend=None),
+            tooltip=[alt.Tooltip("day:T", title="날", format="%Y-%m-%d"), alt.Tooltip("선:N"),
+                     alt.Tooltip("선값:Q", format=".3f")]))
+    tip = [alt.Tooltip("day:T", title="검사일", format="%Y-%m-%d"), alt.Tooltip("의뢰번호:N"), alt.Tooltip("자재코드:N"),
+           alt.Tooltip("값:Q", format=".3f"), alt.Tooltip("시료수:Q", title="시료(차수)"),
+           alt.Tooltip("기준선_점수:Q", title="기준선 점수"), alt.Tooltip("점:N", title="규격"),
+           alt.Tooltip("울림:N"), alt.Tooltip("묶음:N", title="경보 묶음")]
+    yv = alt.Y("값:Q", title=item, scale=alt.Scale(zero=False))
+    # 점: 파란 = 규격 안 · 꽉 찬 빨강 = 1·2차 평균(점 위치)도 규격 밖 · 속 빈 빨강 = 평균은 안 · 시료 하나만 이탈
+    pdom = [d for d in ("규격 안", "평균 규격 이탈", "시료 하나만 이탈") if d in set(c["점"])]
+    pfill = {"규격 안": "#4c78a8", "평균 규격 이탈": SPEC_RED, "시료 하나만 이탈": "#ffffff"}
+    pstroke = {"규격 안": "#4c78a8", "평균 규격 이탈": SPEC_RED, "시료 하나만 이탈": SPEC_RED}
+    c["_순"] = c["점"].map({"규격 안": 0, "시료 하나만 이탈": 1, "평균 규격 이탈": 2})
+    layers.append(alt.Chart(c.sort_values("_순")).mark_point(size=45, filled=True, strokeWidth=1.5, opacity=0.85).encode(
+        x=x, y=yv, tooltip=tip, order="_순:Q",
+        fill=alt.Fill("점:N", title="점(1·2차 평균)", scale=alt.Scale(domain=pdom, range=[pfill[d] for d in pdom]),
+                      legend=alt.Legend(orient="bottom", direction="horizontal")),
+        stroke=alt.Stroke("점:N", title="점(1·2차 평균)", scale=alt.Scale(domain=pdom, range=[pstroke[d] for d in pdom]),
+                          legend=alt.Legend(orient="bottom", direction="horizontal"))))
+    # 고리 = 경보 · 주의가 새로 울린 점(묶음 첫 점)만(2026-12-14 사용자 결정 — 같은 묶음 안 다시 울린 점은 그리지 않음)
+    rung = c[c["묶음"] == "첫 점"]
+    if not rung.empty:
+        gdom = [d for d in ("경보", "주의") if d in set(rung["울림"])]
+        layers.append(alt.Chart(rung).mark_point(size=200, strokeWidth=2.2, filled=False).encode(
+            x=x, y=yv, tooltip=tip,
+            stroke=alt.Stroke("울림:N", title="새로 울린 점(고리)",
+                              scale=alt.Scale(domain=gdom, range=[SPC_COLORS[d] for d in gdom]),
+                              legend=alt.Legend(orient="bottom", direction="horizontal"))))
+    if mark_day:
+        layers.append(alt.Chart(pd.DataFrame({"day": [pd.Timestamp(mark_day)]})).mark_rule(
+            color="#868e96", strokeDash=[3, 3], strokeWidth=1.2).encode(x="day:T"))
+    if mark_req:
+        sel = c[(c["의뢰번호"] == str(mark_req)) &
+                ((c["day"] == pd.Timestamp(mark_day)) if mark_day else True)]
+        if not sel.empty:
+            layers.append(alt.Chart(sel).mark_point(size=420, strokeWidth=2.5, filled=False, color="#212529").encode(
+                x=x, y=yv, tooltip=tip))
+    st.altair_chart(alt.layer(*layers).resolve_scale(color="independent", stroke="independent", fill="independent")
+                    .properties(height=380),
+                    use_container_width=True)
+    st.caption("점 = 의뢰 1건(1·2차 평균) · 파란 점 = 규격 안 · 꽉 찬 빨간 점 = 평균도 규격 밖 · 속 빈 빨간 점 = 평균은 규격 안이고 "
+               "1·2차 중 하나만 이탈(경보는 평균으로 판정) · 빨강 · 주황 고리 = 경보 · 주의가 새로 울린 점(같은 방향 7일 안 다시 울린 점은 "
+               "고리 없이 앞 묶음에 들어감) · 큰 검은 고리 · 회색 세로 점선 = 표에서 고른 줄. "
+               "선은 판정일마다 직전 365일(최소 20점) 기준선으로 다시 그은 값 — 기준선이 모자란 날은 선이 없습니다.")
+
+
+def _spc_panel():
+    """첫 화면 3σ 조기경보 패널 — 경보 · 주의 · 규격 이탈 · 기준선 부족 + 고른 줄의 관리도. 산출물이 없는 예전 run 이면 숨긴다."""
+    spc = _spc()
+    if not spc:
+        return
+    S = spc["summary"]
+    asof = pd.Timestamp(S["판정기준일"])
+    st.markdown("#### 3σ 조기경보 &nbsp; <small>(제품검사 · 상위 10 재질 × 공장 × 규격 항목 · R1)</small>",
+                unsafe_allow_html=True)
+    st.caption("사이드바 필터(제품 · 공장 · 기간)와 따로 — 상위 10 재질 전체를 봅니다. 판정 기준일 = 제품검사 마지막 검사일.")
+    days = st.radio("기간", [14, 30, 90], index=1, horizontal=True, key="spc_days",
+                    format_func=lambda d: f"최근 {d}일", label_visibility="collapsed")
+    since = (asof - pd.Timedelta(days=days - 1)).strftime("%Y-%m-%d")
+    al, r3, units = spc["alarms"], spc["r3"], spc["units"]
+    a_now = al[al["마지막_울림"] >= since]
+    n_al, n_ca = int((a_now["등급"] == "경보").sum()), int((a_now["등급"] == "주의").sum())
+    r3_now = r3[r3["day"] >= since]
+    short = units[units["상태"] == "기준선 부족"]
+    k = st.columns(4)
+    k[0].metric("경보", f"{n_al:,}", help="경보선(규격 여유 d ≥ 3 → 3σ · d < 3 → 2σ) 밖 점이 나온 묶음(같은 단위 · 방향 7일 안 반복 = 하나)")
+    k[1].metric("주의", f"{n_ca:,}", help="규격 여유 d < 2 인 쪽에서 0.7·dσ ~ 2σ 사이 점이 나온 묶음")
+    k[2].metric("규격 이탈 의뢰", f"{len(r3_now):,}", help="같은 기간 규격 밖 의뢰(공장 미상 포함 · 묶지 않음)")
+    k[3].metric("판정 기준일", S["판정기준일"],
+                help=f"감시 단위 {S['감시_단위']} · 기준선 부족 {S['기준선_부족_단위']} (직전 365일 점 < 20)")
+    tabs = st.tabs([f"경보 · 주의 ({n_al + n_ca})", f"규격 이탈 ({len(r3_now)})", f"기준선 부족 ({len(short)})", "규칙 · 성적"])
+    # 관리도 = 세 표 중 마지막에 누른 줄(탭이 열린 것은 코드가 알 수 없어 누른 순서로 가린다). 처음 = 경보 · 주의 첫 줄.
+    def _mark(src):
+        st.session_state["spc_src"] = src
+    picks = {}
+    with tabs[0]:
+        if a_now.empty:
+            st.caption(f"최근 {days}일 경보 · 주의가 없습니다.")
+        else:
+            v = a_now.copy()
+            v["이후 42일 이탈 가능성"] = [
+                f"{p}% (n {n})" if p is not None and p == p else "—" for p, n in zip(v["이탈가능성_%"], v["가능성_근거n"])]
+            v["평소"] = [f"{p}%" if p is not None and p == p else "—" for p in v["평소_%"]]
+            v["규격"] = [("하 " + f"{lo:g}" if lo == lo and lo is not None else "") +
+                         (" · 상 " + f"{hi:g}" if hi == hi and hi is not None else "") for lo, hi in zip(v["하한"], v["상한"])]
+            v["울린 점 이탈"] = v["울린_점_규격이탈"].map({"Y": "이탈", "": "규격 안"})
+            cols = ["등급", "시작일", "마지막_울림", "제품", "공장", "항목", "방향", "값", "경보선", "규격", "울린 점 이탈",
+                    "이후 42일 이탈 가능성", "평소", "이후42일_이탈", "울림수", "의뢰번호"]
+            v = v.sort_values(["등급", "마지막_울림"], ascending=[True, False]).reset_index(drop=True)
+            ev = st.dataframe(
+                v[cols].style.apply(lambda r: [f"color: {SPC_COLORS.get(r['등급'], '')}; font-weight: 600"
+                                               if c == "등급" else "" for c in cols], axis=1),
+                hide_index=True, use_container_width=True, height=min(38 + 35 * len(v), 320), key="spc_alarm_table",
+                on_select=lambda: _mark("alarm"), selection_mode="single-row-required",
+                column_config={"마지막_울림": st.column_config.TextColumn("마지막 울림"),
+                               "이후42일_이탈": st.column_config.TextColumn("이후 42일 결과", help="Y · N · 관찰 중(42일 안 지남)"),
+                               "값": st.column_config.NumberColumn(format="%.3f"),
+                               "경보선": st.column_config.NumberColumn("경보/주의선", format="%.3f")})
+            rows = getattr(ev.selection, "rows", []) if ev else []
+            r = v.iloc[rows[0] if rows and rows[0] < len(v) else 0]
+            picks["alarm"] = {"제품": r["제품"], "공장": r["공장"], "항목": r["항목"], "day": r["시작일"],
+                              "req": r["의뢰번호"], "label": f"{r['등급']} {r['의뢰번호']} ({r['시작일']})"}
+            st.caption("이후 42일 이탈 가능성 = 지난 365일에 같은 등급 × 항목(근거 < 10 이면 물성/화학)으로 울린 뒤 42일 안 같은 방향 규격 이탈이 "
+                       "나온 비율 · 평소 = 아무 날 같은 항목에서 다음 42일 안 이탈이 나온 비율. 확률 예측이 아니라 지난 성적입니다.")
+    with tabs[1]:
+        if r3_now.empty:
+            st.caption(f"최근 {days}일 규격 이탈 의뢰가 없습니다.")
+        else:
+            v3 = r3_now.reset_index(drop=True)
+            for c_ in ("값", "하한", "상한"):
+                v3[c_] = pd.to_numeric(v3[c_], errors="coerce")   # 규격 빈칸이 「None」 글자로 보이지 않게
+            st.caption("행 왼쪽을 클릭하면 아래 관리도가 그 재질 · 공장 · 항목으로 바뀝니다.")
+            ev3 = st.dataframe(v3[["day", "제품", "공장", "항목", "방향", "값", "하한", "상한", "의뢰번호", "자재코드"]]
+                               .rename(columns={"day": "검사일"}), hide_index=True, use_container_width=True,
+                               height=min(38 + 35 * len(v3), 320), key="spc_r3_table",
+                               on_select=lambda: _mark("r3"), selection_mode="single-row")
+            rows = getattr(ev3.selection, "rows", []) if ev3 else []
+            if rows and rows[0] < len(v3):
+                r = v3.iloc[rows[0]]
+                picks["r3"] = {"제품": r["제품"], "공장": r["공장"], "항목": r["항목"], "day": r["day"],
+                               "req": r["의뢰번호"], "label": f"규격 이탈 {r['의뢰번호']} ({r['day']})"}
+    with tabs[2]:
+        st.caption("직전 365일 점이 20 보다 적어 감시하지 않는 단위 — 점이 차면 자동으로 감시를 시작합니다. "
+                   "행 왼쪽을 클릭하면 아래에 그 단위의 점 · 규격이 그려집니다.")
+        vs = short.sort_values(["제품", "공장", "항목"]).reset_index(drop=True)
+        evs = st.dataframe(vs[["제품", "공장", "항목", "기준선_점수", "점수_전체", "마지막_점"]]
+                           .rename(columns={"기준선_점수": "직전 365일 점", "점수_전체": "전체 점", "마지막_점": "마지막 점"}),
+                           hide_index=True, use_container_width=True, height=260, key="spc_short_table",
+                           on_select=lambda: _mark("short"), selection_mode="single-row")
+        rows = getattr(evs.selection, "rows", []) if evs else []
+        if rows and rows[0] < len(vs):
+            r = vs.iloc[rows[0]]
+            picks["short"] = {"제품": r["제품"], "공장": r["공장"], "항목": r["항목"], "day": r["마지막_점"],
+                              "req": None, "label": f"기준선 부족 · 마지막 점 {r['마지막_점']}"}
+    with tabs[3]:
+        P, sc = spc["params"], S.get("성적_2026", {})
+        st.markdown(
+            f"- **대상**: {' · '.join(P.get('대상_재질', []))} × 공장(미상 제외) × {' · '.join(P.get('항목', []))}\n"
+            f"- **점** = 의뢰(의뢰번호 + 자재코드) 1건의 1·2차 평균\n"
+            f"- **기준선** = 판정일 전 {P.get('기준선_일')}일 점들의 평균 μ · 표준편차 σ(최소 {P.get('기준선_최소점')}점 — 모자라면 감시 안 함)\n"
+            f"- **규격 여유 d** = 기준선 평균에서 규격까지 σ 몇 개인가. 하한 쪽 d = (μ − 하한) / σ · 상한 쪽 d = (상한 − μ) / σ. "
+            f"쪽마다 따로 본다 — d 가 작을수록 평소 공정이 규격에 바짝 붙어 있다\n")
+        st.markdown(
+            "**경보 · 주의 판정** (점 하나가 선 밖이면 울림 · 하한 쪽 · 상한 쪽 따로)\n\n"
+            "| 그 쪽 규격 여유 | 경보선 (μ에서) | 주의선 (μ에서) | 뜻 |\n"
+            "|---|---|---|---|\n"
+            "| d ≥ 3 · 규격 없음 | 3σ | 없음 | 규격이 멀다 — 평소와 아주 다른 점만 경보 |\n"
+            "| 2 ≤ d < 3 | 2σ | 없음 | 규격이 가깝다 — 2σ 부터 경보 |\n"
+            "| d < 2 | 2σ | 0.7·d σ | 규격이 바짝 붙었다 — 규격까지 거리의 70% 를 지나면 주의, 2σ 넘으면 경보 |\n\n"
+            "- **경보** = 경보선 밖. 평소 흩어짐으로는 잘 안 나오는 값 — 공정이 바뀌었을 가능성이 크다\n"
+            "- **주의** = 규격 여유 d < 2 인 쪽에서만 · 주의선과 경보선 사이. 값 자체는 평소 범위일 수 있지만 규격이 가까워 "
+            "조금만 더 밀리면 이탈 — 지켜볼 신호\n"
+            "- 예(하한 쪽 · μ = 400 · σ = 50): 하한 250 → d = 3 → 경보선 250(3σ) · 주의 없음 / 하한 300 → d = 2 → 경보선 300(2σ) · "
+            "주의 없음 / 하한 330 → d = 1.4 → 경보선 300(2σ · 규격보다 아래) · 주의선 351(0.7 × 1.4 = 0.98σ) — 351 ~ 300 = 주의 · "
+            "300 아래 = 경보\n"
+            f"- 같은 단위 · 같은 방향 {P.get('묶음_일')}일 안 다시 울리면 앞 묶음에 넣는다(새 줄 · 새 고리 없음 · 묶음 안에 경보가 있으면 경보)")
+        st.markdown(
+            f"- **2026 성적**: 규격 이탈 사건 {sc.get('R3_사건', 0)} 중 먼저 울림 {sc.get('조기', 0)} · 같은 날 {sc.get('동시', 0)} · "
+            f"못 잡음 {sc.get('못잡음', 0)} · 경보 {sc.get('경보', 0)} · 주의 {sc.get('주의', 0)} ({sc.get('주')}주)")
+        if spc.get("verification"):
+            ok = all(c[1] in ("PASS", "SKIP") for c in spc["verification"])
+            st.caption(f"독립 재현 검증 {'전부 PASS' if ok else '실패 있음'} ({len(spc['verification'])}항목)")
+    # 관리도 — 마지막에 누른 표의 줄(그 표에서 고른 것이 없으면 경보 · 주의 줄), 둘 다 없으면 직접 고름
+    src = st.session_state.get("spc_src", "alarm")
+    pick = picks.get(src) or picks.get("alarm")
+    with st.expander("관리도", expanded=pick is not None):
+        if pick is None:
+            u = units[units["상태"] == "감시"]
+            if u.empty:
+                return
+            c1, c2, c3 = st.columns(3)
+            prod = c1.selectbox("재질", sorted(u["제품"].unique()), key="spc_p")
+            plant = c2.selectbox("공장", sorted(u[u["제품"] == prod]["공장"].unique()), key="spc_pl")
+            item = c3.selectbox("항목", sorted(u[(u["제품"] == prod) & (u["공장"] == plant)]["항목"].unique()), key="spc_i")
+            pick = {"제품": prod, "공장": plant, "항목": item, "day": None, "req": None, "label": "직접 고름"}
+        prod, plant, item = pick["제품"], pick["공장"], pick["항목"]
+        if plant == "미상":
+            # 공장 미상 시료는 감시 단위가 없다 — 같은 재질 · 항목의 다른 공장 관리도를 고르게 한다(고른 점 표시는 없음)
+            others = sorted(units[(units["제품"] == prod) & (units["항목"] == item)]["공장"].unique())
+            st.markdown(f"**{prod} · 공장 미상 · {item}** — {pick['label']}")
+            st.caption("공장 미상 시료는 감시 단위가 없어 관리도가 없습니다(성형설비 · 로트 · 성형검사 의뢰 · 원 의뢰로 공장을 못 찾음). "
+                       "같은 재질 · 항목의 다른 공장 관리도를 볼 수 있습니다.")
+            if not others:
+                return
+            plant = st.selectbox("다른 공장 관리도 보기", others, key="spc_unknown_plant")
+            st.markdown(f"**{prod} · {plant} · {item}**")
+            _spc_chart(spc, prod, plant, item, mark_day=pick["day"])
+            return
+        st.markdown(f"**{prod} · {plant} · {item}** — {pick['label']}")
+        ust = units[(units["제품"] == prod) & (units["공장"] == plant) & (units["항목"] == item)]["상태"]
+        if not ust.empty and ust.iloc[0] == "기준선 부족":
+            st.caption("기준선 부족 단위 — 지금은 직전 365일 점이 20 보다 적어 경보선 · 주의선이 없습니다"
+                       "(예전에 기준선이 찼던 날은 그때의 선이 그려집니다). 점과 규격만 봅니다.")
+        _spc_chart(spc, prod, plant, item, mark_day=pick["day"], mark_req=pick["req"])
 
 
 # ================================================================ 대시보드
@@ -2216,6 +2616,8 @@ def render_dashboard():
     st.title("대시보드")
     st.caption("Overview")
     kpi_row()
+    st.divider()
+    _spc_panel()
     st.divider()
 
     c_left, c_right = st.columns([3, 2])
@@ -2329,7 +2731,8 @@ def render_dashboard():
                    "**중간 관문** = 소지비중·입도(최종 판정 아님).")
 
     st.divider()
-    h_col, i_col = st.columns([3, 2])
+    # 변수 중요도(회귀 모델) 칸은 내렸다 — 모델 R² 가 낮아 순위를 믿기 어렵다(2026-12-14 사용자 결정). 코드 · 관리자 「모델 성능」 화면은 그대로
+    h_col = st.container()
 
     with h_col:
         st.markdown("#### 변수 상관관계 Heatmap")
@@ -2364,35 +2767,10 @@ def render_dashboard():
                     unsafe_allow_html=True)
         _knead_wait_block("dash", compact=True)
 
-    with i_col:
-        st.markdown("#### 변수 중요도")
-        st.caption("Permutation Importance (R² 감소분)")
-        st.caption(MAT_PROXY_NOTE)
-        mt = models.get("targets", {})
-        if mt:
-            tsel = st.selectbox("Target", list(mt.keys()), key="imp_target", label_visibility="collapsed")
-            tr = mt[tsel]
-            if "skipped" in tr:
-                st.warning(tr["skipped"])
-            else:
-                imp = pd.DataFrame(tr["feature_importance"], columns=["변수", "중요도", "std"]).head(8)
-                imp["변수"] = imp["변수"].str.replace("_평균", "").str.replace("_종합", "")
-                # 라벨 생략 방지: 높이를 항목 수에 비례시키고 labelOverlap 을 끈다.
-                # 고정 높이에 항목이 많으면 Vega-Lite 가 겹친다고 보고 라벨을 건너뛴다.
-                st.altair_chart(
-                    alt.Chart(imp).mark_bar().encode(
-                        x=alt.X("중요도:Q"),
-                        y=alt.Y("변수:N", title=None, sort="-x",
-                                axis=alt.Axis(labelLimit=0, labelOverlap=False)),
-                        tooltip=["변수", alt.Tooltip("중요도:Q", format=".3f")],
-                    ).properties(height=max(230, 30 * len(imp))), use_container_width=True)
-                st.caption(f"{tr['best_model']} · n={tr['n_train']} · CV R²={tr['cv']['R2']:.2f} "
-                           f"(±{tr['cv']['R2_std']:.2f})")
-        else:
-            st.info("모델 결과 없음 — `run_pipeline.py` 재실행 (scikit-learn 필요).")
-
     st.divider()
-    r_col, p_col, o_col = st.columns([3, 2, 2])
+    # 「Lot별 품질 예측」 · 「조기 경보 · 관찰 목록」(ML) 칸은 내렸다(2026-12-14 사용자 결정).
+    # 관리자 「품질 예측」 · 「모델 성능」 화면과 파이프라인 단계는 그대로 — 3σ 통계 조기경보가 이 자리에 들어온다.
+    r_col = st.container()
 
     with r_col:
         st.markdown("#### 최근 Lot 요약")
@@ -2406,66 +2784,6 @@ def render_dashboard():
                      column_config={c: st.column_config.NumberColumn(format="%.2f")
                                     for c in ["소지비중_평균", "부피비중_평균", "기공률_평균", "압축강도_평균", "품질점수"]})
         st.caption("데이터 품질 점수 = Traceability · Completeness · Consistency · Timeliness 종합")
-
-    with p_col:
-        st.markdown("#### Lot별 품질 예측")
-        mt = models.get("targets", {})
-        if mt:
-            psel = st.selectbox("예측 항목", list(mt.keys()), key="pred_target", label_visibility="collapsed")
-            pr = mt[psel]
-            if "skipped" in pr:
-                st.warning(pr["skipped"])
-            else:
-                gen = pr.get("generalizes")
-                if gen is False:
-                    st.error("⚠ 이 지표는 **미래 시점 예측력이 없습니다**(확장창 홀드아웃 R² ≤ 0.05, 평균 예측 수준). "
-                             "예측값은 방향성 참고도 어렵습니다.")
-                elif gen is True:
-                    st.caption("확장창 홀드아웃 R² > 0.05 — 제한적으로만 참고.")
-                pdf = pd.DataFrame(pr["predictions"],
-                                   columns=["로트번호", "shape", "측정값", "예측값", "오차", "구간하한", "구간상한"])
-                mc1, mc2, mc3 = st.columns(3)
-                mc1.metric("CV R²", f"{pr['cv']['R2']:.2f}")
-                mc2.metric("CV MAE", f"{pr['cv']['MAE']:.3g}")
-                ho = pr.get("holdout") or {}
-                ho_r2 = ho.get("holdout_expanding_R2", ho.get("R2"))
-                mc3.metric("홀드아웃 R²", f"{ho_r2:.2f}" if ho_r2 is not None else "—",
-                           help="확장창(60/73/87% 학습 → 각 다음 구간 테스트) 3폴드 평균")
-                base = alt.Chart(pdf).encode(
-                    x=alt.X("측정값:Q", scale=alt.Scale(zero=False)),
-                    y=alt.Y("예측값:Q", scale=alt.Scale(zero=False)))
-                diag = alt.Chart(pd.DataFrame({"측정값": [pdf["측정값"].min(), pdf["측정값"].max()]})).transform_calculate(
-                    예측값="datum.측정값").mark_line(color="#888", strokeDash=[4, 4]).encode(x="측정값:Q", y="예측값:Q")
-                st.altair_chart((base.mark_circle(opacity=0.5) + diag).properties(height=210),
-                                use_container_width=True)
-                st.dataframe(pdf.round(3), hide_index=True, use_container_width=True, height=170)
-                st.caption("OOF 예측(교차검증). 구간 = 예측 ± 1.96·RMSE (경험적). "
-                           "홀드아웃 R²<0 이면 시간 일반화 약함.")
-        else:
-            st.info("예측 모델 결과 없음.")
-
-    with o_col:
-        st.markdown("#### 조기 경보 · 관찰 목록")
-        ew = _early_warning()
-        if not ew or not ew.get("관찰목록"):
-            st.info("조기 경보 결과 없음 — `run_pipeline.py` 재실행 (early-warning 단계).")
-        else:
-            ho = ew.get("홀드아웃", {})
-            r30 = ho.get("recall@30%")
-            rule_r = (ew.get("규칙_홀드아웃", {}).get("R1 소지비중 관문이탈", {}) or {}).get("recall")
-            m1, m2 = st.columns(2)
-            m1.metric("위험 상위 30% 추적 시 포착", f"{r30*100:.0f} %" if r30 is not None else "—",
-                      help=f"홀드아웃(최근 20%) 기준. 관문 규칙 단독 {rule_r*100:.0f}%" if rule_r else None)
-            m2.metric("최종 불량률", f"{ew.get('불량률', 0)*100:.1f} %",
-                      help=f"{ew.get('불량')} / {ew.get('n')} 로트 (G4 검사분)")
-            st.warning("**안전망 아님** — 상위 30% 추적해도 최근 불량의 약 절반은 놓칩니다. "
-                       "검사·추적 우선순위 참고용. 위험 점수는 겨울·원료 화학·성형압력에 크게 의존(교락 가능).")
-            wl = pd.DataFrame(ew["관찰목록"])[["로트번호", "shape", "바인더유형", "위험점수", "관문이탈", "실제_최종불량"]]
-            st.dataframe(wl.head(20), hide_index=True, use_container_width=True, height=260,
-                         column_config={"위험점수": st.column_config.NumberColumn(format="%.3f"),
-                                        "실제_최종불량": st.column_config.NumberColumn("실제불량")})
-            st.caption(f"위험 점수(교차검증 OOF) 상위 20 / 60. `실제불량` 은 이미 최종검사된 로트의 결과(검증용). "
-                       f"채택 모델: {ew.get('채택_모델', '?')}. 확장창 recall@30%: {ew.get('확장창_recall@30%')}.")
 
     st.divider()
     with st.expander("데이터 · 검증 정보"):

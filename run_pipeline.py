@@ -540,6 +540,20 @@ def main():
     if r.returncode != 0:
         man.save(); raise SystemExit(1)
 
+    # 4-c. 3σ 조기경보 (2026-12-14 사용자 승인 · LOG 86) — 제품검사 시료 → 상위 10 재질 × 공장 × 규격 항목 관리도 ·
+    # R1(경보선 d 규칙) 경보 · 주의 · 이후 42일 이탈 가능성 · R3 규격 이탈 목록. 판정 기준일 = 데이터 마지막 검사일.
+    spc_json = run_dir / "alarm" / "spc_alarm.json"
+    r = run([PY, "-m", "analysis_pipeline.spc_alarm_pipeline", "--product-inspection-json", str(pi_json),
+             "--output-json", str(spc_json)], "3σ 조기경보")
+    man.step("spc-alarm", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+    if r.returncode != 0:
+        man.save(); raise SystemExit(1)
+    r = run([PY, "-m", "analysis_pipeline.verify_spc_alarm", "--product-inspection-json", str(pi_json),
+             "--spc-json", str(spc_json)], "3σ 조기경보 독립 재현 검증")
+    man.step("spc-alarm-verify", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+    if r.returncode != 0:
+        man.save(); raise SystemExit(1)
+
     # 5. 통합 Dataset --------------------------------------------------------
     dataset_json = run_dir / "dataset" / "analysis_dataset.json"
     (run_dir / "dataset").mkdir(exist_ok=True)

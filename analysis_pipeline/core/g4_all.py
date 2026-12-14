@@ -57,6 +57,8 @@ ALL_HEADS = ['No', '의뢰번호', '자재코드', '고객사', '생산 LotNo.',
              '접수일자', '검사일자', '요청자', '검사자', '검사 소요 일수', '비고']
 # (가) 추가 칸 → 기존 G4 양식 칸(2026-12-07). 품질관리 DB 를 펼친 All(core/qm_g4)에만 있다. 없으면 지금처럼 빈칸.
 EXTRA_TO_LEGACY = {"추가__대차번호": "대차번호", "추가__성형 조건": "성형 조건", "추가__재검사": "재검사"}
+# 공장 연결 ①②(2026-12-14) 칸 — 기존 G4 양식에 자리가 없어 옮기지 않는다(제품검사 산출물만 읽는다).
+LINK_EXTRA = ("추가__성형검사 의뢰번호", "추가__재분석 원 의뢰번호")
 
 
 def check_all_heads(rows) -> list:
@@ -66,7 +68,7 @@ def check_all_heads(rows) -> list:
         diff = [(i, a, b) for i, (a, b) in enumerate(zip(heads, ALL_HEADS)) if a != b][:5]
         raise ValueError(f"G4 All 머리글이 기대한 53열과 다르다(앞 5개 차이 {diff} · 열 수 {len(heads)}) — 양식이 바뀌었는지 확인")
     extra = heads[len(ALL_HEADS):]
-    bad = [h for h in extra if h not in EXTRA_TO_LEGACY]
+    bad = [h for h in extra if h not in EXTRA_TO_LEGACY and h not in LINK_EXTRA]
     if bad:
         raise ValueError(f"G4 All 53열 뒤에 모르는 칸 {bad}")
     return extra
@@ -132,6 +134,8 @@ def to_legacy_rows(rows):
         for blk, item in MEASURES:
             row[l_idx[f"{blk}__{core_sources.norm(item)}"]] = bot[a[f"{blk}__{core_sources.norm(item)}"]]
         for h in extra:
+            if h in LINK_EXTRA:
+                continue
             row[l_idx[core_sources.norm(EXTRA_TO_LEGACY[h])]] = top[a[h]] if a[h] < len(top) else None
         out.append(row)
     if extra:
