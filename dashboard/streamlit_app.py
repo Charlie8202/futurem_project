@@ -2356,7 +2356,7 @@ def kpi_row():
 
 
 # ================================================================ 3σ 조기경보 (2026-12-14 사용자 승인 · LOG 86)
-SPC_COLORS = {"경보": "#e03131", "주의": "#f08c00"}
+SPC_COLORS = {"이탈": "#c92a2a", "경보": "#f08c00", "주의": "#f08c00"}   # 12-15: 보이는 등급 = 이탈 · 경보 둘(주의는 경보로)
 
 
 @st.cache_data(show_spinner="3σ 조기경보 불러오는 중…")
@@ -2409,7 +2409,7 @@ def _spc_chart(spc, prod, plant, item, mark_day=None, mark_req=None):
     if long:
         L = pd.concat(long)
         dom = [d for d in ("중심(직전 365일 평균)", "경보선", "주의선", "규격") if d in set(L["선"])]
-        rng = {"중심(직전 365일 평균)": "#868e96", "경보선": SPC_COLORS["경보"], "주의선": SPC_COLORS["주의"], "규격": "#212529"}
+        rng = {"중심(직전 365일 평균)": "#868e96", "경보선": "#e03131", "주의선": "#f08c00", "규격": "#212529"}
         dash = {"중심(직전 365일 평균)": [1, 0], "경보선": [6, 3], "주의선": [2, 2], "규격": [1, 0]}
         layers.append(alt.Chart(L).mark_line(interpolate="step-after", strokeWidth=1.5).encode(
             x=x, y=alt.Y("선값:Q"), detail="쪽:N",
@@ -2434,10 +2434,10 @@ def _spc_chart(spc, prod, plant, item, mark_day=None, mark_req=None):
                       legend=alt.Legend(orient="bottom", direction="horizontal")),
         stroke=alt.Stroke("점:N", title="점(1·2차 평균)", scale=alt.Scale(domain=pdom, range=[pstroke[d] for d in pdom]),
                           legend=alt.Legend(orient="bottom", direction="horizontal"))))
-    # 고리 = 경보 · 주의가 새로 울린 점(묶음 첫 점)만(2026-12-14 사용자 결정 — 같은 묶음 안 다시 울린 점은 그리지 않음)
+    # 고리 = 이탈 · 경보가 새로 울린 점(묶음 첫 점)만(2026-12-14 사용자 결정 — 같은 묶음 안 다시 울린 점은 그리지 않음)
     rung = c[c["묶음"] == "첫 점"]
     if not rung.empty:
-        gdom = [d for d in ("경보", "주의") if d in set(rung["울림"])]
+        gdom = [d for d in ("이탈", "경보") if d in set(rung["울림"])]
         layers.append(alt.Chart(rung).mark_point(size=200, strokeWidth=2.2, filled=False).encode(
             x=x, y=yv, tooltip=tip,
             stroke=alt.Stroke("울림:N", title="새로 울린 점(고리)",
@@ -2456,13 +2456,18 @@ def _spc_chart(spc, prod, plant, item, mark_day=None, mark_req=None):
                     .properties(height=380),
                     use_container_width=True)
     st.caption("점 = 의뢰 1건(1·2차 평균) · 파란 점 = 규격 안 · 꽉 찬 빨간 점 = 평균도 규격 밖 · 속 빈 빨간 점 = 평균은 규격 안이고 "
-               "1·2차 중 하나만 이탈(경보는 평균으로 판정) · 빨강 · 주황 고리 = 경보 · 주의가 새로 울린 점(같은 방향 7일 안 다시 울린 점은 "
-               "고리 없이 앞 묶음에 들어감) · 큰 검은 고리 · 회색 세로 점선 = 표에서 고른 줄. "
+               "1·2차 중 하나만 이탈 · 진빨강 고리 = 이탈 · 주황 고리 = 경보가 새로 울린 점(같은 방향 7일 안 다시 울린 점은 고리 없이 "
+               "앞 묶음에 들어감) · 경보선 · 주의선은 경보를 가르는 두 선(규격 가까운 쪽은 주의선 · 먼 쪽은 경보선이 먼저 걸림) · "
+               "큰 검은 고리 · 회색 세로 점선 = 표에서 고른 줄. "
                "선은 판정일마다 직전 365일(최소 20점) 기준선으로 다시 그은 값 — 기준선이 모자란 날은 선이 없습니다.")
 
 
+def P_LEAD(spc) -> int:
+    return int(spc.get("params", {}).get("이후_일", 28))
+
+
 def _spc_panel():
-    """첫 화면 3σ 조기경보 패널 — 경보 · 주의 · 규격 이탈 · 기준선 부족 + 고른 줄의 관리도. 산출물이 없는 예전 run 이면 숨긴다."""
+    """첫 화면 3σ 조기경보 패널 — 이탈 · 경보(건) · 제품 × 공장 · 규격 이탈 · 기준선 부족 · 월별 + 고른 줄의 관리도. 산출물이 없는 예전 run 이면 숨긴다."""
     spc = _spc()
     if not spc:
         return
@@ -2471,54 +2476,75 @@ def _spc_panel():
     st.markdown("#### 3σ 조기경보 &nbsp; <small>(제품검사 · 상위 10 재질 × 공장 × 규격 항목 · R1)</small>",
                 unsafe_allow_html=True)
     st.caption("사이드바 필터(제품 · 공장 · 기간)와 따로 — 상위 10 재질 전체를 봅니다. 판정 기준일 = 제품검사 마지막 검사일.")
-    days = st.radio("기간", [14, 30, 90], index=1, horizontal=True, key="spc_days",
-                    format_func=lambda d: f"최근 {d}일", label_visibility="collapsed")
-    since = (asof - pd.Timedelta(days=days - 1)).strftime("%Y-%m-%d")
+    # 기간 — 이번 달(메일과 같은 셈 · 12-15) · 최근 14 · 30 · 90일
+    opts = ["이번 달", 14, 30, 90]
+    days = st.radio("기간", opts, index=0, horizontal=True, key="spc_days",
+                    format_func=lambda d: d if isinstance(d, str) else f"최근 {d}일", label_visibility="collapsed")
+    since = (asof.replace(day=1) if days == "이번 달" else asof - pd.Timedelta(days=days - 1)).strftime("%Y-%m-%d")
+    label = f"{asof:%m}월 누적" if days == "이번 달" else f"최근 {days}일"
     al, r3, units = spc["alarms"], spc["r3"], spc["units"]
-    a_now = al[al["마지막_울림"] >= since]
-    n_al, n_ca = int((a_now["등급"] == "경보").sum()), int((a_now["등급"] == "주의").sum())
+    cases = [c for c in spc.get("cases", []) if c["처음_울림"] >= since]
+    n_out = sum(c["등급"] == "이탈" for c in cases)
+    n_al = sum(c["등급"] == "경보" for c in cases)
     r3_now = r3[r3["day"] >= since]
+    n_r3 = r3_now[["의뢰번호", "자재코드"]].drop_duplicates().shape[0] if not r3_now.empty else 0
     short = units[units["상태"] == "기준선 부족"]
     k = st.columns(4)
-    k[0].metric("경보", f"{n_al:,}", help="경보선(규격 여유 d ≥ 3 → 3σ · d < 3 → 2σ) 밖 점이 나온 묶음(같은 단위 · 방향 7일 안 반복 = 하나)")
-    k[1].metric("주의", f"{n_ca:,}", help="규격 여유 d < 2 인 쪽에서 0.7·dσ ~ 2σ 사이 점이 나온 묶음")
-    k[2].metric("규격 이탈 의뢰", f"{len(r3_now):,}", help="같은 기간 규격 밖 의뢰(공장 미상 포함 · 묶지 않음)")
+    k[0].metric("이탈", f"{n_out:,}", help="울린 점의 1·2차 평균이 이미 규격 밖 — 바로 조치. 건 = 처음 울린 의뢰가 같은 항목 묶음을 한 건으로 "
+                                         "합친 것(같은 재질 · 공장 · 항목 · 방향 7일 안 반복 = 한 묶음 · 하나라도 이탈이면 이탈)")
+    k[1].metric("경보", f"{n_al:,}", help="규격 안이지만 평소와 다른 값 — 이 제품을 확인해 보세요. 곧 이탈한다는 예측이 아니라 원인 확인 알림")
+    k[2].metric("규격 이탈 의뢰", f"{n_r3:,}", help="같은 기간 규격 밖 의뢰 수(의뢰번호 + 자재코드 하나 = 1 · 공장 미상 · 기준선 부족 단위 포함)")
     k[3].metric("판정 기준일", S["판정기준일"],
                 help=f"감시 단위 {S['감시_단위']} · 기준선 부족 {S['기준선_부족_단위']} (직전 365일 점 < 20)")
-    tabs = st.tabs([f"경보 · 주의 ({n_al + n_ca})", f"규격 이탈 ({len(r3_now)})", f"기준선 부족 ({len(short)})", "규칙 · 성적"])
-    # 관리도 = 세 표 중 마지막에 누른 줄(탭이 열린 것은 코드가 알 수 없어 누른 순서로 가린다). 처음 = 경보 · 주의 첫 줄.
+    tabs = st.tabs([f"이탈 · 경보 ({n_out + n_al})", f"규격 이탈 ({n_r3})", f"기준선 부족 ({len(short)})", "월별 · 규칙"])
+    # 세 표 높이 = "auto"(2026-12-15 사용자 요청) — 숫자로 고정하면 전체화면(Fullscreen)에서도 그 높이에 머문다.
+    # "auto" 는 평소 약 10줄(400px)에서 스크롤 · 전체화면에서는 화면 높이까지 커진다(Streamlit 1.64 실측).
+    # 관리도 = 세 표 중 마지막에 누른 줄(탭이 열린 것은 코드가 알 수 없어 누른 순서로 가린다). 처음 = 이탈 · 경보 첫 줄.
     def _mark(src):
         st.session_state["spc_src"] = src
     picks = {}
     with tabs[0]:
-        if a_now.empty:
-            st.caption(f"최근 {days}일 경보 · 주의가 없습니다.")
+        pm = spc.get("plant_month")
+        mon = f"{asof:%Y-%m}"
+        if days == "이번 달" and pm is not None and not pm.empty:
+            pmm = pm[pm["달"] == mon].copy()
+            if not pmm.empty:
+                pmm["걸린 항목"] = pmm["걸린_항목"].map(lambda xs: " · ".join(xs))
+                st.markdown(f"**제품 × 공장별 {label}** — 울린 의뢰 수(같은 의뢰가 이탈에도 울렸으면 이탈로만)")
+                st.dataframe(pmm.sort_values(["이탈_의뢰", "경보_의뢰"], ascending=False)[["제품", "공장", "이탈_의뢰", "경보_의뢰", "걸린 항목"]]
+                             .rename(columns={"이탈_의뢰": "이탈 의뢰", "경보_의뢰": "경보 의뢰"}),
+                             hide_index=True, use_container_width=True, height="auto")
+        if not cases:
+            st.caption(f"{label} 이탈 · 경보가 없습니다.")
         else:
-            v = a_now.copy()
-            v["이후 42일 이탈 가능성"] = [
-                f"{p}% (n {n})" if p is not None and p == p else "—" for p, n in zip(v["이탈가능성_%"], v["가능성_근거n"])]
-            v["평소"] = [f"{p}%" if p is not None and p == p else "—" for p in v["평소_%"]]
-            v["규격"] = [("하 " + f"{lo:g}" if lo == lo and lo is not None else "") +
-                         (" · 상 " + f"{hi:g}" if hi == hi and hi is not None else "") for lo, hi in zip(v["하한"], v["상한"])]
-            v["울린 점 이탈"] = v["울린_점_규격이탈"].map({"Y": "이탈", "": "규격 안"})
-            cols = ["등급", "시작일", "마지막_울림", "제품", "공장", "항목", "방향", "값", "경보선", "규격", "울린 점 이탈",
-                    "이후 42일 이탈 가능성", "평소", "이후42일_이탈", "울림수", "의뢰번호"]
-            v = v.sort_values(["등급", "마지막_울림"], ascending=[True, False]).reset_index(drop=True)
+            rows_ = []
+            for c in sorted(cases, key=lambda c: (c["등급"] != "이탈", c["처음_울림"])):
+                for i, it in enumerate(c["항목"]):
+                    sp = f"하 {it['하한']:g}" if it["방향"] == "하" and it["하한"] is not None else \
+                         (f"상 {it['상한']:g}" if it["상한"] is not None else "")
+                    rows_.append({"등급": c["등급"] if i == 0 else "", "처음 울림": c["처음_울림"] if i == 0 else "",
+                                  "제품": c["제품"] if i == 0 else "", "공장": c["공장"] if i == 0 else "",
+                                  "의뢰번호": c["의뢰번호"] if i == 0 else "",
+                                  "항목(방향)": f"{it['항목']}({it['방향']})" + ("" if it["등급"] == c["등급"] else f" — {it['등급']}"),
+                                  "값": it["값"], "규격": sp, "_제품": c["제품"], "_공장": c["공장"], "_항목": it["항목"],
+                                  "_day": it["대표일"], "_req": c["의뢰번호"], "_등급": c["등급"]})
+            v = pd.DataFrame(rows_)
+            cols = ["등급", "처음 울림", "제품", "공장", "의뢰번호", "항목(방향)", "값", "규격"]
             ev = st.dataframe(
                 v[cols].style.apply(lambda r: [f"color: {SPC_COLORS.get(r['등급'], '')}; font-weight: 600"
-                                               if c == "등급" else "" for c in cols], axis=1),
-                hide_index=True, use_container_width=True, height=min(38 + 35 * len(v), 320), key="spc_alarm_table",
+                                               if c_ == "등급" else "" for c_ in cols], axis=1),
+                hide_index=True, use_container_width=True, height="auto", key="spc_alarm_table",
                 on_select=lambda: _mark("alarm"), selection_mode="single-row-required",
-                column_config={"마지막_울림": st.column_config.TextColumn("마지막 울림"),
-                               "이후42일_이탈": st.column_config.TextColumn("이후 42일 결과", help="Y · N · 관찰 중(42일 안 지남)"),
-                               "값": st.column_config.NumberColumn(format="%.3f"),
-                               "경보선": st.column_config.NumberColumn("경보/주의선", format="%.3f")})
+                column_config={"값": st.column_config.NumberColumn(format="%.3f")})
             rows = getattr(ev.selection, "rows", []) if ev else []
             r = v.iloc[rows[0] if rows and rows[0] < len(v) else 0]
-            picks["alarm"] = {"제품": r["제품"], "공장": r["공장"], "항목": r["항목"], "day": r["시작일"],
-                              "req": r["의뢰번호"], "label": f"{r['등급']} {r['의뢰번호']} ({r['시작일']})"}
-            st.caption("이후 42일 이탈 가능성 = 지난 365일에 같은 등급 × 항목(근거 < 10 이면 물성/화학)으로 울린 뒤 42일 안 같은 방향 규격 이탈이 "
-                       "나온 비율 · 평소 = 아무 날 같은 항목에서 다음 42일 안 이탈이 나온 비율. 확률 예측이 아니라 지난 성적입니다.")
+            picks["alarm"] = {"제품": r["_제품"], "공장": r["_공장"], "항목": r["_항목"], "day": r["_day"],
+                              "req": r["_req"], "label": f"{r['_등급']} {r['_req']} ({r['_day']})"}
+            rt = S.get("이탈가능성_표", {}).get("이탈")
+            st.caption("한 건 = 처음 울린 의뢰가 같은 항목 묶음(같은 재질 · 공장 · 항목 · 방향 7일 안 반복)을 합친 것 · 하나라도 이탈이면 이탈 · "
+                       "「— 경보」 = 이탈 건 안의 경보 항목. "
+                       + (f"지난 1년 이탈 등급이 울린 뒤 {P_LEAD(spc)}일 안에 같은 단위에서 다시 이탈한 비율 {rt[0]}%(근거 {rt[1]}). " if rt else "")
+                       + "경보는 곧 이탈한다는 예측이 아니라 「평소와 다른 값 — 원인을 확인해 보세요」 알림입니다.")
     with tabs[1]:
         if r3_now.empty:
             st.caption(f"최근 {days}일 규격 이탈 의뢰가 없습니다.")
@@ -2529,7 +2555,7 @@ def _spc_panel():
             st.caption("행 왼쪽을 클릭하면 아래 관리도가 그 재질 · 공장 · 항목으로 바뀝니다.")
             ev3 = st.dataframe(v3[["day", "제품", "공장", "항목", "방향", "값", "하한", "상한", "의뢰번호", "자재코드"]]
                                .rename(columns={"day": "검사일"}), hide_index=True, use_container_width=True,
-                               height=min(38 + 35 * len(v3), 320), key="spc_r3_table",
+                               height="auto", key="spc_r3_table",
                                on_select=lambda: _mark("r3"), selection_mode="single-row")
             rows = getattr(ev3.selection, "rows", []) if ev3 else []
             if rows and rows[0] < len(v3):
@@ -2542,7 +2568,7 @@ def _spc_panel():
         vs = short.sort_values(["제품", "공장", "항목"]).reset_index(drop=True)
         evs = st.dataframe(vs[["제품", "공장", "항목", "기준선_점수", "점수_전체", "마지막_점"]]
                            .rename(columns={"기준선_점수": "직전 365일 점", "점수_전체": "전체 점", "마지막_점": "마지막 점"}),
-                           hide_index=True, use_container_width=True, height=260, key="spc_short_table",
+                           hide_index=True, use_container_width=True, height="auto", key="spc_short_table",
                            on_select=lambda: _mark("short"), selection_mode="single-row")
         rows = getattr(evs.selection, "rows", []) if evs else []
         if rows and rows[0] < len(vs):
@@ -2551,33 +2577,34 @@ def _spc_panel():
                               "req": None, "label": f"기준선 부족 · 마지막 점 {r['마지막_점']}"}
     with tabs[3]:
         P, sc = spc["params"], S.get("성적_2026", {})
+        mt = spc.get("monthly")
+        if mt is not None and not mt.empty:
+            yr = asof.year if asof.month > 1 else asof.year - 1
+            mm = mt[mt["달"].str.startswith(str(yr))].copy()
+            st.markdown(f"**{yr}년 월별 실적** — 이탈 · 경보 = 건 수 · 규격 이탈 의뢰 = 의뢰번호 + 자재코드 하나 = 1")
+            mm["월"] = mm["달"].str[5:].astype(int).astype(str) + "월"
+            mm["규격 이탈 의뢰 (평균도 이탈 · 시료 하나만)"] = [f"{a} ({b} · {c})" for a, b, c in
+                                                     zip(mm["규격이탈_의뢰"], mm["규격이탈_평균"], mm["규격이탈_시료만"])]
+            show = mm[["월", "이탈", "경보", "규격 이탈 의뢰 (평균도 이탈 · 시료 하나만)"]]
+            if asof.month == 1 and len(mm):
+                avg = pd.DataFrame([{"월": "월평균", "이탈": round(mm["이탈"].mean(), 1), "경보": round(mm["경보"].mean(), 1),
+                                     "규격 이탈 의뢰 (평균도 이탈 · 시료 하나만)": f"{mm['규격이탈_의뢰'].mean():.1f}"}])
+                show = pd.concat([show, avg], ignore_index=True)
+            st.dataframe(show, hide_index=True, use_container_width=True, height="auto")
         st.markdown(
             f"- **대상**: {' · '.join(P.get('대상_재질', []))} × 공장(미상 제외) × {' · '.join(P.get('항목', []))}\n"
-            f"- **점** = 의뢰(의뢰번호 + 자재코드) 1건의 1·2차 평균\n"
-            f"- **기준선** = 판정일 전 {P.get('기준선_일')}일 점들의 평균 μ · 표준편차 σ(최소 {P.get('기준선_최소점')}점 — 모자라면 감시 안 함)\n"
-            f"- **규격 여유 d** = 기준선 평균에서 규격까지 σ 몇 개인가. 하한 쪽 d = (μ − 하한) / σ · 상한 쪽 d = (상한 − μ) / σ. "
-            f"쪽마다 따로 본다 — d 가 작을수록 평소 공정이 규격에 바짝 붙어 있다\n")
-        st.markdown(
-            "**경보 · 주의 판정** (점 하나가 선 밖이면 울림 · 하한 쪽 · 상한 쪽 따로)\n\n"
-            "| 그 쪽 규격 여유 | 경보선 (μ에서) | 주의선 (μ에서) | 뜻 |\n"
-            "|---|---|---|---|\n"
-            "| d ≥ 3 · 규격 없음 | 3σ | 없음 | 규격이 멀다 — 평소와 아주 다른 점만 경보 |\n"
-            "| 2 ≤ d < 3 | 2σ | 없음 | 규격이 가깝다 — 2σ 부터 경보 |\n"
-            "| d < 2 | 2σ | 0.7·d σ | 규격이 바짝 붙었다 — 규격까지 거리의 70% 를 지나면 주의, 2σ 넘으면 경보 |\n\n"
-            "- **경보** = 경보선 밖. 평소 흩어짐으로는 잘 안 나오는 값 — 공정이 바뀌었을 가능성이 크다\n"
-            "- **주의** = 규격 여유 d < 2 인 쪽에서만 · 주의선과 경보선 사이. 값 자체는 평소 범위일 수 있지만 규격이 가까워 "
-            "조금만 더 밀리면 이탈 — 지켜볼 신호\n"
-            "- 예(하한 쪽 · μ = 400 · σ = 50): 하한 250 → d = 3 → 경보선 250(3σ) · 주의 없음 / 하한 300 → d = 2 → 경보선 300(2σ) · "
-            "주의 없음 / 하한 330 → d = 1.4 → 경보선 300(2σ · 규격보다 아래) · 주의선 351(0.7 × 1.4 = 0.98σ) — 351 ~ 300 = 주의 · "
-            "300 아래 = 경보\n"
-            f"- 같은 단위 · 같은 방향 {P.get('묶음_일')}일 안 다시 울리면 앞 묶음에 넣는다(새 줄 · 새 고리 없음 · 묶음 안에 경보가 있으면 경보)")
-        st.markdown(
+            f"- **점** = 의뢰(의뢰번호 + 자재코드) 1건의 1·2차 평균 · **기준선** = 판정일 전 {P.get('기준선_일')}일 점의 평균 μ · "
+            f"표준편차 σ(최소 {P.get('기준선_최소점')}점 — 모자라면 감시 안 함)\n"
+            "- **이탈** = 울린 점의 1·2차 평균이 이미 규격 밖 — 바로 조치하세요\n"
+            "- **경보** = 규격 안이지만 평소와 다른 값 — 이 제품을 확인해 보세요. 평소 흩어짐에 비춰 크게 벗어났거나(경보선 · 규격이 먼 쪽), "
+            "규격이 가까운 쪽에서 규격까지 거리의 70% 를 지났을 때(주의선) 울립니다\n"
+            f"- 같은 재질 · 공장 · 항목 · 방향에서 {P.get('묶음_일')}일 안 다시 울리면 한 묶음 · 처음 울린 의뢰가 같은 묶음은 한 건\n"
             f"- **2026 성적**: 규격 이탈 사건 {sc.get('R3_사건', 0)} 중 먼저 울림 {sc.get('조기', 0)} · 같은 날 {sc.get('동시', 0)} · "
-            f"못 잡음 {sc.get('못잡음', 0)} · 경보 {sc.get('경보', 0)} · 주의 {sc.get('주의', 0)} ({sc.get('주')}주)")
+            f"못 잡음 {sc.get('못잡음', 0)} (먼저 울림 = 그 사건 전 {P.get('성적_먼저울림_일', 42)}일 안)")
         if spc.get("verification"):
             ok = all(c[1] in ("PASS", "SKIP") for c in spc["verification"])
             st.caption(f"독립 재현 검증 {'전부 PASS' if ok else '실패 있음'} ({len(spc['verification'])}항목)")
-    # 관리도 — 마지막에 누른 표의 줄(그 표에서 고른 것이 없으면 경보 · 주의 줄), 둘 다 없으면 직접 고름
+    # 관리도 — 마지막에 누른 표의 줄(그 표에서 고른 것이 없으면 이탈 · 경보 줄), 둘 다 없으면 직접 고름
     src = st.session_state.get("spc_src", "alarm")
     pick = picks.get(src) or picks.get("alarm")
     with st.expander("관리도", expanded=pick is not None):

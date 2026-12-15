@@ -284,7 +284,15 @@
 - `retry_skipped_by_material.py` — 건너뛴 날을 재질별(`<재질>*`)로 다시 조회
 - 검증: 2023~2026 34,384행 5기준 통과(LOG 74). **파이프라인 · Dataset 은 아직 이 DB 를 읽지 않는다**(S3 승인 전)
 
-## ② 3σ 조기경보 + 공장 연결 ①② (2026-12-14 ~ 15, LOG 87 · 88) — 이 절이 최신 · 대조 run PASS · 교체됨
+## ④ C3 매일 갱신 · 3σ 등급 이탈/경보 (2026-12-15, LOG 89 · 90) — 이 절이 최신
+
+- `analysis_pipeline/daily/`: `collect_daily.py`(어제까지 · 다시 받기 30 · 7 · 3일 · 배합이력 — 걸린 달의 progress 열쇠를 지우고 수집 코드 그대로 · 기상청만 3번) · `daily_update.py`(수집 → run `--no-current`(화 ~ 금 `--quick-verify` · 월 전체) + 메모리 안전장치 → 관문 → 교체 · 8502 → 정리(이 도구 run 최근 3개) → 메일 · msg · `outputs/daily_status.json`) · `daily_mail.py`(HTML 표 · company-mail draft → preview-send → send-draft) · `daily.ps1`(예약 `Futurem_Daily` 월 ~ 금 05:30)
+- `run_pipeline.py --quick-verify` — 독립 재현 검증 12개 SKIP(3σ 검증 · 원본 확인 남김) · manifest `verify_mode`
+- `spc_alarm_pipeline.py`: 보이는 등급 이탈 · 경보(SHOW) · 28일 · 등급별 % · 산출물 `cases` · `monthly` · `plant_month` · `verify_spc_alarm.py` 14항목
+- 대시보드 3σ 패널: 기간 「이번 달」 기본 · 제품 × 공장 · 건 목록 · 월별 탭 · 표 높이 auto · 통계제외 체크 글
+- `.gitignore`: `outputs/daily/` · `outputs/daily_status.json` · `raw/qm/daily/`
+
+## ② 3σ 조기경보 + 공장 연결 ①② (2026-12-14 ~ 15, LOG 87 · 88) · 대조 run PASS · 교체됨
 
 - 공장 연결 ①②: `core/qm_g4.EXTRA_COL` 에 `성형검사 의뢰번호`(R4P7_RQST_NO) · `재분석 원 의뢰번호`(REREQ_SRC_RQST_NO) 추가(All 추가 칸 5개) · `core/g4_all.LINK_EXTRA`(G4 양식으로 옮기지 않음) · `product_inspection_pipeline.build` 공장 순서 성형설비 → 로트 → ① → ② → 미상 · 새 칸 `공장근거` · `성형검사의뢰번호` · `원의뢰번호` · 독립 검증 `_verify_plant`(2항목)
 - 새 단계 `spc-alarm` = `analysis_pipeline/spc_alarm_pipeline.py` → `run/alarm/spc_alarm.json`(summary · params · alarms · units · r3 · chart) · `spc-alarm-verify` = `verify_spc_alarm.py`(본체 안 가져옴 · 10항목 · `spc_alarm_verify.json`). `run_pipeline.py` 4-c(product-inspection 바로 뒤)

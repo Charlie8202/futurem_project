@@ -6,11 +6,17 @@
   그 항목 판정이 「적합」 · 「이탈」 인 시료만(규격 있는 것). 규격 = 의뢰 안 하한 최댓값 · 상한 최솟값. 방향 = 시료 중 처음 이탈 방향.
 - 기준선: 판정일 전 BASE_DAYS(365)일(판정일 자체는 빠짐)의 점 · 최소 MIN_BASE(20)점 · 평균 μ · 표준편차 σ(n−1).
 - 경보선(쪽마다 규격 여유 d = (μ − 하한)/σ · (상한 − μ)/σ): d ≥ 3 → 3σ · 2 ≤ d < 3 → 2σ · d < 2 → 경보 2σ + 주의 0.7·d σ.
-  규격 없는 쪽 = 3σ. 판정 R1 만 — 점 하나가 선 밖. 「경보」 = 경보선 밖 · 「주의」 = 주의선 밖 · 경보선 안.
-- 묶음: 같은 단위 · 같은 방향 7일 안 반복은 하나(마지막 울린 날에서 7일). 묶음 등급 = 안에 경보가 있으면 경보.
-- 이후 42일: 묶음 시작 뒤 1 ~ 42일 안 같은 단위 · 같은 방향 규격 이탈 점이 나왔나. 42일이 다 안 지난 것 = 「관찰 중」.
-- 이탈 가능성 %: 판정 기준일 직전 365일 안에 시작해 42일이 다 지난 묶음 중 같은 등급 × 항목의 이후 이탈 비율(근거 < 10 이면 등급 ×
-  물성/화학). 평소 기준 % = 같은 기간 아무 판정일 · 쪽(규격 있는 쪽)에서 다음 42일 안 같은 방향 이탈 비율(같은 항목, 근거 < 10 이면 물성/화학).
+  규격 없는 쪽 = 3σ. 판정 R1 만 — 점 하나가 선 밖.
+- 등급(2026-12-15 사용자 결정 — 「이미 이탈인데 주의」를 없앤다 · 경보와 주의는 한 「경보」로): 울린 점의 1·2차 평균이 그 방향
+  규격 밖이면 「이탈」 · 규격 안 + 경보선 밖 또는 주의선 밖이면 「경보」(판정의 선 둘은 그대로 — 내보내는 등급만 둘). 이탈 › 경보.
+- 건(12-15 사용자 결정 (A)): 묶음의 대표 의뢰(의뢰번호 + 자재코드)가 같은 묶음은 한 건 · 건 등급 = 하나라도 이탈이면 이탈.
+  건의 달 = 묶음 시작일 중 가장 이른 날의 달. 제품 × 공장 요약(12-15 (나)안) = 그 달 그 재질 · 공장에서 울린 의뢰 수(이탈 · 경보만).
+- 묶음: 같은 단위 · 같은 방향 7일 안 반복은 하나(마지막 울린 날에서 7일). 묶음 등급 = 안의 가장 높은 등급 ·
+  대표 점 = 그 등급이 처음 울린 점(값 · 의뢰 · z · 선은 대표 점의 것). 시작일 = 묶음의 첫 울림(달별 셈의 날).
+- 이후 이탈(LEAD = 28일 — 12-15 사용자 결정 · 42 → 28): 대표 점 뒤 1 ~ 28일 안 같은 단위 · 같은 방향 규격 이탈 점(시료 기준)이 나왔나.
+  28일이 다 안 지난 것 = 「관찰 중」. 실측(12-15): 따라온 이탈의 90% 가 28일 안 · 중앙 8일.
+- 이탈 가능성 %(12-15 사용자 결정 — 등급별 한 숫자): 판정 기준일 직전 365일 안에 대표 점이 있고 28일이 다 지난 묶음 중 같은 등급의
+  이후 이탈 비율. 평소 % = 같은 기간 아무 판정일 · 쪽(규격 있는 쪽)에서 다음 28일 안 같은 방향 이탈 비율(전 항목 한 숫자).
 - R3(규격 이탈) 목록 = 공장 미상 포함 · 대상 재질 · 항목의 이탈 의뢰 전부(묶지 않음).
 원본 값을 바꾸지 않는다 — 점 평균은 판정용 파생값이고 시료 값은 product_inspection.json 그대로.
 """
@@ -31,7 +37,10 @@ if str(ROOT) not in sys.path:
 TOP = ["M-25FR", "M-25F", "MY-G10R", "MY-G3", "MY-G9", "M-24", "MY-H54", "M-25G", "MY-G6", "M-25R"]
 ITEMS = ["부피비중", "기공률", "압축강도", "열간곡강도", "MgO", "T.C", "Al2O3", "SiO2"]
 CHEM = {"MgO", "T.C", "Al2O3", "SiO2"}
-BASE_DAYS, MIN_BASE, LEAD, MERGE_DAYS, MIN_RATE_N = 365, 20, 42, 7, 10
+BASE_DAYS, MIN_BASE, LEAD, MERGE_DAYS = 365, 20, 28, 7
+SCORE_LEAD = 42             # 사후 성적의 「먼저 울림」 창 — LOG 86 승인 수치(R3 76 · 26 · 35 · 15)와 견주려고 42일 그대로
+RANK = {"주의": 1, "경보": 2, "이탈": 3}     # 판정 안의 순서 — 내보낼 때는 SHOW 로 둘(이탈 · 경보)
+SHOW = {"주의": "경보", "경보": "경보", "이탈": "이탈"}
 CHART_FROM = "2025-01-01"   # 관리도 점을 싣는 시작(화면용 — 판정 · 성적은 전 기간)
 SCORE_FROM = "2026-01-01"   # 사후 성적(R3 사건 대비)을 세는 시작
 EVENT_GAP = 28              # R3 사건 = 직전 28일 안 같은 단위 이탈이 없던 이탈 날
@@ -102,6 +111,11 @@ def points(pi):
     return units, unknown
 
 
+def avg_out(p, side) -> bool:
+    """점(1·2차 평균)이 그 방향 규격 밖인가."""
+    return (side < 0 and p["lo"] is not None and p["v"] < p["lo"]) or (side > 0 and p["hi"] is not None and p["v"] > p["hi"])
+
+
 def judge_unit(pts):
     """한 단위의 판정일마다 기준선 · 선 · 울림. 반환 [(day, mu, sd, nbase, [점 판정])] — 점 판정 = (점, z, d_lo, d_hi, 등급, 방향)."""
     days = sorted({p["day"] for p in pts})
@@ -139,30 +153,36 @@ def judge_unit(pts):
                     grade, drn = "경보", side
                 elif ca is not None and zz > ca and grade is None:
                     grade, drn = "주의", side
+            if grade and avg_out(p, drn):
+                grade = "이탈"
             res.append((p, z, d_lo, d_hi, grade, drn))
         out.append((dday, mu, sd, n, res))
     return out
 
 
 def episodes(judged):
-    """울림 → 묶음(같은 방향 · 마지막 울린 날에서 MERGE_DAYS 일 안 = 하나). 묶음 첫 울림의 점을 대표로 둔다."""
+    """울림 → 묶음(같은 방향 · 마지막 울린 날에서 MERGE_DAYS 일 안 = 하나). 묶음 등급 = 가장 높은 등급 · 대표 = 그 등급의 첫 울림."""
     raw = []
     for dday, mu, sd, n, res in judged:
         for p, z, d_lo, d_hi, grade, drn in res:
             if grade:
                 raw.append((dday, drn, grade, p, z, mu, sd, n, d_lo, d_hi))
-    raw.sort(key=lambda r: (r[0], r[1], r[2] != "경보", r[3]["의뢰번호"], r[3]["자재코드"]))
+    raw.sort(key=lambda r: (r[0], r[1], -RANK[r[2]], r[3]["의뢰번호"], r[3]["자재코드"]))
     eps = []
     for dday, drn, grade, p, z, mu, sd, n, d_lo, d_hi in raw:
+        rep_ = {"rep_day": dday, "p": p, "z": z, "mu": mu, "sd": sd, "nbase": n, "d_lo": d_lo, "d_hi": d_hi}
         prev = next((e for e in reversed(eps) if e["dir"] == drn and 0 <= (dday - e["last"]).days <= MERGE_DAYS), None)
+        member = (dday, p["의뢰번호"], p["자재코드"], SHOW[grade])
         if prev:
             prev["last"] = dday
             prev["울림수"] += 1
-            if grade == "경보":
-                prev["grade"] = "경보"
+            prev["members"].append(member)
+            if RANK[grade] > RANK[prev["grade"]]:
+                prev["grade"] = grade
+                prev.update(rep_)
             continue
-        eps.append({"day": dday, "last": dday, "dir": drn, "grade": grade, "first_grade": grade, "p": p, "z": z,
-                    "mu": mu, "sd": sd, "nbase": n, "d_lo": d_lo, "d_hi": d_hi, "울림수": 1})
+        eps.append({"day": dday, "last": dday, "dir": drn, "grade": grade, "first_grade": grade, "울림수": 1,
+                    "members": [member], **rep_})
     return eps
 
 
@@ -177,18 +197,19 @@ def build(pi, asof=None):
     nxt = asof + timedelta(days=1)
     rate_from = asof - timedelta(days=BASE_DAYS)
     alarms, unit_rows, chart, base_obs = [], [], [], []
+    rings_all = []   # (달, 재질, 공장, 의뢰번호, 자재코드, 등급) — 제품 × 공장 요약
     score = Counter()
     for (prod, plant, it), pts in sorted(units.items()):
         judged = judge_unit(pts)
         eps = episodes(judged)
         bad_pts = [p for p in pts if p["dir"] != 0]
         for e in eps:
-            end = e["day"] + timedelta(days=LEAD)
-            after = [p for p in bad_pts if e["day"] < p["day"] <= end and p["dir"] == e["dir"]]
+            end = e["rep_day"] + timedelta(days=LEAD)
+            after = [p for p in bad_pts if e["rep_day"] < p["day"] <= end and p["dir"] == e["dir"]]
             e["after"] = bool(after)
             e["after_first"] = min(p["day"] for p in after).isoformat() if after else ""
             e["closed"] = end <= asof
-        # 평소 기준(판정일 · 쪽마다 다음 42일 안 같은 방향 이탈) — 기준선이 선 판정일만
+        # 평소 기준(판정일 · 쪽마다 다음 LEAD 일 안 같은 방향 이탈) — 기준선이 선 판정일만
         for dday, mu, sd, n, res in judged:
             if mu is None or not sd:
                 continue
@@ -219,21 +240,26 @@ def build(pi, asof=None):
             al_lo, ca_lo = lines(e["d_lo"])
             al_hi, ca_hi = lines(e["d_hi"])
             alarms.append({
-                "시작일": e["day"].isoformat(), "마지막_울림": e["last"].isoformat(), "제품": prod, "공장": plant, "항목": it,
-                "구분": "화학" if it in CHEM else "물성", "방향": "하" if e["dir"] < 0 else "상", "등급": e["grade"],
-                "첫_등급": e["first_grade"], "울림수": e["울림수"], "의뢰번호": p["의뢰번호"], "자재코드": p["자재코드"],
+                "시작일": e["day"].isoformat(), "대표일": e["rep_day"].isoformat(), "마지막_울림": e["last"].isoformat(),
+                "제품": prod, "공장": plant, "항목": it,
+                "구분": "화학" if it in CHEM else "물성", "방향": "하" if e["dir"] < 0 else "상", "등급": SHOW[e["grade"]],
+                "선": e["grade"], "첫_등급": SHOW[e["first_grade"]], "울림수": e["울림수"],
+                "이탈_의뢰수": len({(m[1], m[2]) for m in e["members"] if m[3] == "이탈"}),
+                "경보_의뢰수": len({(m[1], m[2]) for m in e["members"] if m[3] == "경보"}),
+                "울린_의뢰": [[m[0].isoformat(), m[1], m[2], m[3]] for m in e["members"]],
+                "의뢰번호": p["의뢰번호"], "자재코드": p["자재코드"],
                 "값": _r(p["v"]), "z": _r(e["z"], 3), "μ": _r(e["mu"]), "σ": _r(e["sd"]), "기준선_점수": e["nbase"],
                 "하한": p["lo"], "상한": p["hi"], "d": _r(e["d_lo"] if e["dir"] < 0 else e["d_hi"], 3),
                 "경보선": _r(e["mu"] - al_lo * e["sd"]) if e["dir"] < 0 else _r(e["mu"] + al_hi * e["sd"]),
                 "주의선": (_r(e["mu"] - ca_lo * e["sd"]) if ca_lo is not None else None) if e["dir"] < 0
                          else (_r(e["mu"] + ca_hi * e["sd"]) if ca_hi is not None else None),
                 "울린_점_규격이탈": "Y" if p["dir"] == e["dir"] else "",
-                "이후42일_이탈": ("Y" if e["after"] else "N") if e["closed"] or e["after"] else "관찰 중",
+                "이후_이탈": ("Y" if e["after"] else "N") if e["closed"] or e["after"] else "관찰 중",
                 "이후_첫_이탈일": e["after_first"]})
         # 관리도 점
         jd = {dday: (mu, sd, n) for dday, mu, sd, n, _res in judged}
         # 점마다 판정 등급(묶음 전 울림 — 경보 · 주의 · 빈칸). 묶음 첫 점은 alarms 의 (시작일 · 의뢰번호 · 자재코드)
-        pt_grade = {(dday, q["의뢰번호"], q["자재코드"]): g for dday, _mu, _sd, _n, res in judged
+        pt_grade = {(dday, q["의뢰번호"], q["자재코드"]): SHOW[g] for dday, _mu, _sd, _n, res in judged
                     for q, _z, _a, _b, g, _drn in res if g}
         for p in pts:
             if p["day"].isoformat() < CHART_FROM:
@@ -257,6 +283,8 @@ def build(pi, asof=None):
         # 성적 기간 안 울림만 센다(review_365 와 같음 — 판정일 = 2026 날짜)
         rings = [(dday, drn) for dday, _mu, _sd, _n, res in judged for _p, _z, _a, _b, g, drn in res
                  if g and dday.isoformat() >= SCORE_FROM]
+        rings_all += [(dday.isoformat()[:7], prod, plant, q["의뢰번호"], q["자재코드"], SHOW[g], it)
+                      for dday, _mu, _sd, _n, res in judged for q, _z, _a, _b, g, _drn in res if g]
         bad_days = sorted({p["day"] for p in pts if p["bad"]})
         for dday in bad_days:
             if dday.isoformat() < SCORE_FROM:
@@ -265,38 +293,24 @@ def build(pi, asof=None):
                 continue
             edr = next((p["dir"] for p in pts if p["day"] == dday and p["bad"]), 0)
             score["R3_사건"] += 1
-            pre = any(1 <= (dday - rd).days <= LEAD and (edr == 0 or rdr == edr) for rd, rdr in rings)
+            pre = any(1 <= (dday - rd).days <= SCORE_LEAD and (edr == 0 or rdr == edr) for rd, rdr in rings)
             same = any(rd == dday for rd, _ in rings)
             score["조기" if pre else "동시" if same else "못잡음"] += 1
-    # 이탈 가능성 % · 평소 기준 %
-    closed = [a for a in alarms if a["이후42일_이탈"] in ("Y", "N") and a["시작일"] >= rate_from.isoformat()
-              and date.fromisoformat(a["시작일"]) + timedelta(days=LEAD) <= asof]
+    # 이탈 가능성 % · 평소 % — 등급별 한 숫자(12-15 사용자 결정) · 평소는 전 항목 한 숫자
     rate_tab = {}
-    for key_of in (lambda a: (a["등급"], a["항목"]), lambda a: (a["등급"], a["구분"])):
-        for a in closed:
-            k = key_of(a)
-            n, y = rate_tab.get(k, (0, 0))
-            rate_tab[k] = (n + 1, y + (a["이후42일_이탈"] == "Y"))
-    base_tab = {}
-    for it, dday, done, hit in base_obs:
-        if not done or dday < rate_from:
-            continue
-        for k in (it, "화학" if it in CHEM else "물성"):
-            n, y = base_tab.get(k, (0, 0))
-            base_tab[k] = (n + 1, y + hit)
     for a in alarms:
-        n, y = rate_tab.get((a["등급"], a["항목"]), (0, 0))
-        basis = f"{a['등급']} × {a['항목']}"
-        if n < MIN_RATE_N:
-            n, y = rate_tab.get((a["등급"], a["구분"]), (0, 0))
-            basis = f"{a['등급']} × {a['구분']}"
-        a.update({"이탈가능성_%": round(100 * y / n) if n else None, "가능성_근거n": n, "가능성_기준": basis})
-        n, y = base_tab.get(a["항목"], (0, 0))
-        basis = a["항목"]
-        if n < MIN_RATE_N:
-            n, y = base_tab.get(a["구분"], (0, 0))
-            basis = a["구분"]
-        a.update({"평소_%": round(100 * y / n) if n else None, "평소_근거n": n, "평소_기준": basis})
+        if a["이후_이탈"] in ("Y", "N") and a["대표일"] >= rate_from.isoformat() \
+                and date.fromisoformat(a["대표일"]) + timedelta(days=LEAD) <= asof:
+            n, y = rate_tab.get(a["등급"], (0, 0))
+            rate_tab[a["등급"]] = (n + 1, y + (a["이후_이탈"] == "Y"))
+    bn = by = 0
+    for _it, dday, done, hit in base_obs:
+        if done and dday >= rate_from:
+            bn += 1; by += hit
+    base_pct = round(100 * by / bn) if bn else None
+    for a in alarms:
+        n, y = rate_tab.get(a["등급"], (0, 0))
+        a.update({"이탈가능성_%": round(100 * y / n) if n else None, "가능성_근거n": n, "평소_%": base_pct})
     alarms.sort(key=lambda a: (a["시작일"], a["제품"], a["공장"], a["항목"], a["방향"]), reverse=True)
     # R3 규격 이탈 목록(공장 미상 포함)
     r3 = []
@@ -308,6 +322,9 @@ def build(pi, asof=None):
                 "방향": "하" if p["dir"] < 0 else "상" if p["dir"] > 0 else ""}
                for prod, plant, it, p in r3]
     r3_rows.sort(key=lambda r: (r["day"], r["제품"], r["공장"], r["항목"], r["의뢰번호"]), reverse=True)
+    cases = build_cases(alarms)
+    by_month = monthly(cases, r3_rows)
+    plant_month = plant_summary(rings_all)
     weeks = None
     s26 = [a for a in alarms if a["시작일"] >= SCORE_FROM]
     if s26:
@@ -316,20 +333,75 @@ def build(pi, asof=None):
         "판정기준일": asof.isoformat(), "단위": len(unit_rows),
         "감시_단위": sum(u["상태"] == "감시" for u in unit_rows),
         "기준선_부족_단위": sum(u["상태"] == "기준선 부족" for u in unit_rows),
-        "묶음_전체": len(alarms), "경보_전체": sum(a["등급"] == "경보" for a in alarms),
-        "주의_전체": sum(a["등급"] == "주의" for a in alarms),
-        "성적_2026": {**dict(score), "경보": sum(a["등급"] == "경보" for a in s26), "주의": sum(a["등급"] == "주의" for a in s26),
+        "묶음_전체": len(alarms), "이탈_전체": sum(a["등급"] == "이탈" for a in alarms),
+        "경보_전체": sum(a["등급"] == "경보" for a in alarms),
+        "성적_2026": {**dict(score), "이탈": sum(a["등급"] == "이탈" for a in s26), "경보": sum(a["등급"] == "경보" for a in s26),
                     "주": round(weeks, 1) if weeks else None},
-        "평소_기준_%": {k: [round(100 * y / n), n] for k, (n, y) in sorted(base_tab.items()) if n},
-        "이탈가능성_표": {f"{k[0]} × {k[1]}": [round(100 * y / n), n] for k, (n, y) in sorted(rate_tab.items()) if n},
+        "평소_%": [base_pct, bn],
+        "이탈가능성_표": {g: [round(100 * y / n), n] for g, (n, y) in sorted(rate_tab.items(), key=lambda kv: -RANK[kv[0]]) if n},
         "R3_의뢰": len(r3_rows), "R3_의뢰_공장미상": sum(r["공장"] == "미상" for r in r3_rows),
+        "건_전체": len(cases), "건_이탈": sum(c["등급"] == "이탈" for c in cases), "건_경보": sum(c["등급"] == "경보" for c in cases),
         "관리도_점": len(chart),
     }
     params = {"대상_재질": TOP, "항목": ITEMS, "기준선_일": BASE_DAYS, "기준선_최소점": MIN_BASE, "이후_일": LEAD,
-              "묶음_일": MERGE_DAYS, "가능성_최소근거": MIN_RATE_N, "관리도_시작": CHART_FROM, "성적_시작": SCORE_FROM,
+              "묶음_일": MERGE_DAYS, "관리도_시작": CHART_FROM, "성적_시작": SCORE_FROM, "성적_먼저울림_일": SCORE_LEAD,
               "R3_사건_간격_일": EVENT_GAP,
+              "등급": "이탈 = 울린 점 평균이 규격 밖 · 경보 = 규격 안 + 경보선 또는 주의선 밖",
+              "건": "대표 의뢰(의뢰번호 + 자재코드)가 같은 묶음은 한 건 · 하나라도 이탈이면 이탈",
               "경보선": "d ≥ 3 → 3σ · 2 ≤ d < 3 → 2σ · d < 2 → 경보 2σ + 주의 0.7·dσ · 규격 없는 쪽 3σ (d = 규격 여유 / σ)"}
-    return {"summary": summary, "params": params, "alarms": alarms, "units": unit_rows, "r3": r3_rows, "chart": chart}
+    return {"summary": summary, "params": params, "alarms": alarms, "cases": cases, "monthly": by_month,
+            "plant_month": plant_month, "units": unit_rows, "r3": r3_rows, "chart": chart}
+
+
+def build_cases(alarms):
+    """묶음 → 건. 대표 의뢰(의뢰번호 + 자재코드)가 같은 묶음은 한 건 · 하나라도 이탈이면 이탈 · 달 = 가장 이른 시작일의 달."""
+    by = defaultdict(list)
+    for a in alarms:
+        by[(a["의뢰번호"], a["자재코드"])].append(a)
+    out = []
+    for (req, mat), es in by.items():
+        es = sorted(es, key=lambda a: (a["등급"] != "이탈", a["시작일"], a["항목"]))
+        first = min(a["시작일"] for a in es)
+        out.append({"건_열쇠": f"{req}|{mat}", "의뢰번호": req, "자재코드": mat, "제품": es[0]["제품"], "공장": es[0]["공장"],
+                    "등급": "이탈" if any(a["등급"] == "이탈" for a in es) else "경보", "처음_울림": first, "달": first[:7],
+                    "마지막_울림": max(a["마지막_울림"] for a in es), "묶음수": len(es),
+                    "항목": [{k: a[k] for k in ("항목", "방향", "값", "하한", "상한", "등급", "시작일", "대표일", "마지막_울림",
+                                                "이탈_의뢰수", "경보_의뢰수", "이후_이탈")} for a in es]})
+    out.sort(key=lambda c: (c["처음_울림"], c["의뢰번호"]), reverse=True)
+    return out
+
+
+def monthly(cases, r3_rows):
+    """달별 실적 — 건(이탈 · 경보) · 규격 이탈 의뢰(의뢰번호 + 자재코드 하나 = 1 · 평균도 이탈 / 시료 하나만).
+    평균도 이탈 = R3 줄의 값(1·2차 평균)이 그 줄 규격 밖 — 관리도 점(2025 ~ · 공장 미상 없음)에 기대지 않는다(12-15 검증이 잡음)."""
+    m = defaultdict(lambda: {"이탈": 0, "경보": 0, "규격이탈_의뢰": {}})
+    for c in cases:
+        m[c["달"]][c["등급"]] += 1
+    for r in r3_rows:
+        k = (r["의뢰번호"], r["자재코드"])
+        d = m[r["day"][:7]]["규격이탈_의뢰"]
+        out_ = (r["하한"] is not None and r["값"] < r["하한"]) or (r["상한"] is not None and r["값"] > r["상한"])
+        d[k] = d.get(k, False) or out_
+    out = []
+    for mon in sorted(m):
+        q = m[mon]["규격이탈_의뢰"]
+        out.append({"달": mon, "이탈": m[mon]["이탈"], "경보": m[mon]["경보"], "규격이탈_의뢰": len(q),
+                    "규격이탈_평균": sum(q.values()), "규격이탈_시료만": sum(not v for v in q.values())})
+    return out
+
+
+def plant_summary(rings_all):
+    """달 × 재질 × 공장 — 울린 의뢰 수. 같은 의뢰가 이탈에도 울렸으면 이탈로만 센다. 걸린 항목은 건의 것이 아니라 울림 전부."""
+    m = defaultdict(lambda: {"이탈": set(), "경보": set(), "항목": []})
+    for mon, prod, plant, req, mat, g, it in rings_all:
+        m[(mon, prod, plant)][g].add((req, mat))
+        if it not in m[(mon, prod, plant)]["항목"]:
+            m[(mon, prod, plant)]["항목"].append(it)
+    out = []
+    for (mon, prod, plant), v in sorted(m.items()):
+        out.append({"달": mon, "제품": prod, "공장": plant, "이탈_의뢰": len(v["이탈"]), "경보_의뢰": len(v["경보"] - v["이탈"]),
+                    "걸린_항목": [i for i in ITEMS if i in v["항목"]]})
+    return out
 
 
 def main():

@@ -47,6 +47,28 @@ def run(cmd: list[str], label: str) -> subprocess.CompletedProcess:
     return result
 
 
+# 짧은 검증(C3 매일 갱신 화 ~ 금 — 2026-12-15 사용자 승인 · LOG 86): 원본을 다시 읽어 산출을 재현하는 독립 검증
+# 12개를 건너뛴다. 남기는 것 = 원본 확인(db-source-check) · 각 단계 산출 · 제품검사 내장 검증 · 3σ 검증(spc-alarm-verify —
+# 경보 메일의 근거라 매일 · 사용자 결정 12-15) · 모델 학습. 월요일은 전체 검증.
+QUICK_SKIP = {"group2-verify", "group1-verify", "weather-verify", "knead-psd-verify", "material-cfmg-verify",
+              "material-usage-verify", "dry-furnace-verify", "dataset-verify", "knead-wait-verify", "shot-fill-verify",
+              "shot-db-verify", "model-verify"}
+_QUICK = False
+
+
+def _qrun(name: str, cmd: list[str], label: str) -> subprocess.CompletedProcess:
+    if _QUICK and name in QUICK_SKIP:
+        print(f"\n=== {label} — 짧은 검증: 건너뜀 ===")
+        return subprocess.CompletedProcess(cmd, 0, stdout="짧은 검증 — 건너뜀(월요일 전체 검증)", stderr="")
+    return run(cmd, label)
+
+
+def _qstatus(name: str, r: subprocess.CompletedProcess) -> str:
+    if _QUICK and name in QUICK_SKIP:
+        return "SKIP"
+    return "PASS" if r.returncode == 0 else "FAIL"
+
+
 def node_exe() -> str:
     for candidate in (
         PIPELINE / "node_modules" / ".bin" / "node",
@@ -65,6 +87,8 @@ def main():
     parser.add_argument("--skip-export", action="store_true", help="Excel 생성 생략")
     parser.add_argument("--skip-models", action="store_true", help="예측 모델 학습 생략")
     parser.add_argument("--run-dir", help="출력 폴더 지정 (기본: outputs/run_<timestamp>)")
+    parser.add_argument("--quick-verify", action="store_true",
+                        help="짧은 검증 — 독립 재현 검증 12개 건너뜀(C3 화 ~ 금). 3σ 검증 · 원본 확인은 그대로")
     parser.add_argument("--no-current", action="store_true",
                         help="끝나도 outputs/current.txt 를 바꾸지 않는다(시험 · 대조 run — 대시보드는 이전 run 을 계속 본다)")
     parser.add_argument("--resume-group2-verify", action="store_true",
@@ -84,6 +108,9 @@ def main():
     (run_dir / "weather").mkdir(parents=True, exist_ok=True)
 
     man = core_manifest.RunManifest(run_dir, cfg)
+    global _QUICK
+    _QUICK = bool(args.quick_verify)
+    man.data["verify_mode"] = "짧은 검증(독립 재현 12개 건너뜀)" if _QUICK else "전체 검증"
 
     if args.resume_group2_verify:
         # 이어 받기 — 이전 시도의 manifest 에서 G2 집계까지 PASS 한 단계와 기록을 그대로 옮긴다(재계산하지 않음)
@@ -384,9 +411,9 @@ def main():
         if r.returncode != 0:
             man.save(); raise SystemExit(1)
 
-    r = run([PY, str(PIPELINE / "verify_raw_pilot.py"), "--config", args.config,
+    r = _qrun("group2-verify", [PY, str(PIPELINE / "verify_raw_pilot.py"), "--config", args.config,
              "--input-json", str(g2_json)], "Group 2 독립 재현 검증")
-    man.step("group2-verify", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+    man.step("group2-verify", _qstatus("group2-verify", r), r.stdout.strip()[-500:])
     if r.returncode != 0:
         man.save(); raise SystemExit(1)
 
@@ -398,10 +425,10 @@ def main():
     if r.returncode != 0:
         man.save(); raise SystemExit(1)
 
-    r = run([PY, str(PIPELINE / "verify_group1_pilot.py"), "--config", args.config,
+    r = _qrun("group1-verify", [PY, str(PIPELINE / "verify_group1_pilot.py"), "--config", args.config,
              "--input-json", str(g1_json), "--group2-json", str(g2_json)],
             "Group 1 독립 재현 검증")
-    man.step("group1-verify", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+    man.step("group1-verify", _qstatus("group1-verify", r), r.stdout.strip()[-500:])
     if r.returncode != 0:
         man.save(); raise SystemExit(1)
 
@@ -422,9 +449,9 @@ def main():
         if r.returncode != 0:
             man.save(); raise SystemExit(1)
 
-        r = run([PY, "-m", "analysis_pipeline.weather.verify_weather_link", "--config", args.config,
+        r = _qrun("weather-verify", [PY, "-m", "analysis_pipeline.weather.verify_weather_link", "--config", args.config,
                  "--input-json", str(wx_linked)], "기상 연계 독립 검증")
-        man.step("weather-verify", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+        man.step("weather-verify", _qstatus("weather-verify", r), r.stdout.strip()[-500:])
         if r.returncode != 0:
             man.save(); raise SystemExit(1)
     else:
@@ -459,9 +486,9 @@ def main():
         man.step("knead-psd-aggregate", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
         if r.returncode != 0:
             man.save(); raise SystemExit(1)
-        r = run([PY, str(PIPELINE / "verify_knead_psd.py"), "--config", args.config,
+        r = _qrun("knead-psd-verify", [PY, str(PIPELINE / "verify_knead_psd.py"), "--config", args.config,
                  "--input-json", str(kp_json)], "혼련물 입도 독립 재현 검증")
-        man.step("knead-psd-verify", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+        man.step("knead-psd-verify", _qstatus("knead-psd-verify", r), r.stdout.strip()[-500:])
         if r.returncode != 0:
             man.save(); raise SystemExit(1)
     else:
@@ -480,9 +507,9 @@ def main():
         man.step("material-cfmg-aggregate", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
         if r.returncode != 0:
             man.save(); raise SystemExit(1)
-        r = run([PY, str(PIPELINE / "verify_material_cfmg.py"), "--config", args.config,
+        r = _qrun("material-cfmg-verify", [PY, str(PIPELINE / "verify_material_cfmg.py"), "--config", args.config,
                  "--input-json", str(mc_json)], "CFMG 원료 성적 독립 재현 검증")
-        man.step("material-cfmg-verify", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+        man.step("material-cfmg-verify", _qstatus("material-cfmg-verify", r), r.stdout.strip()[-500:])
         if r.returncode != 0:
             man.save(); raise SystemExit(1)
     else:
@@ -502,9 +529,9 @@ def main():
         man.step("material-usage-aggregate", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
         if r.returncode != 0:
             man.save(); raise SystemExit(1)
-        r = run([PY, "-m", "analysis_pipeline.verify_material_usage", "--config", args.config,
+        r = _qrun("material-usage-verify", [PY, "-m", "analysis_pipeline.verify_material_usage", "--config", args.config,
                  "--input-json", str(mu_json)], "사용 자재 독립 재현 검증")
-        man.step("material-usage-verify", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+        man.step("material-usage-verify", _qstatus("material-usage-verify", r), r.stdout.strip()[-500:])
         if r.returncode != 0:
             man.save(); raise SystemExit(1)
     else:
@@ -523,9 +550,9 @@ def main():
         man.step("dry-furnace-aggregate", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
         if r.returncode != 0:
             man.save(); raise SystemExit(1)
-        r = run([PY, str(PIPELINE / "verify_dry_furnace.py"), "--config", args.config,
+        r = _qrun("dry-furnace-verify", [PY, str(PIPELINE / "verify_dry_furnace.py"), "--config", args.config,
                  "--input-json", str(dr_json)], "건조로 온도 독립 재현 검증")
-        man.step("dry-furnace-verify", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+        man.step("dry-furnace-verify", _qstatus("dry-furnace-verify", r), r.stdout.strip()[-500:])
         if r.returncode != 0:
             man.save(); raise SystemExit(1)
     else:
@@ -578,11 +605,11 @@ def main():
         if r.returncode != 0:
             man.save(); raise SystemExit(1)
 
-        r = run([PY, "-m", "analysis_pipeline.verify_lot_dataset", "--config", args.config,
+        r = _qrun("dataset-verify", [PY, "-m", "analysis_pipeline.verify_lot_dataset", "--config", args.config,
                  "--input-json", str(dataset_json), "--group2-json", str(g2_json)]
                 + (["--product-inspection-json", str(pi_json)] if pi_json.exists() else []),
                 "통합 Dataset 독립 검증")
-        man.step("dataset-verify", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+        man.step("dataset-verify", _qstatus("dataset-verify", r), r.stdout.strip()[-500:])
         if r.returncode != 0:
             man.save(); raise SystemExit(1)
 
@@ -596,9 +623,9 @@ def main():
     if r.returncode != 0:
         man.save(); raise SystemExit(1)
 
-    r = run([PY, "-m", "analysis_pipeline.verify_knead_wait", "--config", args.config,
+    r = _qrun("knead-wait-verify", [PY, "-m", "analysis_pipeline.verify_knead_wait", "--config", args.config,
              "--input-json", str(wait_json)], "혼련물 대기시간 독립 재현 검증")
-    man.step("knead-wait-verify", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+    man.step("knead-wait-verify", _qstatus("knead-wait-verify", r), r.stdout.strip()[-500:])
     if r.returncode != 0:
         man.save(); raise SystemExit(1)
 
@@ -613,9 +640,9 @@ def main():
     if r.returncode != 0:
         man.save(); raise SystemExit(1)
 
-    r = run([PY, "-m", "analysis_pipeline.verify_shot_fill", "--config", args.config,
+    r = _qrun("shot-fill-verify", [PY, "-m", "analysis_pipeline.verify_shot_fill", "--config", args.config,
              "--input-json", str(shot_fill_json)], "성형 타 단위 충진 독립 재현 검증")
-    man.step("shot-fill-verify", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+    man.step("shot-fill-verify", _qstatus("shot-fill-verify", r), r.stdout.strip()[-500:])
     if r.returncode != 0:
         man.save(); raise SystemExit(1)
 
@@ -627,9 +654,9 @@ def main():
     man.step("shot-db-build", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
     if r.returncode != 0:
         man.save(); raise SystemExit(1)
-    r = run([PY, "-m", "analysis_pipeline.verify_shot_db", "--shot-fill-json", str(shot_fill_json),
+    r = _qrun("shot-db-verify", [PY, "-m", "analysis_pipeline.verify_shot_db", "--shot-fill-json", str(shot_fill_json),
              "--shot-wait-json", str(wait_json), "--dir", str(shot_dir)], "성형 1타 조회용 파일 독립 검증")
-    man.step("shot-db-verify", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+    man.step("shot-db-verify", _qstatus("shot-db-verify", r), r.stdout.strip()[-500:])
     if r.returncode != 0:
         man.save(); raise SystemExit(1)
 
@@ -662,10 +689,10 @@ def main():
                 "기초 예측 모델 학습 (소지비중·부피비중·기공률·압축강도)")
         man.step("model-train", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
         if r.returncode == 0:
-            r = run([PY, "-m", "analysis_pipeline.models.verify_models", "--config", args.config,
+            r = _qrun("model-verify", [PY, "-m", "analysis_pipeline.models.verify_models", "--config", args.config,
                      "--dataset-json", str(dataset_json), "--input-json", str(model_json)],
                     "예측 모델 검증")
-            man.step("model-verify", "PASS" if r.returncode == 0 else "FAIL", r.stdout.strip()[-500:])
+            man.step("model-verify", _qstatus("model-verify", r), r.stdout.strip()[-500:])
 
         # 조기 경보 (분류) — 회귀 예측이 안 되므로 위험 로트 순위만
         ew_json = run_dir / "models" / "early_warning.json"

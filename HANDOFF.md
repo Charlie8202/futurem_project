@@ -11,11 +11,37 @@
 
 원본이 바뀌지 않았는지는 `python run_pipeline.py` 가 자동 확인한다.
 
-## ★ 지금 이어서 할 일 (2026-12-15 · ③ 끝 · 교체됨 — 다음 = ④ C3, 커밋은 요청 때)
+## ★ 지금 이어서 할 일 (2026-12-15 오후 · 3σ 등급 · 메일 꼴 바꿈 끝 — 다음 = 커밋 · 12-16 첫 자동 가동 확인)
+
+- **LOG 90**: 등급 이탈 · 경보 둘 · 28일 · 등급별 % · 건(대표 의뢰로 합침) · 이번 달 누적 · 제품 × 공장 · 월별 · HTML 메일. 검증 14항목 PASS.
+- current = `run_20261215_144814` · 8502 PID 15404 · 메일 자동 보내기 성공(12-15 15:06).
+- **12-16(수) 05:30 첫 예약 가동** — 아침에 메일 · `outputs/daily_status.json` 확인.
+- **커밋 안 함**: `analysis_pipeline/daily/*` · `spc_alarm_pipeline.py` · `verify_spc_alarm.py` · `run_pipeline.py` · `dashboard/*` · `.gitignore` · CLAUDE.md · 문서.
+- 정리 대기: `outputs/_spc/`(v2 · fs_test · 그림) · `outputs/daily/20261215_try1 ~ 3` · `raw/qm/daily/20261215_try*` · `D:\tmp_kma.log`.
+
+## 이전 중단점 (2026-12-15 · ④ C3 끝 — 예약 켬 · 다음 = 커밋 · 첫 자동 가동 확인)
+
+- **C3 켬(LOG 89)**: 예약 `Futurem_Daily` 월 ~ 금 05:30 → `analysis_pipeline/daily/daily.ps1` → `daily_update`(수집 → run → 관문 → 교체 · 8502 → 정리 → 메일). 상태 `outputs/daily_status.json` · 기록 `outputs/daily/<날짜>/`. **첫 자동 = 12-16(수) 05:30** — 그날 아침 결과(메일 · 상태 파일) 확인.
+- 시험 3차로 current = `run_20261215_090144`(짧은 검증 · 기준일 12-14) · 8502 PID 26124.
+- 메일 자동 보내기의 확인 열쇠 읽기를 고쳤지만 자동으로는 아직 한 번도 안 보냄 — 12-16 아침 확인.
+- **커밋 안 함(C3 뒤 커밋하기로 — 사용자 12-15)**: `analysis_pipeline/daily/*` · `run_pipeline.py` · `dashboard/streamlit_app.py`(표 높이 auto · 통계제외 글) · `.gitignore` · CLAUDE.md(커밋 규칙 = 실제 모델) · 문서.
+- 정리 대기에 더함: `outputs/daily/20261215_try1` · `_try2` · `raw/qm/daily/20261215_try*` · `D:\tmp_kma.log`(사용자가 지움).
+
+## 이전 중단점 (2026-12-15 · ④ C3 구현 중 — 1 ~ 3 코드 끝 · 다음 = 시험 1회 승인)
+
+- **사용자 결정 12-15**: 짧은 검증 날에도 3σ 검증 남김 · 자동 run 정리 = 이 도구가 만든 run 중 current 아닌 것 · 최근 3개 넘는 것만 · 커밋은 C3 끝난 뒤.
+- **코드(커밋 안 함)**: `analysis_pipeline/daily/collect_daily.py`(다시 받기 기간에 걸린 달의 progress 열쇠 지우고 수집 코드 그대로 부름 · 지우기 전 판 `raw/qm/daily/<날짜>/progress_before/` · EP 안 서면 종료 3) · `daily_update.py`(수집 → run(`--no-current` · 화 ~ 금 `--quick-verify` · 월 전체) + 메모리 안전장치 → 관문(PASS · 행 1% · 기준일 · 제품×공장 30로트↑ 20% 급감) → 교체 · 8502 다시 띄움 → 정리 3개 → msg 알림 · `outputs/daily_status.json`) · `daily.ps1`(예약이 부름) · `run_pipeline.py --quick-verify`(독립 재현 12개 SKIP · 3σ 검증 · 원본 확인 남김 · manifest `verify_mode`) · `.gitignore`(outputs/daily · daily_status.json · raw/qm/daily).
+- 확인: collect_daily `--dry-run` = 제품검사 11 ~ 12월 · 그 밖 12월 다시 받음 · 관문 = 새 vs 옛 통과 · 옛 vs 새 기준일 FAIL(맞음).
+- **사용자 결정 12-15(2)**: 시험도 관문 통과 시 교체까지 · 짧은 검증 · 아무 일 없는 날도 「문제없음」 짧은 메일.
+- **메일** `analysis_pipeline/daily/daily_mail.py`: 교체 + 새 경보 · 주의 → 목록 · 교체 + 없음 → 「문제없음」 · 멈춤 · 실패 → 까닭. 받는 사람 = `~/.futurem/daily_mail/to.txt`(주소록 --me). company-mail draft new → preview-send → send-draft(평소 Edge 로그인 빌림). `daily_update.MAIL_MODE = "draft"`(임시저장만) — **첫 판 승인 뒤 "send"**.
+- **시험 1차(08:08)**: 수집 중 MES 성형 모니터링에서 멈춤(평소 Edge EP 로그인 끊김 · 종료 3) — 멈춤 처리 설계대로(run 안 함 · 알림 · 상태 파일) · 기록 `outputs/daily/20261215_try1/`. 사용자 재로그인 → **시험 2차 08:41 시작**.
+- **남은 것**: 시험 2차 결과 보고 → 메일 첫 판 승인(MAIL_MODE send) → 예약 `Futurem_Daily` 켜기 → 커밋(C3 + CLAUDE.md 커밋 규칙 + 3σ 표 높이 auto).
+
+## 이전 중단점 (2026-12-15 · ③ 끝 · 교체됨 — 다음 = ④ C3, 커밋은 요청 때)
 
 - **③ 끝(LOG 88)**: `run_20261215_043003` 전체 PASS(45단계) · **current.txt 교체 · 8502 다시 띄움(PID 23184 · 8503 23796)** · 데이터 기준일 12-13 · 3σ 패널 새 run 산출물. 이전 current = `outputs/_spc/current.before_spc.txt`.
 - 메모리 최소 여유 0.22GB(안전장치 안 멈춤) — C3 시각 정할 때 다른 큰 작업과 겹치지 않게.
-- **커밋 안 함** — 대상(사용자 요청 때): 코드 `analysis_pipeline/spc_alarm_pipeline.py` · `verify_spc_alarm.py` · `product_inspection_pipeline.py` · `core/qm_g4.py` · `core/g4_all.py` · `run_pipeline.py` · `dashboard/streamlit_app.py` · `data_access.py` + 문서 LOG · HANDOFF · CODE_STATUS · SCHEMA. 빼는 것: `outputs/` · 원본 Excel · 날씨 CSV(DRM · 줄바꿈).
+- **커밋 `2bcb788` · 푸시(12-15 사용자 요청)** — 코드 8 · 문서 4(LOG 85 ~ 88 · 대시보드 규격 표시 포함). `outputs/` · 원본 Excel · 날씨 CSV 는 뺌(DRMONE 0 확인).
 - **다음 ④ C3**: LOG 86 계획 그대로(월 ~ 금 05:30 · 다시 받기 기간 · 화 ~ 금 짧은 검증 + 월 전체 · 교체 관문 · run 3개 보관 · 메일 (나)) — 구현 계획 보고 · 승인부터.
 - 정리 대기에 더함: `outputs/_spc/`(시험 산출물 · 화면 그림) · `run_20261214_082205`(이전 run · 임시 `alarm/` 포함) · `%TEMP%\liq\wd\old_1214_b4\`.
 

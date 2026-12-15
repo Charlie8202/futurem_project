@@ -41,3 +41,8 @@ outputs/_drm_extract/
 # 기상청 API 키 — 저장소 밖(%USERPROFILE%\.futurem)에 둔다. 혹시 안으로 옮겨져도 커밋되지 않게 (2026-12-10)
 kma_api_key*.txt
 kma_api_key*.json
+
+# C3 매일 갱신 기록 · 상태(2026-12-15) — run 마다 바뀌는 기록이라 커밋하지 않는다
+outputs/daily/
+outputs/daily_status.json
+raw/qm/daily/

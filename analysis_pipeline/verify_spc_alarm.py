@@ -104,18 +104,28 @@ def unit_episodes(pts, P):
                 elif ca is not None and zz > ca and best is None:
                     best = ("주의", side)
             if best:
-                rings.append((dday, best[1], best[0], p, z, mu, sd))
+                side = best[1]
+                out_ = (side < 0 and p["lo"] is not None and p["v"] < p["lo"]) or (side > 0 and p["hi"] is not None and p["v"] > p["hi"])
+                # 보이는 등급(12-15): 평균이 규격 밖 = 이탈 · 나머지 = 경보(주의선 울림도). 묶음 대표 고르기에는 선 순위를 쓴다
+                lvl = 3 if out_ else (2 if best[0] == "경보" else 1)
+                rings.append((dday, side, "이탈" if out_ else "경보", p, z, mu, sd, lvl))
     eps = []
     for side in (-1, 1):
-        rs = sorted((r for r in rings if r[1] == side), key=lambda r: (r[0], r[2] != "경보", r[3]["req"], r[3]["mat"]))
+        rs = sorted((r for r in rings if r[1] == side), key=lambda r: (r[0], -r[7], r[3]["req"], r[3]["mat"]))
         cur = None
         for r in rs:
+            m = (r[3]["req"], r[3]["mat"], r[2])
             if cur and (r[0] - cur["last"]).days <= MERGE:
                 cur["last"] = r[0]
-                cur["grade"] = "경보" if r[2] == "경보" or cur["grade"] == "경보" else "주의"
+                cur["mem"].append(m)
+                if r[7] > cur["lvl"]:      # 더 높은 판정이 처음 울린 점이 대표
+                    cur.update({"lvl": r[7], "rep": r[0], "pt": r[3], "z": r[4], "mu": r[5], "sd": r[6]})
                 continue
-            cur = {"day": r[0], "last": r[0], "dir": side, "grade": r[2], "pt": r[3], "z": r[4], "mu": r[5], "sd": r[6]}
+            cur = {"day": r[0], "last": r[0], "dir": side, "lvl": r[7], "rep": r[0], "pt": r[3], "z": r[4], "mu": r[5],
+                   "sd": r[6], "mem": [m]}
             eps.append(cur)
+    for e in eps:
+        e["grade"] = "이탈" if e["lvl"] == 3 else "경보"
     return eps, rings, base_at
 
 
@@ -159,14 +169,16 @@ def main():
         ring_all[k] = rings
         bad_pts = [p for p in ps if p["dir"]]
         for e in eps:
-            fut = [p["day"] for p in bad_pts if e["day"] < p["day"] <= e["day"] + timedelta(days=LEAD) and p["dir"] == e["dir"]]
-            done = e["day"] + timedelta(days=LEAD) <= asof
+            fut = [p["day"] for p in bad_pts if e["rep"] < p["day"] <= e["rep"] + timedelta(days=LEAD) and p["dir"] == e["dir"]]
+            done = e["rep"] + timedelta(days=LEAD) <= asof
             spec = e["pt"]["lo"] if e["dir"] < 0 else e["pt"]["hi"]
             d = None if spec is None else ((e["mu"] - spec) / e["sd"] if e["dir"] < 0 else (spec - e["mu"]) / e["sd"])
             exp[(*k, e["day"].isoformat(), "하" if e["dir"] < 0 else "상")] = {
                 "등급": e["grade"], "의뢰번호": e["pt"]["req"], "값": e["pt"]["v"], "z": e["z"],
-                "경보선": e["mu"] + e["dir"] * mult(d)[0] * e["sd"],
-                "이후42일_이탈": "Y" if fut else ("N" if done else "관찰 중"), "구분": "화학" if k[2] in CHEM else "물성"}
+                "경보선": e["mu"] + e["dir"] * mult(d)[0] * e["sd"], "대표일": e["rep"].isoformat(),
+                "이후_이탈": "Y" if fut else ("N" if done else "관찰 중"), "자재코드": e["pt"]["mat"],
+                "이탈_의뢰수": len({(a, b) for a, b, g in e["mem"] if g == "이탈"}),
+                "경보_의뢰수": len({(a, b) for a, b, g in e["mem"] if g == "경보"}), "마지막_울림": e["last"].isoformat()}
         for dday, (mu, sd, _n) in base_at.items():
             if mu is None or not sd:
                 continue
@@ -183,7 +195,7 @@ def main():
                 continue
             edr = next(p["dir"] for p in ps if p["day"] == dd and p["bad"])
             score["R3_사건"] += 1
-            if any(1 <= (dd - a).days <= LEAD and (edr == 0 or s == edr) for a, s in rr):
+            if any(1 <= (dd - a).days <= P["성적_먼저울림_일"] and (edr == 0 or s == edr) for a, s in rr):
                 score["조기"] += 1
             elif any(a == dd for a, _ in rr):
                 score["동시"] += 1
@@ -194,42 +206,78 @@ def main():
     diff = Counter()
     for k in set(exp) & set(got):
         e, g = exp[k], got[k]
-        for f in ("등급", "의뢰번호", "이후42일_이탈"):
+        for f in ("등급", "의뢰번호", "자재코드", "대표일", "마지막_울림", "이후_이탈", "이탈_의뢰수", "경보_의뢰수"):
             diff[f] += e[f] != g[f]
         for f in ("값", "z", "경보선"):
             diff[f] += not close(e[f], g[f])
-    checks.append(["경보 · 주의 묶음 재현(시작일 · 방향)", "PASS" if not miss else "FAIL",
+    checks.append(["이탈 · 경보 묶음 재현(시작일 · 방향)", "PASS" if not miss else "FAIL",
                    f"재현 {len(exp)} · 결과 {len(got)} · 한쪽에만 {len(miss)}"])
-    checks.append(["묶음 칸(등급 · 의뢰 · 값 · z · 경보선 · 이후 42일)", "PASS" if not sum(diff.values()) else "FAIL",
+    checks.append([f"묶음 칸(등급 · 대표 의뢰 · 값 · z · 경보선 · 이후 {LEAD}일 · 이탈/경보 의뢰 수)",
+                   "PASS" if not sum(diff.values()) else "FAIL",
                    " · ".join(f"{k} {v}" for k, v in diff.items()) or "불일치 0"])
     sc = S["성적_2026"]
     ok = all(sc.get(k, 0) == score.get(k, 0) for k in ("R3_사건", "조기", "동시", "못잡음"))
     checks.append(["2026 성적(R3 사건 · 조기 · 동시 · 못 잡음)", "PASS" if ok else "FAIL",
                    f"재현 {dict(score)} · 결과 { {k: sc.get(k) for k in ('R3_사건', '조기', '동시', '못잡음')} }"])
-    # 이탈 가능성 % · 평소 %
+    # 이탈 가능성 % — 등급별 한 숫자 · 평소 % — 전 항목 한 숫자(12-15)
     rf = (asof - timedelta(days=P["기준선_일"])).isoformat()
     tab = Counter(); hit = Counter()
     for k, e in exp.items():
-        if e["이후42일_이탈"] == "관찰 중" or k[3] < rf or date.fromisoformat(k[3]) + timedelta(days=LEAD) > asof:
+        if e["이후_이탈"] == "관찰 중" or e["대표일"] < rf or date.fromisoformat(e["대표일"]) + timedelta(days=LEAD) > asof:
             continue
-        for key in ((e["등급"], k[2]), (e["등급"], e["구분"])):
-            tab[key] += 1; hit[key] += e["이후42일_이탈"] == "Y"
-    btab = Counter(); bhit = Counter()
-    for it, dday, done, h in exp_base:
-        if done and dday.isoformat() >= rf:
-            for key in (it, "화학" if it in CHEM else "물성"):
-                btab[key] += 1; bhit[key] += h
+        tab[e["등급"]] += 1; hit[e["등급"]] += e["이후_이탈"] == "Y"
+    bn = sum(1 for _it, dday, done, _h in exp_base if done and dday.isoformat() >= rf)
+    bh = sum(1 for _it, dday, done, h in exp_base if done and dday.isoformat() >= rf and h)
+    bwant = round(100 * bh / bn) if bn else None
     bad_rate = 0
     for k, g in got.items():
         e = exp.get(k)
         if not e:
             continue
-        key = (e["등급"], k[2]) if tab[(e["등급"], k[2])] >= P["가능성_최소근거"] else (e["등급"], e["구분"])
-        want = round(100 * hit[key] / tab[key]) if tab[key] else None
-        bkey = k[2] if btab[k[2]] >= P["가능성_최소근거"] else e["구분"]
-        bwant = round(100 * bhit[bkey] / btab[bkey]) if btab[bkey] else None
-        bad_rate += (g["이탈가능성_%"], g["가능성_근거n"], g["평소_%"]) != (want, tab[key], bwant)
-    checks.append(["이탈 가능성 % · 평소 % 재현", "PASS" if not bad_rate else "FAIL", f"불일치 {bad_rate}"])
+        want = round(100 * hit[e["등급"]] / tab[e["등급"]]) if tab[e["등급"]] else None
+        bad_rate += (g["이탈가능성_%"], g["가능성_근거n"], g["평소_%"]) != (want, tab[e["등급"]], bwant)
+    checks.append(["이탈 가능성 %(등급별) · 평소 % 재현", "PASS" if not bad_rate else "FAIL",
+                   f"불일치 {bad_rate} · " + " · ".join(f"{g} {round(100 * hit[g] / tab[g])}%({tab[g]})" for g in tab) + f" · 평소 {bwant}%"])
+    # 건(대표 의뢰가 같은 묶음 = 한 건) · 달별 실적 · 제품 × 공장 요약 — 묶음 재현(exp)에서 다시 짓는다
+    cases = defaultdict(list)
+    for k, e in exp.items():
+        cases[(e["의뢰번호"], e["자재코드"])].append((k, e))
+    want_case = {}
+    for (req, mat), es in cases.items():
+        first = min(k[3] for k, _e in es)
+        want_case[f"{req}|{mat}"] = ("이탈" if any(e["등급"] == "이탈" for _k, e in es) else "경보", first[:7], len(es))
+    got_case = {c["건_열쇠"]: (c["등급"], c["달"], c["묶음수"]) for c in out.get("cases", [])}
+    checks.append(["건(대표 의뢰로 합침 · 하나라도 이탈 = 이탈)", "PASS" if want_case == got_case else "FAIL",
+                   f"재현 {len(want_case)} · 결과 {len(got_case)} · 다름 {len(set(want_case.items()) ^ set(got_case.items()))}"])
+    avgb = {}
+    for k, ps in units.items():
+        for p in ps:
+            avgb[(*k, p["req"], p["mat"])] = (p["lo"] is not None and p["v"] < p["lo"]) or (p["hi"] is not None and p["v"] > p["hi"])
+    mon = defaultdict(lambda: [0, 0, {}])
+    for g, m, _n in want_case.values():
+        mon[m][0 if g == "이탈" else 1] += 1
+    for (prod, plant, it), ps in units.items():
+        for p in ps:
+            if p["bad"]:
+                d = mon[p["day"].isoformat()[:7]][2]
+                d[(p["req"], p["mat"])] = d.get((p["req"], p["mat"]), False) or avgb[(prod, plant, it, p["req"], p["mat"])]
+    for prod, it, p in unknown:
+        if p["bad"]:
+            d = mon[p["day"].isoformat()[:7]][2]
+            ob = (p["lo"] is not None and p["v"] < p["lo"]) or (p["hi"] is not None and p["v"] > p["hi"])
+            d[(p["req"], p["mat"])] = d.get((p["req"], p["mat"]), False) or ob
+    want_mon = {m: (v[0], v[1], len(v[2]), sum(v[2].values())) for m, v in mon.items()}
+    got_mon = {r["달"]: (r["이탈"], r["경보"], r["규격이탈_의뢰"], r["규격이탈_평균"]) for r in out.get("monthly", [])}
+    checks.append(["달별 실적(이탈 · 경보 건 · 규격 이탈 의뢰 · 평균도 이탈)", "PASS" if want_mon == got_mon else "FAIL",
+                   f"달 {len(want_mon)} · 다름 {sum(want_mon.get(m) != got_mon.get(m) for m in set(want_mon) | set(got_mon))}"])
+    pm = defaultdict(lambda: {"이탈": set(), "경보": set()})
+    for (prod, plant, it), rs in ring_all.items():
+        for r in rs:
+            pm[(r[0].isoformat()[:7], prod, plant)][r[2]].add((r[3]["req"], r[3]["mat"]))
+    want_pm = {k: (len(v["이탈"]), len(v["경보"] - v["이탈"])) for k, v in pm.items()}
+    got_pm = {(r["달"], r["제품"], r["공장"]): (r["이탈_의뢰"], r["경보_의뢰"]) for r in out.get("plant_month", [])}
+    checks.append(["제품 × 공장 달별 요약(이탈 · 경보 의뢰)", "PASS" if want_pm == got_pm else "FAIL",
+                   f"묶음 {len(want_pm)} · 다름 {sum(want_pm.get(k) != got_pm.get(k) for k in set(want_pm) | set(got_pm))}"])
     # R3 목록
     r3 = Counter()
     for (prod, plant, it), ps in units.items():
@@ -257,7 +305,7 @@ def main():
                    f"불일치 {bad_c} · 평균은 규격 안 · 시료 하나만 이탈 {n_avg_in}"])
     # 맞춤 점검 — B6 M-25FR Al2O3 2026-09(LOG 86)
     case = sorted(k[3] for k, e in exp.items() if k[:3] == ("M-25FR", "B6", "Al2O3") and k[4] == "상"
-                  and "2026-08-01" <= k[3] <= "2026-09-30" and e["이후42일_이탈"] == "Y")
+                  and "2026-08-01" <= k[3] <= "2026-09-30" and e["이후_이탈"] == "Y")
     first_bad = min((p["day"] for p in units.get(("M-25FR", "B6", "Al2O3"), []) if p["dir"] > 0 and p["day"].isoformat() >= "2026-08-01"),
                     default=None)
     lead = (first_bad - date.fromisoformat(case[0])).days if case and first_bad else None

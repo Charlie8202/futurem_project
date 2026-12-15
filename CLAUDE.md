@@ -21,7 +21,7 @@ F-25FR 데이터 작업을 시작할 때 [HANDOFF.md](HANDOFF.md)를 읽고 현�
   - 내용이 바뀐 것처럼 보여도 DRM 암호화에 의한 재작성일 수 있다. HEAD 와 해시를 대조해 실제 변경인지 가린다.
   - 커밋 대상은 코드·문서를 우선한다. 데이터·산출물은 사용자가 명시적으로 요청할 때만, DRM 이 풀린 상태에서 커밋한다.
 - 줄바꿈(LF↔CRLF) 차이만으로 변경으로 잡힌 파일은 커밋하지 않는다. 날씨 CSV 5개가 해당한다(내용 바이트 동일).
-- 커밋 메시지 말미에 `Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>` 를 붙인다.
+- 커밋 메시지 말미에 그 커밋을 만든 **실제 작업 모델**로 `Co-Authored-By: Claude <모델 이름> <noreply@anthropic.com>` 를 붙인다(2026-12-15 사용자 결정 — 예: `Claude Opus 5.5`).
 
 ## 분석 불변조건
 
