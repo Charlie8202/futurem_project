@@ -298,7 +298,20 @@ def load_knead_wait_db(lots, cap: float) -> dict | None:
         return None
     m = dict(_shot_meta(d)["shot_wait"])
     frame = _shot_read(d, "shot_wait", lots, cap)
-    m["shots"] = frame[m["shot_headers"]]
+    out = frame[m["shot_headers"]].copy()
+    # 상대충진(타)(2026-12-15 사용자 요청 — 대기시간 → 상대충진 그래프): 성형 1타 표의 값을 그대로 붙인다(새로 셈하지 않음 ·
+    # 같은 제품 · 형상 충진비율 중앙값 대비 · 전체 타 기준). 열쇠 = 로트 · 설비 · 성형시각 · 성형순번 — 12-15 실측 짝 100% · 중복 0.
+    rel = _shot_read(d, "shot_fill", lots)[["로트번호", "설비코드", "성형시각", "성형순번", "상대충진(타)", "_무효_충진비율(타)"]]
+    key = ["로트번호", "설비코드", "성형시각", "성형순번"]
+    out["_순"] = range(len(out))
+    a_ = out.assign(성형순번=pd.to_numeric(out["성형순번"], errors="coerce").round().astype("Int64"))
+    b_ = rel.assign(성형순번=pd.to_numeric(rel["성형순번"], errors="coerce").astype("Int64")).drop_duplicates(key)
+    for c in ("로트번호", "설비코드", "성형시각"):
+        a_[c] = a_[c].astype(str); b_[c] = b_[c].astype(str)
+    j = a_[key + ["_순"]].merge(b_, on=key, how="left").sort_values("_순")
+    out["상대충진(타)"] = j["상대충진(타)"].to_numpy()
+    out["_무효_상대충진(타)"] = j["_무효_충진비율(타)"].fillna(0).astype(bool).to_numpy()
+    m["shots"] = out.drop(columns="_순")
     return m
 
 

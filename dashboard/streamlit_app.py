@@ -39,6 +39,7 @@ from data_access import (
     load_quality_specs,
     load_product_inspection,
     load_spc_alarm,
+    FILL_REL_CAP,
     INSPECTION_ITEMS,
     read_source_hashes,
     run_paths,
@@ -777,12 +778,12 @@ def _fmt_cell(col, v):
 with st.sidebar:
     st.markdown("### 내화물 제조\n#### AI 품질분석 시스템")
     st.caption("POC v1.0")
-    # 일반 사용자는 5개 화면만 본다(11-30 「제품검사 조회」 추가). 관리자는 전체 + 「관리자」(사용자 결정 2026-11-25).
-    # 숨긴 화면의 코드는 그대로 둔다 — 메뉴에서만 뺀다.
-    _menus = ["대시보드", "Lot 조회", "제품검사 조회", "통계 분석", "불량 원인 분석"]
+    # 일반 사용자는 「대시보드 · Lot 조회」 2개만(2026-12-15 사용자 결정 — 이전 5개). 관리자는 전체 + 「관리자」(2026-11-25).
+    # 숨긴 화면의 코드는 그대로 둔다 — 메뉴에서만 뺀다. 이 PC(localhost) 로그인 없는 접속은 관리자 아님 → 2개.
+    _menus = ["대시보드", "Lot 조회"]
     if CURRENT_USER.get("관리자"):
-        _menus += ["규격 적합 분석", "조건 관리범위", "품질 예측", "데이터 관리", "모델 성능",
-                   "시스템 관리", "관리자"]
+        _menus += ["제품검사 조회", "통계 분석", "불량 원인 분석", "규격 적합 분석", "조건 관리범위", "품질 예측",
+                   "데이터 관리", "모델 성능", "시스템 관리", "관리자"]
     menu = st.radio("메뉴", _menus, label_visibility="collapsed")
     _host = auth.allowed_host(st.context.headers.get("Host") or "")
     if CURRENT_USER.get("사번"):
@@ -1232,8 +1233,11 @@ def _group_demean(frame, cols, min_n=MIN_GROUP_N):
     return out, len(sub), int(sub.groupby(keys).ngroups)
 
 
-def _knead_wait_block(key: str, compact: bool = False):
-    """혼련물 대기시간 → 충진깊이 블록 (대시보드·통계분석 공용).
+def _knead_wait_block(key: str, compact: bool = False, height: int | None = None):
+    """혼련물 대기시간 → 상대충진 블록 (대시보드·통계분석 공용 · 2026-12-15 사용자 요청 — 충진깊이 편차 → 상대충진).
+
+    상대충진(타) = 그 타 충진비율 / 같은 제품 · 형상 충진비율 중앙값(성형 1타 화면과 같은 값 · 1.0 = 그 형상의 보통 충진).
+    형상 대비 ×1.3 밖(계측 이상치 · 성형 1타 화면과 같은 규칙)은 뺀다.
 
     별도 산출물(타 단위)을 읽어 그린다. Dataset 에는 없는 지표다 —
     대기시간 변동의 35% 가 로트 안에서 생기고 관계도 로트 내에서만 나타나
@@ -1264,9 +1268,14 @@ def _knead_wait_block(key: str, compact: bool = False):
                    "사이드바 필터를 넓혀 주세요.")
         return
 
-    # 그룹(로트+설비+shape) 평균 대비 편차 — 형상·설비 차이를 제거
-    gk = ["로트번호", "설비코드", "표준shape"]
-    sw["깊이편차"] = sw["충진깊이"] - sw.groupby(gk)["충진깊이"].transform("mean")
+    # 상대충진(타) — 조회용 파일이면 성형 1타 값이 붙어 온다. 예전 run(JSON 길)은 같은 정의로 여기서 셈한다
+    # (같은 제품 · 형상 충진비율 중앙값 — 대기시간이 산출된 타 기준이라 성형 1타 값과 조금 다를 수 있다)
+    if "상대충진(타)" not in sw.columns:
+        med = sw.groupby(["제품", "표준shape"])["충진비율"].transform("median")
+        sw["상대충진(타)"] = sw["충진비율"] / med.where(med > 0)
+        sw["_무효_상대충진(타)"] = (sw["상대충진(타)"] > FILL_REL_CAP) | (sw["상대충진(타)"] < 1 / FILL_REL_CAP)
+    n_bad = int(sw["_무효_상대충진(타)"].fillna(False).sum())
+    sw = sw[~sw["_무효_상대충진(타)"].fillna(False) & sw["상대충진(타)"].notna()]
     edges = [e for e in [0, .5, 1, 2, 3, 4, 6, 8] if e < cap] + [cap]
     names = {0.5: "≤30분", 1: "30-60분", 2: "1-2h", 3: "2-3h", 4: "3-4h",
              6: "4-6h", 8: "6-8h"}
@@ -1289,33 +1298,37 @@ def _knead_wait_block(key: str, compact: bool = False):
     view = sw if pick == "(전체)" else sw[sw["바인더유형"] == pick]
 
     agg = (view.groupby("구간", observed=True)
-           .agg(타수=("깊이편차", "size"), 깊이편차=("깊이편차", "mean")).reset_index())
+           .agg(타수=("상대충진(타)", "size"), 상대충진=("상대충진(타)", "mean")).reset_index())
     agg["비율%"] = (agg["타수"] / len(view) * 100).round(1)
     if agg.empty:
         st.caption("구간별 집계를 만들 데이터가 없습니다.")
         return
 
-    r = view["혼련물대기시간h"].corr(view["깊이편차"])
-    st.altair_chart(
-        alt.Chart(agg).mark_bar().encode(
-            x=alt.X("구간:N", title=None, sort=labels,
-                    axis=alt.Axis(labelAngle=-30, labelLimit=0)),
-            y=alt.Y("깊이편차:Q", title="충진깊이 편차 (그룹 평균 대비)"),
-            color=alt.Color("깊이편차:Q", scale=alt.Scale(scheme="redblue", domainMid=0),
-                            legend=None),
-            tooltip=["구간", "타수", "비율%", alt.Tooltip("깊이편차:Q", format=".3f")],
-        ).properties(height=200 if compact else 260), use_container_width=True)
+    r = view["혼련물대기시간h"].corr(view["상대충진(타)"])
+    lo_, hi_ = float(agg["상대충진"].min()), float(agg["상대충진"].max())
+    pad = max(0.005, (max(hi_, 1) - min(lo_, 1)) * 0.25)
+    agg["_바닥"] = 1.0   # 막대 = 1.0(그 형상의 보통 충진)에서 위아래로
+    bars = alt.Chart(agg).mark_bar().encode(
+        x=alt.X("구간:N", title=None, sort=labels, axis=alt.Axis(labelAngle=-30, labelLimit=0)),
+        y=alt.Y("상대충진:Q", title="상대충진(타) 평균 (1.0 = 그 형상의 보통)",
+                scale=alt.Scale(domain=[min(lo_, 1) - pad, max(hi_, 1) + pad], zero=False)),
+        y2="_바닥:Q",
+        color=alt.Color("상대충진:Q", scale=alt.Scale(scheme="redblue", domainMid=1), legend=None),
+        tooltip=["구간", "타수", "비율%", alt.Tooltip("상대충진:Q", format=".4f")])
+    one = alt.Chart(pd.DataFrame({"y": [1.0]})).mark_rule(color="#868e96", strokeDash=[4, 3]).encode(y="y:Q")
+    st.altair_chart((bars + one).properties(height=height or (200 if compact else 260)), use_container_width=True)
 
-    st.caption(f"타 {len(view):,}개 · 상관 r = {r:+.3f} · "
+    st.caption(f"타 {len(view):,}개 · 상관 r = {r:+.3f} · 형상 대비 ×{FILL_REL_CAP:g} 밖 {n_bad:,}타 뺌 · "
                f"산출 로트 {sc.get('산출가능_로트', '?')}/{sc.get('로트_전체', '?')}"
                f" ({sc.get('산출가능_로트', 0) / max(sc.get('로트_전체', 1), 1) * 100:.0f}%)")
     if not compact:
         st.caption("**FIFO 추정값** — 혼련 배출 순서대로 쓴다고 보고 타별 혼련물 대기시간을 계산했습니다. "
                    f"수량이 맞지 않는 로트는 산출하지 않고, 재고 상한 {cap:g}h 초과 "
                    f"{sc.get(f'{cap:g}h초과_타', 0):,}타는 통계에서 제외했습니다. "
-                   "일액형에서만 2시간 초과 시 깊이 감소가 보이며, "
+                   "상대충진(타) = 그 타 충진비율 / 같은 제품 · 형상 충진비율 중앙값(성형 1타 화면과 같은 값) — 1.0 보다 작으면 "
+                   "그 형상의 보통보다 덜 채워진 것입니다. 일액형에서만 2시간 초과 시 충진 감소가 보이며, "
                    "**최종 물성 불량과의 관계는 확인되지 않았습니다**. "
-                   "로트 간 깊이 차이의 대부분은 대기시간이 아니라 혼련물 상태가 결정합니다.")
+                   "로트 간 충진 차이의 대부분은 대기시간이 아니라 혼련물 상태가 결정합니다.")
 
 
 # 바인더온도 로트 열 표시 이름 — Dataset `바인더온도_평균` 은 이름과 달리 센서 (1) 값이다(2026-11-05).
@@ -2759,7 +2772,9 @@ def render_dashboard():
 
     st.divider()
     # 변수 중요도(회귀 모델) 칸은 내렸다 — 모델 R² 가 낮아 순위를 믿기 어렵다(2026-12-14 사용자 결정). 코드 · 관리자 「모델 성능」 화면은 그대로
-    h_col = st.container()
+    # Heatmap | 혼련 대기시간 → 상대충진 나란히(2026-12-15 사용자 결정 · 1 : 1 · 높이 맞춤 — 히트맵 높이 = 칸 수 × 칸 크기 + 축 글자)
+    h_col, w_col = st.columns(2, gap="large")
+    hm_h = 420
 
     with h_col:
         st.markdown("#### 변수 상관관계 Heatmap")
@@ -2774,13 +2789,15 @@ def render_dashboard():
             order = list(short.values())
             # 통계 분석 탭과 같은 처리 — Step 으로 정사각 셀 + 라벨 전부 표시.
             # 여기는 좁은 컬럼 안이라 셀 상한을 조금 낮춘다.
-            cell = max(16, min(32, int(520 / len(order))))
+            cell = max(14, min(28, int(420 / len(order))))
+            hm_h = cell * len(order) + 230   # 칸 + 아래 축 글자(세로) · 범례
             axis = alt.Axis(labelLimit=0, labelOverlap=False)
             st.altair_chart(
                 alt.Chart(cm).mark_rect().encode(
                     x=alt.X("var1:N", title=None, sort=order, axis=axis),
                     y=alt.Y("var2:N", title=None, sort=order, axis=axis),
-                    color=alt.Color("corr:Q", scale=alt.Scale(scheme="redblue", domain=[-1, 1])),
+                    color=alt.Color("corr:Q", title="상관", scale=alt.Scale(scheme="redblue", domain=[-1, 1]),
+                                    legend=alt.Legend(orient="bottom", direction="horizontal", gradientLength=200)),
                     tooltip=["var1", "var2", alt.Tooltip("corr:Q", format=".2f")],
                 ).properties(width=alt.Step(cell), height=alt.Step(cell)), width="content",
             )
@@ -2790,28 +2807,14 @@ def render_dashboard():
         else:
             st.caption("상관 분석에 필요한 변수 데이터가 부족합니다 (필터 확인).")
 
-        st.markdown("##### 혼련 대기시간 → 충진깊이 &nbsp; <small>(FIFO 추정 · 타 단위)</small>",
+    with w_col:
+        st.markdown("#### 혼련 대기시간 → 상대충진 &nbsp; <small>(FIFO 추정 · 타 단위)</small>",
                     unsafe_allow_html=True)
-        _knead_wait_block("dash", compact=True)
+        _knead_wait_block("dash", compact=True, height=max(260, hm_h - 110))
 
     st.divider()
-    # 「Lot별 품질 예측」 · 「조기 경보 · 관찰 목록」(ML) 칸은 내렸다(2026-12-14 사용자 결정).
-    # 관리자 「품질 예측」 · 「모델 성능」 화면과 파이프라인 단계는 그대로 — 3σ 통계 조기경보가 이 자리에 들어온다.
-    r_col = st.container()
-
-    with r_col:
-        st.markdown("#### 최근 Lot 요약")
-        recent = (f.sort_values("_생산시각", ascending=False, na_position="last")
-                  .head(15)
-                  [["로트번호", "제품", "표준shape", "배합", "연결상태", "데이터품질점수",
-                    "소지비중_평균", "부피비중_평균", "기공률_평균", "압축강도_평균"]]
-                  .rename(columns={"로트번호": "Lot ID", "표준shape": "Shape", "배합": "Recipe",
-                                   "연결상태": "상태", "데이터품질점수": "품질점수"}))
-        st.dataframe(recent, hide_index=True, use_container_width=True,
-                     column_config={c: st.column_config.NumberColumn(format="%.2f")
-                                    for c in ["소지비중_평균", "부피비중_평균", "기공률_평균", "압축강도_평균", "품질점수"]})
-        st.caption("데이터 품질 점수 = Traceability · Completeness · Consistency · Timeliness 종합")
-
+    # 「Lot별 품질 예측」 · 「조기 경보 · 관찰 목록」(ML) 칸은 내렸다(2026-12-14 사용자 결정) · 「최근 Lot 요약」 표도 내렸다
+    # (2026-12-15 사용자 결정 — 같은 정보는 「Lot 조회」 화면). 관리자 화면 · 파이프라인 단계는 그대로.
     st.divider()
     with st.expander("데이터 · 검증 정보"):
         _verification_block()
@@ -3404,7 +3407,7 @@ def render_stats():
         st.caption("상관 분석에 필요한 변수 데이터가 부족합니다.")
 
     st.divider()
-    st.markdown("#### 혼련 대기시간 → 충진깊이 &nbsp; <small>(FIFO 추정 · 타 단위 별도 산출물)</small>",
+    st.markdown("#### 혼련 대기시간 → 상대충진 &nbsp; <small>(FIFO 추정 · 타 단위 별도 산출물)</small>",
                 unsafe_allow_html=True)
     _knead_wait_block("stat")
 
@@ -5102,7 +5105,7 @@ RENDERERS = {
 
 access_log.log_visit(menu, CURRENT_USER if CURRENT_USER.get("사번") else None)
 
-if menu in RENDERERS:
+if menu in RENDERERS and menu in _menus:
     RENDERERS[menu]()
 else:
     st.title(menu)

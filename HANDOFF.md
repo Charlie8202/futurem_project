@@ -11,7 +11,16 @@
 
 원본이 바뀌지 않았는지는 `python run_pipeline.py` 가 자동 확인한다.
 
-## ★ 지금 이어서 할 일 (2026-12-15 오후 · 3σ 등급 · 메일 꼴 바꿈 끝 — 다음 = 커밋 · 12-16 첫 자동 가동 확인)
+## ★ 지금 이어서 할 일 (2026-12-15 저녁 · 대시보드 정리 끝 · 커밋됨 — 다음 = 12-16 05:30 첫 예약 가동 확인)
+
+- **12-16(수) 05:30 첫 예약 가동**(`Futurem_Daily` → `analysis_pipeline/daily/daily.ps1` → `daily_update`). 확인할 것: `outputs/daily_status.json` · `outputs/daily/20261216/`(collect.json · run.log · status.json · mail_body.html) · 메일(「[Futurem 3σ] 12월 누적 …」) · current.txt · 8502.
+  - 멈춤(EP 로그인 끊김 · 종료 3)이면 사용자에게 평소 Edge EP 로그인을 청하고 `python -X utf8 -m analysis_pipeline.daily.daily_update` 를 손으로 다시(수요일 = 짧은 검증). login.sh 는 부르지 않는다.
+  - run 실패 · 관문 막힘이면 까닭(manifest · status 의 관문)을 보고 — 교체하지 않은 채.
+- LOG 91: 일반 사용자 메뉴 2개(대시보드 · Lot 조회) · 대기시간 → 상대충진(Heatmap 옆) · 최근 Lot 요약 내림. 8502 PID 15100.
+- current = `run_20261215_144814`.
+- 정리 대기: `outputs/_spc/` · `outputs/daily/20261215_try1 ~ 3` · `raw/qm/daily/20261215_try*` · 이전 run `run_20261214_082205` · `D:\tmp_kma.log`(사용자가 지움).
+
+## 이전 중단점 (2026-12-15 오후 · 3σ 등급 · 메일 꼴 바꿈 끝 — 다음 = 커밋 · 12-16 첫 자동 가동 확인)
 
 - **LOG 90**: 등급 이탈 · 경보 둘 · 28일 · 등급별 % · 건(대표 의뢰로 합침) · 이번 달 누적 · 제품 × 공장 · 월별 · HTML 메일. 검증 14항목 PASS.
 - current = `run_20261215_144814` · 8502 PID 15404 · 메일 자동 보내기 성공(12-15 15:06).
