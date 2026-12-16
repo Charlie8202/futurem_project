@@ -780,10 +780,10 @@ with st.sidebar:
     st.caption("POC v1.0")
     # 일반 사용자는 「대시보드 · Lot 조회」 2개만(2026-12-15 사용자 결정 — 이전 5개). 관리자는 전체 + 「관리자」(2026-11-25).
     # 숨긴 화면의 코드는 그대로 둔다 — 메뉴에서만 뺀다. 이 PC(localhost) 로그인 없는 접속은 관리자 아님 → 2개.
-    _menus = ["대시보드", "Lot 조회"]
+    _menus = ["품질분석", "Lot 조회"]   # 12-16 사용자 결정: 「대시보드」 → 「품질분석」
     if CURRENT_USER.get("관리자"):
         _menus += ["제품검사 조회", "통계 분석", "불량 원인 분석", "규격 적합 분석", "조건 관리범위", "품질 예측",
-                   "데이터 관리", "모델 성능", "시스템 관리", "관리자"]
+                   "데이터 관리", "모델 성능", "시스템 관리", "관리자"]   # 「재생원료 수불」은 품질분석 맨 끝으로 옮김(12-16)
     menu = st.radio("메뉴", _menus, label_visibility="collapsed")
     _host = auth.allowed_host(st.context.headers.get("Host") or "")
     if CURRENT_USER.get("사번"):
@@ -1292,7 +1292,9 @@ def _knead_wait_block(key: str, compact: bool = False, height: int | None = None
         sw["바인더유형"] = "(미상)"
 
     opts = [b for b in ["일액형", "이액형"] if (sw["바인더유형"] == b).sum() >= 100]
-    pick = st.selectbox("바인더유형", ["(전체)"] + opts, key=f"{key}_binder",
+    _bopts = ["(전체)"] + opts
+    _bdef = _bopts.index("일액형") if (key == "dash" and "일액형" in _bopts) else 0   # 품질분석 칸 기본 = 일액형(12-16 사용자 결정)
+    pick = st.selectbox("바인더유형", _bopts, index=_bdef, key=f"{key}_binder",
                         help="일액형(액상 1종)은 대기 중 마르기 쉽고, 이액형(액상+파우더)은 "
                              "파우더가 수분을 잡아 둔감합니다. 데이터도 그렇게 갈립니다.")
     view = sw if pick == "(전체)" else sw[sw["바인더유형"] == pick]
@@ -2372,6 +2374,29 @@ def kpi_row():
 SPC_COLORS = {"이탈": "#c92a2a", "경보": "#f08c00", "주의": "#f08c00"}   # 12-15: 보이는 등급 = 이탈 · 경보 둘(주의는 경보로)
 
 
+def _lot_view(lots, since):
+    """로트 기간 셈 — analysis_pipeline.spc_alarm_pipeline.lot_view(메일 · 검증과 같은 함수 · 2026-12-16 (나))."""
+    import sys
+    root = str(Path(__file__).resolve().parents[1])
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    from analysis_pipeline.spc_alarm_pipeline import lot_view, lot_counts
+    rows = lot_view(lots, since)
+    return rows, lot_counts(rows)
+
+
+LOT_GRADE_COLORS = {"3σ 이탈": "#c92a2a", "규격 이탈": "#c92a2a", "3σ 경보": "#f08c00"}
+
+
+def _lot_text(lot, src) -> str:
+    """3σ 표의 로트 칸(2026-12-16 사용자 결정) — 로트번호 글자 그대로(예 261130P0007 · 숫자로 바꾸지 않는다) ·
+    연속추정은 「(추정)」 · 로트가 없으면 「미연결」."""
+    lot = "" if lot is None else str(lot)
+    if not lot:
+        return "미연결"
+    return f"{lot} (추정)" if src == "연속추정" else lot
+
+
 @st.cache_data(show_spinner="3σ 조기경보 불러오는 중…")
 def _spc_cached(ver: float = 0.0):
     return load_spc_alarm()
@@ -2479,6 +2504,56 @@ def P_LEAD(spc) -> int:
     return int(spc.get("params", {}).get("이후_일", 28))
 
 
+def _spc_lot_tab(spc, lrows, label, days, asof, picks, _mark):
+    """로트별 탭(2026-12-16 사용자 결정 (나)) — 제품 × 공장 로트 수 · 로트 표(누르면 그 로트의 전체 의뢰 · 관리도)."""
+    lpm = spc.get("lot_plant_month")
+    if days == "이번 달" and lpm is not None and not lpm.empty:
+        pmm = lpm[lpm["달"] == f"{asof:%Y-%m}"].copy()
+        if not pmm.empty:
+            pmm["걸린 항목"] = pmm["걸린_항목"].map(lambda xs: " · ".join(xs))
+            st.markdown(f"**제품 × 공장별 {label}** — 로트 수 (규격 이탈 로트 ⊃ 3σ 이탈 로트 · 3σ 경보 로트는 규격 이탈 로트 뺌)")
+            st.dataframe(pmm.sort_values(["규격_이탈_로트", "3σ_이탈_로트", "3σ_경보_로트"], ascending=False)
+                         [["제품", "공장", "규격_이탈_로트", "3σ_이탈_로트", "3σ_경보_로트", "규격_이탈_의뢰", "걸린 항목"]]
+                         .rename(columns={"규격_이탈_로트": "규격 이탈 로트", "3σ_이탈_로트": "그중 3σ 이탈", "3σ_경보_로트": "3σ 경보 로트",
+                                          "규격_이탈_의뢰": "규격 이탈 의뢰"}),
+                         hide_index=True, use_container_width=True, height="auto")
+    if not lrows:
+        st.caption(f"{label} 규격 이탈 · 3σ 울림이 있는 로트가 없습니다.")
+        return
+    v = pd.DataFrame([{
+        "등급": r["등급"], "로트번호": (_lot_text(r["로트번호"], "") if r["로트번호"] else "미연결 · " + r["로트"].split("|")[1]),
+        "제품": r["제품"], "공장": r["공장"],
+        "이탈 의뢰 / 전체 의뢰": f"{r['기간_이탈의뢰']} / {r['전체_의뢰']}",
+        "검사 구성": r["검사_구성"], "부위(비고)": r["부위"], "걸린 항목": " · ".join(r["걸린_항목"]),
+        "처음": r["처음"], "마지막": r["마지막"]} for r in lrows])
+    cols = list(v.columns)
+    st.caption("행 왼쪽을 클릭하면 아래에 그 로트의 전체 의뢰와 관리도가 나옵니다. "
+               "등급 = 그 로트에서 가장 높은 것(3σ 이탈 › 규격 이탈 › 3σ 경보) · 이탈 의뢰 = 이 기간 규격 이탈 의뢰 · "
+               "전체 의뢰 = 그 로트의 모든 제품검사 의뢰(기간 상관없음 · 합격 포함) · 부위 = 비고 글에서 읽음")
+    ev = st.dataframe(v.style.apply(lambda r: [f"color: {LOT_GRADE_COLORS.get(r['등급'], '')}; font-weight: 600"
+                                               if c_ == "등급" else "" for c_ in cols], axis=1),
+                      hide_index=True, use_container_width=True, height="auto", key="spc_lot_table",
+                      on_select=lambda: _mark("lot"), selection_mode="single-row-required")
+    rows = getattr(ev.selection, "rows", []) if ev else []
+    L = lrows[rows[0] if rows and rows[0] < len(lrows) else 0]
+    # 관리도 = 그 로트의 가장 높은 등급 이벤트(3σ 이탈 › 규격 › 경보)의 첫 것
+    rank = {"이탈": 3, "규격": 2, "경보": 1}
+    e = sorted(L["기간_이벤트"], key=lambda e: (-rank[e[1]], e[0]))[0]
+    q = next((q for q in L["의뢰"] if q["의뢰번호"] == e[2] and q["자재코드"] == e[3]), {})
+    item = e[4].split("(")[0]
+    picks["lot"] = {"제품": q.get("제품", L["제품"]), "공장": q.get("공장", L["공장"]), "항목": item, "day": e[0], "req": e[2],
+                    "label": f"로트 {L['로트번호'] or '미연결'} · {e[2]} ({e[0]})"}
+    ev_by = {}
+    for x in L["기간_이벤트"]:
+        ev_by.setdefault((x[2], x[3]), []).append(("규격 이탈" if x[1] == "규격" else "3σ " + x[1]) + " " + x[4])
+    st.markdown(f"**로트 {L['로트번호'] or '미연결'} — 전체 의뢰 {len(L['의뢰'])}**")
+    st.dataframe(pd.DataFrame([{
+        "검사일": qq["검사일"], "의뢰번호": qq["의뢰번호"], "자재코드": qq["자재코드"], "검사유형": qq["검사유형"],
+        "원의뢰번호": qq["원의뢰번호"], "부위(비고)": qq["부위"], "평가": qq["평가"],
+        "이 기간 이탈 · 울림": " · ".join(dict.fromkeys(ev_by.get((qq["의뢰번호"], qq["자재코드"]), [])))} for qq in L["의뢰"]]),
+        hide_index=True, use_container_width=True, height="auto")
+
+
 def _spc_panel():
     """첫 화면 3σ 조기경보 패널 — 이탈 · 경보(건) · 제품 × 공장 · 규격 이탈 · 기준선 부족 · 월별 + 고른 줄의 관리도. 산출물이 없는 예전 run 이면 숨긴다."""
     spc = _spc()
@@ -2502,22 +2577,51 @@ def _spc_panel():
     r3_now = r3[r3["day"] >= since]
     n_r3 = r3_now[["의뢰번호", "자재코드"]].drop_duplicates().shape[0] if not r3_now.empty else 0
     short = units[units["상태"] == "기준선 부족"]
-    k = st.columns(4)
-    k[0].metric("이탈", f"{n_out:,}", help="울린 점의 1·2차 평균이 이미 규격 밖 — 바로 조치. 건 = 처음 울린 의뢰가 같은 항목 묶음을 한 건으로 "
+    lots_all = spc.get("lots") or []
+    lrows, lc = _lot_view(lots_all, since) if lots_all else ([], None)
+    if lc is not None:   # 로트 중심(2026-12-16 사용자 결정 (나)) — 큰 숫자 = 로트 · 의뢰 수는 작은 글씨
+        k = st.columns(4)
+        k[0].metric("규격 이탈 로트", f"{lc['규격_이탈_로트']:,}",
+                    help="같은 기간 제품검사에서 규격 밖 시료(1·2차 중 하나라도)가 나온 로트 수. 아래 3σ 이탈 로트를 포함합니다. "
+                         "작은 글씨 = 그 로트들의 규격 이탈 의뢰 수(재검사 · 부위별 검사 등 한 로트에 여러 의뢰)")
+        k[1].metric("그중 3σ 이탈", f"{lc['3σ_이탈_로트']:,}",
+                    help="규격 이탈 로트 가운데 3σ 관리도에서 「이탈」이 울린 로트(의뢰의 1·2차 평균이 규격 밖) — 바로 조치. "
+                         "나머지는 1·2차 중 한 시료만 규격 밖")
+        k[2].metric("3σ 경보 로트", f"{lc['3σ_경보_로트']:,}",
+                    help="규격 안이지만 평소와 다른 값(경보)이 울린 로트 — 규격 이탈 로트는 빼고 셉니다. 곧 이탈한다는 예측이 아니라 원인 확인 알림")
+        k[3].metric("판정 기준일", S["판정기준일"],
+                    help=f"감시 단위 {S['감시_단위']} · 기준선 부족 {S['기준선_부족_단위']} (직전 365일 점 < 20)")
+        st.caption(f"{label} · 숫자 = 로트 · 규격 이탈 로트 {lc['규격_이탈_로트']}개의 규격 이탈 의뢰 {lc['규격_이탈_의뢰']}건 · "
+                   f"3σ 건(같은 항목 7일 묶음 · 의뢰 기준)은 이탈 {n_out} · 경보 {n_al} — 「3σ 건 (의뢰)」 탭"
+                   + (f" · 로트 미연결 의뢰 {lc['미연결']}" if lc["미연결"] else ""))
+    k = st.columns(4) if lc is None else None
+    if lc is None:
+      k[0].metric("이탈", f"{n_out:,}", help="울린 점의 1·2차 평균이 이미 규격 밖 — 바로 조치. 건 = 처음 울린 의뢰가 같은 항목 묶음을 한 건으로 "
                                          "합친 것(같은 재질 · 공장 · 항목 · 방향 7일 안 반복 = 한 묶음 · 하나라도 이탈이면 이탈)")
-    k[1].metric("경보", f"{n_al:,}", help="규격 안이지만 평소와 다른 값 — 이 제품을 확인해 보세요. 곧 이탈한다는 예측이 아니라 원인 확인 알림")
-    k[2].metric("규격 이탈 의뢰", f"{n_r3:,}", help="같은 기간 규격 밖 의뢰 수(의뢰번호 + 자재코드 하나 = 1 · 공장 미상 · 기준선 부족 단위 포함)")
-    k[3].metric("판정 기준일", S["판정기준일"],
-                help=f"감시 단위 {S['감시_단위']} · 기준선 부족 {S['기준선_부족_단위']} (직전 365일 점 < 20)")
-    tabs = st.tabs([f"이탈 · 경보 ({n_out + n_al})", f"규격 이탈 ({n_r3})", f"기준선 부족 ({len(short)})", "월별 · 규칙"])
+    if lc is None:
+      k[1].metric("경보", f"{n_al:,}", help="규격 안이지만 평소와 다른 값 — 이 제품을 확인해 보세요. 곧 이탈한다는 예측이 아니라 원인 확인 알림")
+    if lc is None:
+      k[2].metric("규격 이탈 의뢰", f"{n_r3:,}", help="같은 기간 규격 밖 의뢰 수(의뢰번호 + 자재코드 하나 = 1 · 공장 미상 · 기준선 부족 단위 포함)")
+    if lc is None:
+      k[3].metric("판정 기준일", S["판정기준일"],
+                  help=f"감시 단위 {S['감시_단위']} · 기준선 부족 {S['기준선_부족_단위']} (직전 365일 점 < 20)")
+    names = [f"3σ 건 (의뢰) ({n_out + n_al})", f"규격 이탈 의뢰 ({n_r3})", f"기준선 부족 ({len(short)})", "월별 · 규칙"]
+    if lc is not None:
+        tabs_ = st.tabs([f"로트별 ({len(lrows)})"] + names)
+        tab_lot, tabs = tabs_[0], tabs_[1:]
+    else:
+        tab_lot, tabs = None, st.tabs([f"이탈 · 경보 ({n_out + n_al})", f"규격 이탈 ({n_r3})", f"기준선 부족 ({len(short)})", "월별 · 규칙"])
     # 세 표 높이 = "auto"(2026-12-15 사용자 요청) — 숫자로 고정하면 전체화면(Fullscreen)에서도 그 높이에 머문다.
     # "auto" 는 평소 약 10줄(400px)에서 스크롤 · 전체화면에서는 화면 높이까지 커진다(Streamlit 1.64 실측).
     # 관리도 = 세 표 중 마지막에 누른 줄(탭이 열린 것은 코드가 알 수 없어 누른 순서로 가린다). 처음 = 이탈 · 경보 첫 줄.
     def _mark(src):
         st.session_state["spc_src"] = src
     picks = {}
+    if tab_lot is not None:
+        with tab_lot:
+            _spc_lot_tab(spc, lrows, label, days, asof, picks, _mark)
     with tabs[0]:
-        pm = spc.get("plant_month")
+        pm = spc.get("plant_month") if tab_lot is None else None
         mon = f"{asof:%Y-%m}"
         if days == "이번 달" and pm is not None and not pm.empty:
             pmm = pm[pm["달"] == mon].copy()
@@ -2538,11 +2642,13 @@ def _spc_panel():
                     rows_.append({"등급": c["등급"] if i == 0 else "", "처음 울림": c["처음_울림"] if i == 0 else "",
                                   "제품": c["제품"] if i == 0 else "", "공장": c["공장"] if i == 0 else "",
                                   "의뢰번호": c["의뢰번호"] if i == 0 else "",
+                                  "로트번호": _lot_text(c.get("로트번호"), c.get("로트연결")) if i == 0 else "",
                                   "항목(방향)": f"{it['항목']}({it['방향']})" + ("" if it["등급"] == c["등급"] else f" — {it['등급']}"),
                                   "값": it["값"], "규격": sp, "_제품": c["제품"], "_공장": c["공장"], "_항목": it["항목"],
                                   "_day": it["대표일"], "_req": c["의뢰번호"], "_등급": c["등급"]})
             v = pd.DataFrame(rows_)
-            cols = ["등급", "처음 울림", "제품", "공장", "의뢰번호", "항목(방향)", "값", "규격"]
+            cols = ["등급", "처음 울림", "제품", "공장", "의뢰번호"] + (["로트번호"] if any("로트번호" in c for c in cases) else []) \
+                + ["항목(방향)", "값", "규격"]
             ev = st.dataframe(
                 v[cols].style.apply(lambda r: [f"color: {SPC_COLORS.get(r['등급'], '')}; font-weight: 600"
                                                if c_ == "등급" else "" for c_ in cols], axis=1),
@@ -2566,7 +2672,11 @@ def _spc_panel():
             for c_ in ("값", "하한", "상한"):
                 v3[c_] = pd.to_numeric(v3[c_], errors="coerce")   # 규격 빈칸이 「None」 글자로 보이지 않게
             st.caption("행 왼쪽을 클릭하면 아래 관리도가 그 재질 · 공장 · 항목으로 바뀝니다.")
-            ev3 = st.dataframe(v3[["day", "제품", "공장", "항목", "방향", "값", "하한", "상한", "의뢰번호", "자재코드"]]
+            if "로트번호" in v3.columns:   # 예전 산출물(12-16 전)은 로트 칸이 없다 — 숨긴다
+                v3["로트번호"] = [_lot_text(a, b) for a, b in zip(v3["로트번호"], v3.get("로트연결", [""] * len(v3)))]
+            cols3 = ["day", "제품", "공장", "항목", "방향", "값", "하한", "상한", "의뢰번호"] + \
+                (["로트번호"] if "로트번호" in v3.columns else []) + ["자재코드"]
+            ev3 = st.dataframe(v3[cols3]
                                .rename(columns={"day": "검사일"}), hide_index=True, use_container_width=True,
                                height="auto", key="spc_r3_table",
                                on_select=lambda: _mark("r3"), selection_mode="single-row")
@@ -2594,16 +2704,24 @@ def _spc_panel():
         if mt is not None and not mt.empty:
             yr = asof.year if asof.month > 1 else asof.year - 1
             mm = mt[mt["달"].str.startswith(str(yr))].copy()
-            st.markdown(f"**{yr}년 월별 실적** — 이탈 · 경보 = 건 수 · 규격 이탈 의뢰 = 의뢰번호 + 자재코드 하나 = 1")
             mm["월"] = mm["달"].str[5:].astype(int).astype(str) + "월"
-            mm["규격 이탈 의뢰 (평균도 이탈 · 시료 하나만)"] = [f"{a} ({b} · {c})" for a, b, c in
-                                                     zip(mm["규격이탈_의뢰"], mm["규격이탈_평균"], mm["규격이탈_시료만"])]
-            show = mm[["월", "이탈", "경보", "규격 이탈 의뢰 (평균도 이탈 · 시료 하나만)"]]
-            if asof.month == 1 and len(mm):
-                avg = pd.DataFrame([{"월": "월평균", "이탈": round(mm["이탈"].mean(), 1), "경보": round(mm["경보"].mean(), 1),
-                                     "규격 이탈 의뢰 (평균도 이탈 · 시료 하나만)": f"{mm['규격이탈_의뢰'].mean():.1f}"}])
-                show = pd.concat([show, avg], ignore_index=True)
-            st.dataframe(show, hide_index=True, use_container_width=True, height="auto")
+            if "로트_규격_이탈_로트" in mm.columns:   # 로트 중심(12-16 (나))
+                st.markdown(f"**{yr}년 월별 실적 (로트)** — 규격 이탈 로트(그중 3σ 이탈) · 3σ 경보 로트 · 규격 이탈 의뢰 · 3σ 건")
+                mm["규격 이탈 로트 (그중 3σ 이탈)"] = [f"{a} ({b})" for a, b in zip(mm["로트_규격_이탈_로트"], mm["로트_3σ_이탈_로트"])]
+                mm["3σ 건 (이탈 · 경보)"] = [f"{a} · {b}" for a, b in zip(mm["이탈"], mm["경보"])]
+                show = mm[["월", "규격 이탈 로트 (그중 3σ 이탈)", "로트_3σ_경보_로트", "규격이탈_의뢰", "3σ 건 (이탈 · 경보)"]] \
+                    .rename(columns={"로트_3σ_경보_로트": "3σ 경보 로트", "규격이탈_의뢰": "규격 이탈 의뢰"})
+                st.dataframe(show, hide_index=True, use_container_width=True, height="auto")
+            else:
+                st.markdown(f"**{yr}년 월별 실적** — 이탈 · 경보 = 건 수 · 규격 이탈 의뢰 = 의뢰번호 + 자재코드 하나 = 1")
+                mm["규격 이탈 의뢰 (평균도 이탈 · 시료 하나만)"] = [f"{a} ({b} · {c})" for a, b, c in
+                                                         zip(mm["규격이탈_의뢰"], mm["규격이탈_평균"], mm["규격이탈_시료만"])]
+                show = mm[["월", "이탈", "경보", "규격 이탈 의뢰 (평균도 이탈 · 시료 하나만)"]]
+                if asof.month == 1 and len(mm):
+                    avg = pd.DataFrame([{"월": "월평균", "이탈": round(mm["이탈"].mean(), 1), "경보": round(mm["경보"].mean(), 1),
+                                         "규격 이탈 의뢰 (평균도 이탈 · 시료 하나만)": f"{mm['규격이탈_의뢰'].mean():.1f}"}])
+                    show = pd.concat([show, avg], ignore_index=True)
+                st.dataframe(show, hide_index=True, use_container_width=True, height="auto")
         st.markdown(
             f"- **대상**: {' · '.join(P.get('대상_재질', []))} × 공장(미상 제외) × {' · '.join(P.get('항목', []))}\n"
             f"- **점** = 의뢰(의뢰번호 + 자재코드) 1건의 1·2차 평균 · **기준선** = 판정일 전 {P.get('기준선_일')}일 점의 평균 μ · "
@@ -2618,8 +2736,8 @@ def _spc_panel():
             ok = all(c[1] in ("PASS", "SKIP") for c in spc["verification"])
             st.caption(f"독립 재현 검증 {'전부 PASS' if ok else '실패 있음'} ({len(spc['verification'])}항목)")
     # 관리도 — 마지막에 누른 표의 줄(그 표에서 고른 것이 없으면 이탈 · 경보 줄), 둘 다 없으면 직접 고름
-    src = st.session_state.get("spc_src", "alarm")
-    pick = picks.get(src) or picks.get("alarm")
+    src = st.session_state.get("spc_src", "lot" if tab_lot is not None else "alarm")
+    pick = picks.get(src) or picks.get("lot") or picks.get("alarm")
     with st.expander("관리도", expanded=pick is not None):
         if pick is None:
             u = units[units["상태"] == "감시"]
@@ -2653,11 +2771,11 @@ def _spc_panel():
 
 # ================================================================ 대시보드
 def render_dashboard():
-    st.title("대시보드")
+    st.title("품질분석")
     st.caption("Overview")
-    kpi_row()
+    _spc_panel()          # 12-16 사용자 결정: 3σ 조기경보를 맨 위로(사이드바 필터와 무관)
     st.divider()
-    _spc_panel()
+    kpi_row()             # 여기부터 사이드바 필터 적용
     st.divider()
 
     c_left, c_right = st.columns([3, 2])
@@ -2818,6 +2936,8 @@ def render_dashboard():
     st.divider()
     with st.expander("데이터 · 검증 정보"):
         _verification_block()
+    st.divider()
+    __import__("recycle_ledger_view").render(embedded=True)   # 재생원료 수불(12-16 사용자 결정 · 안 A · 맨 끝)
 
 
 # ================================================================ Lot 조회
@@ -5089,7 +5209,7 @@ def render_admin():
 PLACEHOLDER = {}
 
 RENDERERS = {
-    "대시보드": render_dashboard,
+    "품질분석": render_dashboard,
     "Lot 조회": render_lot_query,
     "제품검사 조회": render_inspection_query,
     "데이터 관리": render_data_mgmt,

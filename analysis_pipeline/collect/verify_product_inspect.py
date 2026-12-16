@@ -103,7 +103,9 @@ def excel_samples(year: int):
     committed = []
     for name in ("4_검사_B7_M-25FR.xlsx", "4_검사_B7_MY-H53.xlsx"):
         # 커밋본을 git 에서 바로 읽는다(작업 폴더 · 스냅숏 판은 DRM 이 다시 감쌀 수 있다 — core/snapshot.py 와 같은 길)
-        blob = subprocess.run(["git", "-C", str(PROJECT), "show", f"HEAD:{name}"], capture_output=True).stdout
+        cf = PROJECT / "_committed" / name   # 꾸러미(git 없는 PC)
+        blob = cf.read_bytes() if cf.exists() and not (PROJECT / ".git").exists() else \
+            subprocess.run(["git", "-C", str(PROJECT), "show", f"HEAD:{name}"], capture_output=True).stdout
         if blob[:2] == b"PK":
             committed.append((name, blob))
     for name, blob in committed:

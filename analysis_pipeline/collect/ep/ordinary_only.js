@@ -8,7 +8,7 @@
 const os = require('os');
 const path = require('path');
 const fs = require('fs');
-const SKILL = path.join(os.homedir(), '.claude', 'skills', 'ep-login', 'scripts');
+const SKILL = path.join(process.env.FUTUREM_SKILLS || path.join(os.homedir(), '.claude', 'skills'), 'ep-login', 'scripts');
 const { settings } = require(path.join(SKILL, 'ep_places.js'));
 const { ordinaryStanding, keep } = require(path.join(SKILL, 'edge_session.js'));
 

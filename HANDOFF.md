@@ -11,10 +11,33 @@
 
 원본이 바뀌지 않았는지는 `python run_pipeline.py` 가 자동 확인한다.
 
+## ★ 지금 이어서 할 일 (2026-12-16 · 사내 PC 단독 구동 꾸러미 만듦 — 다음 = 다른 PC 에 설치 · 12-17 05:30 예약 확인)
+
+- 꾸러미 `D:\Futurem_Offline_build\Futurem_Offline`(9.9GB) = runtime(python 3.14 + 패키지 · node) · app(코드 · DB 8 · raw · 지금 run · vendor\skills 3 · _committed) · keys · 설치.bat 등. 다시 만들기 = `packaging/build_offline.py --with-keys`.
+- 저장소 코드: FUTUREM_PYTHON · FUTUREM_NODE · FUTUREM_SKILLS 환경변수 · git 없으면 `_committed`(snapshot · verify_product_inspect) · run_dashboard.ps1 · daily.ps1 이 `futurem_env.ps1` 있으면 불러씀. 이 PC 동작 그대로. 커밋 안 함.
+- 백업 · 복원 원클릭(12-16): 백업.bat · 복원.bat · 복원_골라서.bat(backup.ps1 · restore.ps1) — data · raw · 지금 run · daily · 설정 · ~/.futurem(EP 세션 뺌) · 최근 2개 · backup_dir.txt 로 자리 · 복원 전 데이터 _복원전_ 보관. 작은 시험 폴더로 백업 → DB 망가뜨림 → 복원 = 해시 같음 확인.
+- C 정리(12-16 사용자): npm 캐시 7.3GB 지움 · 옛 C 사본 `C:\Users\POSCOFUTUREM\Documents\GitHub\futurem_project`(13.2GB · 12-08 이전 판 · D 와 GitHub 에 다 있음) 지움 → C 여유 12 → 31GB.
+- 시험: 꾸러미 파이썬만(PATH 에서 시스템 python · node · git 뺌)으로 run 짧은 검증 45단계 PASS 30 · SKIP 15 · Dataset 7,879 · 대시보드 8506 정상. 예약 등록 · 수집 · 메일은 이 PC 예약을 덮어써 시험 안 함.
+
+## ★ 지금 이어서 할 일 (2026-12-16 오전 · 3σ 로트 중심 셈 (나) 넣음 — 다음 = 12-17 05:30 예약 가동 확인 · 커밋은 요청 때)
+
+- **사용자 결정 12-16**: (나) 로트 중심 · 부위(비고 글에서 읽음) 넣음 · 로트 전체 의뢰 = 기간 상관없음. 판정(점 = 의뢰 1·2차 평균 · 묶음 · 건)은 그대로.
+- 코드(커밋 안 함): `spc_alarm_pipeline`(`lots` · `lot_view` · `lot_counts` · `lot_plant_month` · monthly 에 `로트_*`) · `verify_spc_alarm`(로트 셈 1항목 · 16항목) · `dashboard/streamlit_app.py`(큰 숫자 = 규격 이탈 로트 · 그중 3σ 이탈 · 3σ 경보 로트(규격 이탈 로트 뺌) · 첫 탭 「로트별」 + 로트 누르면 전체 의뢰 표 · 관리도 · 월별 로트) · `data_access`(lots) · `daily_mail`(로트 메일 — 제목 「규격 이탈 로트 n(3σ 이탈 n) · 3σ 경보 로트 n」) · `daily_update.spc_summary`(로트 숫자).
+- 지금 run 에 넣음: run_20261216_054026/alarm/ = 새 판(옛 판 `*.before_lot` · `*.before_lotview`) · 검증 16 PASS · 8502 다시 띄움 PID 23792. 12월: 규격 이탈 로트 7(3σ 이탈 4) · 3σ 경보 로트 11 · 규격 이탈 의뢰 11 · 3σ 건 이탈 5 · 경보 6.
+- 메일은 이번엔 안 보냄(내일 05:30 자동 메일부터 로트 꼴). 미리보기 %TEMP%\spc_new\mail_lot.html.
+
+## ★ 지금 이어서 할 일 (2026-12-16 아침 · 첫 예약 가동 정상 · 3σ 표 로트번호 (A) 넣음 · 메일 다시 보냄 — 다음 = 12-17 예약 가동 확인 · 커밋은 요청 때)
+
+- 12-16 05:30 첫 예약: 수집 9화면 0 · run_20261216_054026 PASS(33.5분 · 최소 여유 0.14GB) · 관문 4 PASS · 교체 · 8502 PID 15628 · 메일 보냄. 자동 로그인 안 쓰임(평소 로그인 섰음).
+- 정리 대기 지움(12-16 사용자): outputs/_spc · daily/20261215_try1~3 · raw/qm/daily/20261215_try1~2 · run_20261214_082205.
+- 로트번호 (A)안(12-16 사용자): spc_alarm_pipeline 이 alarms · cases · r3 · chart 에 `로트번호` · `로트연결` · verify 에 로트 대조 1항목(16항목) · 대시보드 두 표에 로트번호 칸(연속추정 「(추정)」 · 없으면 「미연결」) · 메일 이탈/경보 표에 로트번호. 시험 = %TEMP%\spc_new(로트 칸 빼면 기존과 같음 · 검증 PASS · 8504 화면 확인 · 메일 미리보기). 커밋 안 함.
+- **지금 run 에 넣음(12-16 사용자)**: run_20261216_054026/alarm/ 두 파일 = 새 판(옛 판 *.before_lot) · 검증 다시 PASS · 8502 다시 띄움(PID 1164) · 두 표 로트번호 칸 확인. 메일 다시 보냄 「… (로트번호 추가)」(기록 outputs/daily/20261216/resend_lot/). 내일 05:30 예약은 새 코드로 그대로.
+
 ## ★ 지금 이어서 할 일 (2026-12-15 저녁 · 대시보드 정리 끝 · 커밋됨 — 다음 = 12-16 05:30 첫 예약 가동 확인)
 
 - **12-16(수) 05:30 첫 예약 가동**(`Futurem_Daily` → `analysis_pipeline/daily/daily.ps1` → `daily_update`). 확인할 것: `outputs/daily_status.json` · `outputs/daily/20261216/`(collect.json · run.log · status.json · mail_body.html) · 메일(「[Futurem 3σ] 12월 누적 …」) · current.txt · 8502.
-  - 멈춤(EP 로그인 끊김 · 종료 3)이면 사용자에게 평소 Edge EP 로그인을 청하고 `python -X utf8 -m analysis_pipeline.daily.daily_update` 를 손으로 다시(수요일 = 짧은 검증). login.sh 는 부르지 않는다.
+  - **12-15 저녁 사용자 결정**: 예약 실행에서 평소 Edge EP 로그인이 안 서면 자동으로 직접 연결(`collect/ep_guard.auto_login` → ep-login `ep_login.js --unattended` · daily.ps1 의 `FUTUREM_EP_AUTOLOGIN=1`). 기록 `~/.futurem/ep_autologin.log`. 통합 인증으로도 안 서면(종료 4) 수집은 종전처럼 종료 3 멈춤. 실제 로그인은 아직 안 돌려 봄(가짜 응답 시험만) · 커밋 안 함.
+  - 그래도 멈춤(EP 로그인 끊김 · 종료 3)이면 사용자에게 평소 Edge EP 로그인을 청하고 `python -X utf8 -m analysis_pipeline.daily.daily_update` 를 손으로 다시(수요일 = 짧은 검증). login.sh 는 부르지 않는다.
   - run 실패 · 관문 막힘이면 까닭(manifest · status 의 관문)을 보고 — 교체하지 않은 채.
 - LOG 91: 일반 사용자 메뉴 2개(대시보드 · Lot 조회) · 대기시간 → 상대충진(Heatmap 옆) · 최근 Lot 요약 내림. 8502 PID 15100.
 - current = `run_20261215_144814`.

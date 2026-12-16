@@ -403,3 +403,12 @@
 - SOURCE_HASHES **27개 재기준선 완료**(2026-10-27) — `--allow-source-change` 불필요
 - `vocab_baseline.json` 2026-09-22 자 — MY-H53 추가 이후 미갱신
 - 대시보드 `use_container_width` 폐기 예정 API — streamlit 올리면 깨진다
+
+## 재생원료 수불 화면 1단계 (2026-12-16, 사용자 승인)
+
+| 파일 | 역할 | 상태 |
+|---|---|---|
+| `dashboard/recycle_ledger_view.py` | 「품질분석」 화면 맨 끝 칸(12-16, 관리자 메뉴에서는 뺌) · 예전 관리자 메뉴 「재생원료 수불」 — 파연와 · 폐배토 SAP 기준 생산입고 · 혼련 출고(공장별 · 2026 제품별), 입고 − 출고, 월별 막대, 원물 입고 참고, 주석 | 완료. 정적 JSON 만 읽음. AppTest 3조건(연간 파연와 · 2026 월별 · 폐배토) 예외 0, 숫자 SAP 기준표와 같음 |
+| `dashboard/streamlit_app.py` | 관리자 메뉴 목록 · RENDERERS 에 한 줄씩 추가 | 완료 |
+| `outputs/analysis_20261210_recycle_volume/export_dashboard_data.py` | SAP 조회 결과(sap/gen_period.json · use_period.json) → `outputs/recycle_ledger/recycle_ledger.json`(long 513행) | 완료. 손 조회 결과 · 자동 갱신 없음(2단계 = SAP 수집 붙이기, 별도 승인) |
+

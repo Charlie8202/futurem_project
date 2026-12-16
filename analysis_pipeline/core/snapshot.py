@@ -32,9 +32,23 @@ def _git(project: Path, *args, binary=False):
                           text=not binary, encoding=None if binary else "utf-8")
 
 
+COMMITTED_DIRNAME = "_committed"   # 꾸러미(git 없는 PC) — HEAD 커밋본을 평문으로 담은 폴더(2026-12-16 · 원본 해시는 그대로 대조된다)
+
+
+def _committed_dir(project: Path) -> Path | None:
+    d = project / COMMITTED_DIRNAME
+    return d if d.is_dir() and not (project / ".git").exists() else None
+
+
 def committed_paths(project: Path) -> set[str]:
-    """HEAD 에 커밋된 파일 경로(저장소 루트 기준, / 구분)."""
-    r = _git(project, "ls-tree", "-r", "--name-only", "-z", "HEAD")
+    """HEAD 에 커밋된 파일 경로(저장소 루트 기준, / 구분). git 없는 꾸러미면 _committed 폴더의 파일."""
+    cd = _committed_dir(project)
+    if cd:
+        return {p.relative_to(cd).as_posix() for p in cd.rglob("*") if p.is_file()}
+    try:
+        r = _git(project, "ls-tree", "-r", "--name-only", "-z", "HEAD")
+    except FileNotFoundError:
+        return set()
     if r.returncode != 0:
         return set()
     return {p for p in r.stdout.split("\0") if p}
@@ -83,7 +97,9 @@ def build_snapshot(project: Path, rel_paths: list[str]) -> tuple[Path, dict]:
         dst = root / key
         dst.parent.mkdir(parents=True, exist_ok=True)
         if key in committed:
-            blob = _git(project, "show", f"HEAD:{key}", binary=True)
+            cd = _committed_dir(project)
+            blob = (type("B", (), {"returncode": 0, "stdout": (cd / key).read_bytes()})() if cd
+                    else _git(project, "show", f"HEAD:{key}", binary=True))
             if blob.returncode == 0 and not is_drm(blob.stdout):
                 dst.write_bytes(blob.stdout)
                 origin[key] = "커밋본"

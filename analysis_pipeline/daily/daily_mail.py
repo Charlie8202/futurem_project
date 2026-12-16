@@ -24,10 +24,11 @@ import sys
 from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parents[2]
-SKILLS = Path.home() / ".claude" / "skills"
+import os as _os
+SKILLS = Path(_os.environ.get("FUTUREM_SKILLS") or Path.home() / ".claude" / "skills")   # 꾸러미 = vendor\skills
 MAIL = SKILLS / "company-mail" / "scripts" / "mail.py"
 TO_FILE = Path.home() / ".futurem" / "daily_mail" / "to.txt"
-DASH = "http://192.168.214.57:8502/"
+DASH = f"http://{_os.environ.get('DASH_PUBLIC_HOST', '192.168.214.57')}:8502/"
 RED, ORANGE = "#c92a2a", "#e8590c"
 TD = "border:1px solid #ced4da;padding:4px 8px;font-size:13px;vertical-align:top"
 TH = TD + ";background:#f1f3f5;font-weight:600;text-align:center"
@@ -68,6 +69,14 @@ def _grade(g: str) -> str:
     return f'<b style="color:{RED if g == "이탈" else ORANGE}">{_e(g)}</b>'
 
 
+def _lot(c: dict) -> str:
+    """로트 칸(2026-12-16 사용자 결정) — 로트번호 글자 그대로 · 연속추정은 「(추정)」 · 없으면 「미연결」 · 예전 산출물은 「-」."""
+    if "로트번호" not in c:
+        return "-"
+    lot = c.get("로트번호") or ""
+    return "미연결" if not lot else (f"{lot} (추정)" if c.get("로트연결") == "연속추정" else lot)
+
+
 def _case_rows(cases: list[dict]) -> list[list]:
     rows = []
     for c in cases:
@@ -79,10 +88,43 @@ def _case_rows(cases: list[dict]) -> list[list]:
             item = f"{_e(it['항목'])}({_e(it['방향'])}) {_num(it['값'])} · {sp}"
             if it["등급"] != c["등급"]:
                 item += f' <span style="color:{ORANGE}">— 경보</span>'
-            head = [(_e(c["처음_울림"][5:]), n), (_e(c["제품"]), n), (_e(c["공장"]), n), (_e(c["의뢰번호"]), n)] if i == 0 \
-                else [None, None, None, None]
+            head = [(_e(c["처음_울림"][5:]), n), (_e(c["제품"]), n), (_e(c["공장"]), n), (_e(c["의뢰번호"]), n), (_e(_lot(c)), n)] if i == 0 \
+                else [None, None, None, None, None]
             rows.append(head + [item])
     return rows
+
+
+def _lot_rows(rows: list[dict]) -> list[list]:
+    """로트 표(2026-12-16 사용자 결정 (나)) — 등급 · 로트 · 재질 · 공장 · 이탈 의뢰 / 전체 의뢰 · 검사 구성 · 부위(비고) · 걸린 항목 · 처음."""
+    out = []
+    for r in rows:
+        g = r["등급"]
+        col = ORANGE if g == "3σ 경보" else RED
+        lot = r["로트번호"] or "미연결 · " + r["로트"].split("|")[1]
+        out.append([f'<b style="color:{col}">{_e(g)}</b>', _e(lot), _e(r["제품"]), _e(r["공장"]),
+                    f"{r['기간_이탈의뢰']} / {r['전체_의뢰']}", _e(r["검사_구성"]), _e(r["부위"]),
+                    _e(" · ".join(r["걸린_항목"])), _e(r["처음"][5:])])
+    return out
+
+
+def _lot_monthly(monthly: list[dict], asof: str) -> tuple[str, str]:
+    """로트 월별 표 — 올해 달(1월이면 전년도 12달) · 규격 이탈 로트(그중 3σ 이탈) · 3σ 경보 로트 · 규격 이탈 의뢰 · 3σ 건."""
+    y, m = int(asof[:4]), int(asof[5:7])
+    yr = y - 1 if m == 1 else y
+    keys = [f"{yr}-{k:02d}" for k in range(1, 13)] + ([f"{y}-01"] if m == 1 else [])
+    by = {r["달"]: r for r in monthly}
+    rows = []
+    for k in keys:
+        r = by.get(k)
+        if not r or "로트_규격_이탈_로트" not in r:
+            continue
+        cur = k == asof[:7]
+        lab = (f"{int(k[:4])}년 " if m == 1 and cur else "") + f"{int(k[5:])}월" + (f" ({int(asof[8:10])}일까지)" if cur else "")
+        cells = [lab, f"{r['로트_규격_이탈_로트']} ({r['로트_3σ_이탈_로트']})", r["로트_3σ_경보_로트"], r["규격이탈_의뢰"],
+                 f"{r['이탈']} · {r['경보']}"]
+        rows.append([f"<b>{_e(c)}</b>" if cur else _e(c) for c in cells])
+    heads = ["월", "규격 이탈 로트 (그중 3σ 이탈)", "3σ 경보 로트", "규격 이탈 의뢰", "3σ 건 (이탈 · 경보)"]
+    return f"{yr}년 월별 실적 (로트)", _table(heads, rows, right={1, 2, 3})
 
 
 def _monthly(monthly: list[dict], asof: str) -> tuple[str, str]:
@@ -143,6 +185,8 @@ def subject_body(st: dict, spc: dict | None) -> tuple[str, str, bool]:
     S = spc["summary"]
     asof = S["판정기준일"]
     mon = asof[:7]
+    if spc.get("lots") is not None:
+        return _lot_subject_body(st, spc)
     cases = [c for c in spc.get("cases", []) if c["달"] == mon]
     out_c = sorted([c for c in cases if c["등급"] == "이탈"], key=lambda c: c["처음_울림"])
     al_c = sorted([c for c in cases if c["등급"] == "경보"], key=lambda c: c["처음_울림"])
@@ -171,13 +215,13 @@ def subject_body(st: dict, spc: dict | None) -> tuple[str, str, bool]:
                  "경보 의뢰 = 경보만 울린 의뢰 수(같은 의뢰가 이탈에도 울렸으면 이탈로만)</p>")
     if out_c:
         h.append(f"<p><b>■ {_grade('이탈')} {len(out_c)}건 — 바로 조치하세요</b> (울린 점이 이미 규격 밖)</p>")
-        h.append(_table(["처음 울림", "재질", "공장", "의뢰번호", "항목(방향) · 값 · 규격"], _case_rows(out_c)))
+        h.append(_table(["처음 울림", "재질", "공장", "의뢰번호", "로트번호", "항목(방향) · 값 · 규격"], _case_rows(out_c)))
         if rt:
             h.append(f'<p style="font-size:12px;color:#495057">지난 1년 이탈 등급이 울린 뒤 {lead}일 안에 같은 단위에서 다시 '
                      f"이탈한 비율 {rt[0]}%(근거 {rt[1]}) · 「— 경보」 = 이탈 건 안의 경보 항목</p>")
     if al_c:
         h.append(f"<p><b>■ {_grade('경보')} {len(al_c)}건 — 이 제품을 확인해 보세요</b> (규격 안이지만 평소와 다른 값)</p>")
-        h.append(_table(["처음 울림", "재질", "공장", "의뢰번호", "항목(방향) · 값 · 규격"], _case_rows(al_c)))
+        h.append(_table(["처음 울림", "재질", "공장", "의뢰번호", "로트번호", "항목(방향) · 값 · 규격"], _case_rows(al_c)))
     if not out_c and not al_c:
         h.append("<p>이번 달 이탈 · 경보가 없습니다 — 문제없음</p>")
     title, tbl = _monthly(spc.get("monthly", []), asof)
@@ -187,6 +231,64 @@ def subject_body(st: dict, spc: dict | None) -> tuple[str, str, bool]:
              "한 건 · 하나라도 이탈이면 이탈(대시보드와 같은 기준)</li>"
              "<li>경보는 「곧 이탈한다」는 예측이 아니라 「평소와 다른 값이 나왔다 — 원인을 확인해 보세요」라는 알림입니다</li>"
              f'<li>규격 이탈 의뢰 목록 · 관리도: 대시보드 첫 화면 「3σ 조기경보」 <a href="{DASH}">{DASH}</a></li></ul></div>')
+    return subj, "".join(h), True
+
+
+def _lot_subject_body(st: dict, spc: dict) -> tuple[str, str, bool]:
+    """로트 중심 메일(2026-12-16 사용자 결정 (나)) — 숫자 = 로트 · 셈은 spc_alarm_pipeline.lot_view(대시보드와 같은 함수)."""
+    if str(PROJECT) not in sys.path:
+        sys.path.insert(0, str(PROJECT))
+    from analysis_pipeline.spc_alarm_pipeline import lot_view, lot_counts
+    S = spc["summary"]
+    asof = S["판정기준일"]
+    mon = asof[:7]
+    mm = int(asof[5:7])
+    rows = lot_view(spc["lots"], mon + "-01")
+    lc = lot_counts(rows)
+    cases = [c for c in spc.get("cases", []) if c["달"] == mon]
+    n_out, n_al = sum(c["등급"] == "이탈" for c in cases), sum(c["등급"] == "경보" for c in cases)
+    base = next((c[2] for c in st.get("관문", []) if c[0] == "데이터 기준일"), "")
+    when = base.split("→")[-1].strip()[:10] if "→" in base else ""
+    quiet = not lc["규격_이탈_로트"] and not lc["3σ_경보_로트"]
+    subj = (f"[Futurem 3σ] {mm}월 누적 규격 이탈 로트 {lc['규격_이탈_로트']}(3σ 이탈 {lc['3σ_이탈_로트']}) · "
+            f"3σ 경보 로트 {lc['3σ_경보_로트']} — {asof[5:]} 갱신" + (" — 문제없음" if quiet else ""))
+    h = ['<div style="font-family:맑은 고딕,Malgun Gothic,sans-serif;font-size:14px">',
+         f"<p><b>{mm}월 누적 ({mon}-01 ~ {asof[5:]})</b><br>"
+         f"판정 기준일 {_e(asof[5:])} · 데이터 기준일 {_e(when[5:])} · {_e(st.get('검증', ''))} 통과 · 대시보드 교체됨</p>",
+         f'<p><b style="color:{RED}">규격 이탈 로트 {lc["규격_이탈_로트"]}</b> (그중 3σ 이탈 {lc["3σ_이탈_로트"]}) · '
+         f'<b style="color:{ORANGE}">3σ 경보 로트 {lc["3σ_경보_로트"]}</b><br>'
+         f'<span style="font-size:12px;color:#495057">규격 이탈 로트들의 규격 이탈 의뢰 {lc["규격_이탈_의뢰"]}건 · '
+         f"3σ 건(같은 항목 7일 묶음 · 의뢰 기준) 이탈 {n_out} · 경보 {n_al}"
+         + (f" · 로트 미연결 의뢰 {lc['미연결']}" if lc["미연결"] else "") + "</span></p>"]
+    pm = sorted([r for r in spc.get("lot_plant_month", []) if r["달"] == mon],
+                key=lambda r: (-r["규격_이탈_로트"], -r["3σ_이탈_로트"], -r["3σ_경보_로트"], r["제품"], r["공장"]))
+    if pm:
+        h.append("<p><b>■ 제품 × 공장별 이번 달 (로트)</b></p>")
+        h.append(_table(["재질", "공장", "규격 이탈 로트", "그중 3σ 이탈", "3σ 경보 로트", "규격 이탈 의뢰", "걸린 항목"],
+                        [[_e(r["제품"]), _e(r["공장"]), r["규격_이탈_로트"], r["3σ_이탈_로트"], r["3σ_경보_로트"], r["규격_이탈_의뢰"],
+                          _e(" · ".join(r["걸린_항목"]))] for r in pm], right={2, 3, 4, 5}))
+    bad = [r for r in rows if r["등급"] != "3σ 경보"]
+    warn = [r for r in rows if r["등급"] == "3σ 경보"]
+    heads = ["등급", "로트번호", "재질", "공장", "이탈 의뢰 / 전체 의뢰", "검사 구성", "부위(비고)", "걸린 항목", "처음"]
+    if bad:
+        h.append(f'<p><b>■ <span style="color:{RED}">규격 이탈 로트 {len(bad)}</span> — 3σ 이탈 {lc["3σ_이탈_로트"]} · '
+                 f"한 시료만 규격 밖 {len(bad) - lc['3σ_이탈_로트']}</b> (3σ 이탈 = 의뢰의 1·2차 평균이 규격 밖 · 바로 조치)</p>")
+        h.append(_table(heads, _lot_rows(bad)))
+    if warn:
+        h.append(f'<p><b>■ <span style="color:{ORANGE}">3σ 경보 로트 {len(warn)}</span> — 이 로트를 확인해 보세요</b> '
+                 "(규격 안이지만 평소와 다른 값)</p>")
+        h.append(_table(heads, _lot_rows(warn)))
+    if quiet:
+        h.append("<p>이번 달 규격 이탈 · 3σ 경보 로트가 없습니다 — 문제없음</p>")
+    title, tbl = _lot_monthly(spc.get("monthly", []), asof)
+    h.append(f"<p><b>■ {_e(title)}</b></p>" + tbl)
+    h.append('<ul style="font-size:12px;color:#495057">'
+             "<li>규격 이탈 로트 = 이 기간 제품검사에서 규격 밖 시료(1·2차 중 하나라도)가 나온 로트 · 3σ 이탈 로트는 그 안에 든다 · "
+             "3σ 경보 로트 = 규격 이탈 로트는 빼고 경보가 울린 로트(대시보드와 같은 셈)</li>"
+             "<li>이탈 의뢰 = 이 기간 그 로트의 규격 이탈 의뢰 · 전체 의뢰 = 그 로트의 모든 제품검사 의뢰(기간 상관없음 · 합격 포함 · "
+             "재검사 · 부위별 검사 포함) · 부위 = 비고 글에서 읽음</li>"
+             "<li>경보는 「곧 이탈한다」는 예측이 아니라 「평소와 다른 값이 나왔다 — 원인을 확인해 보세요」라는 알림입니다</li>"
+             f'<li>로트의 의뢰 목록 · 관리도: 대시보드 첫 화면 「3σ 조기경보」 → 로트별 <a href="{DASH}">{DASH}</a></li></ul></div>')
     return subj, "".join(h), True
 
 

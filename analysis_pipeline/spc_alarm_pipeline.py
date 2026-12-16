@@ -18,6 +18,12 @@
 - 이탈 가능성 %(12-15 사용자 결정 — 등급별 한 숫자): 판정 기준일 직전 365일 안에 대표 점이 있고 28일이 다 지난 묶음 중 같은 등급의
   이후 이탈 비율. 평소 % = 같은 기간 아무 판정일 · 쪽(규격 있는 쪽)에서 다음 28일 안 같은 방향 이탈 비율(전 항목 한 숫자).
 - R3(규격 이탈) 목록 = 공장 미상 포함 · 대상 재질 · 항목의 이탈 의뢰 전부(묶지 않음).
+- 로트(2026-12-16 사용자 결정 (A)): 점 · 묶음 · 건 · R3 · 관리도 점에 제품검사 산출물의 `로트번호` · `로트연결`(근거)을 그대로 싣는다.
+  의뢰(의뢰번호 + 자재코드) 하나 = 로트 하나(12-16 run 17,311 쌍 모두 1:1) — 둘 이상이면 멈춘다. 판정에는 쓰지 않는다(보여 주기만).
+- 로트 중심 셈(2026-12-16 사용자 결정 (나)): 화면 · 메일의 큰 숫자 = 로트. 판정(점 = 의뢰 1·2차 평균 · 묶음 · 건)은 그대로 두고
+  `lots` 에 로트마다 ① 그 로트의 전체 제품검사 의뢰(기간 상관없음 · 합격 포함 · 검사유형 · 원의뢰번호 · 비고에서 읽은 부위)
+  ② 이벤트(규격 이탈 의뢰 · 3σ 이탈/경보 울림 — 날짜 · 의뢰 · 항목)를 싣는다. 기간별 셈은 `lot_view`(대시보드 · 메일이 같은 함수).
+  로트 없는 의뢰는 「미연결|의뢰번호|자재코드」 열쇠로 의뢰 하나를 한 줄로 둔다. 부위(가동 · 비가동 · 중간)는 원본 칸이 없어 비고 글에서 읽는다(표시 「비고에서 읽음」).
 원본 값을 바꾸지 않는다 — 점 평균은 판정용 파생값이고 시료 값은 product_inspection.json 그대로.
 """
 from __future__ import annotations
@@ -78,7 +84,11 @@ def points(pi):
     """제품검사 산출물 → {단위: [점]}(공장 미상 제외) · 미상 점 목록. 점 = dict(의뢰번호 · 자재코드 · day · v · lo · hi · dir · bad · n)."""
     H = {h: i for i, h in enumerate(pi["headers"])}
     groups = defaultdict(list)
+    lot_of = {}   # (의뢰번호, 자재코드) → (로트번호, 로트연결) — 의뢰 하나 = 로트 하나(아니면 멈춘다)
     for r in pi["samples"]:
+        rk, lv = (r[H["의뢰번호"]], r[H["자재코드"]]), (r[H["로트번호"]] or "", r[H["로트연결"]] or "")
+        if lot_of.setdefault(rk, lv) != lv:
+            raise SystemExit(f"의뢰 {rk} 에 로트가 둘 이상: {lot_of[rk]} · {lv} — 로트 칸을 싣지 못한다")
         prod = r[H["제품"]]
         if prod not in TOP:
             continue
@@ -100,7 +110,8 @@ def points(pi):
         drs = [x[5] for x in rs if x[5] != 0]
         p = {"의뢰번호": req, "자재코드": mat, "day": max(x[1] for x in rs), "v": sum(x[2] for x in rs) / len(rs),
              "lo": max(los) if los else None, "hi": min(his) if his else None,
-             "dir": drs[0] if drs else 0, "bad": any(x[6] for x in rs), "n": len(rs)}
+             "dir": drs[0] if drs else 0, "bad": any(x[6] for x in rs), "n": len(rs),
+             "lot": lot_of[(req, mat)][0], "lot_src": lot_of[(req, mat)][1]}
         plant = rs[0][0]
         if plant == "미상":
             unknown.append((prod, it, p))
@@ -109,6 +120,109 @@ def points(pi):
     for k in units:
         units[k].sort(key=lambda p: (p["day"], p["의뢰번호"], p["자재코드"]))
     return units, unknown
+
+
+LOT_GRADE = {"3σ 이탈": 3, "규격 이탈": 2, "3σ 경보": 1}   # 로트 등급(높은 것 하나) — 3σ 이탈 ⊂ 규격 이탈(평균이 규격 밖이면 시료도 밖)
+PART_WORDS = ("비가동", "가동", "중간")                      # 비고 글의 부위 — 「비가동」 을 「가동」 보다 먼저 본다
+
+
+def lot_key(lot, req, mat) -> str:
+    return lot if lot else f"미연결|{req}|{mat}"
+
+
+def _part(note: str) -> str:
+    note = note or ""
+    return next((w for w in PART_WORDS if w in note), "")
+
+
+def lot_requests(pi):
+    """로트 → 그 로트의 전체 제품검사 의뢰(기간 상관없음 · 모든 재질 · 합격 포함). 의뢰 = dict(의뢰번호 · 자재코드 · 검사유형 · 원의뢰번호 ·
+    부위(비고에서 읽음) · 검사일 · 평가 · 이탈항목). 시료(1·2차) 둘은 한 의뢰로 — 평가는 하나라도 불합격이면 불합격."""
+    H = {h: i for i, h in enumerate(pi["headers"])}
+    by = {}
+    for r in pi["samples"]:
+        req, mat = r[H["의뢰번호"]], r[H["자재코드"]]
+        k = (req, mat)
+        q = by.get(k)
+        bad = [x.strip() for x in (r[H["이탈항목"]] or "").split("|") if x.strip()]
+        if q is None:
+            by[k] = q = {"로트": lot_key(r[H["로트번호"]], req, mat), "의뢰번호": req, "자재코드": mat, "제품": r[H["제품"]],
+                         "공장": r[H["공장"]], "검사유형": r[H["검사유형"]] or "", "원의뢰번호": r[H["원의뢰번호"]] or "",
+                         "부위": _part(r[H["비고"]]), "검사일": str(r[H["검사일"]] or "")[:10], "평가": r[H["평가"]] or "",
+                         "이탈항목": []}
+        if (r[H["평가"]] or "") == "불합격":
+            q["평가"] = "불합격"
+        q["검사일"] = max(q["검사일"], str(r[H["검사일"]] or "")[:10])
+        q["이탈항목"] += [b for b in bad if b not in q["이탈항목"]]
+    out = defaultdict(list)
+    for q in by.values():
+        out[q.pop("로트")].append(q)
+    for v in out.values():
+        v.sort(key=lambda q: (q["검사일"], q["의뢰번호"], q["자재코드"]))
+    return out
+
+
+def build_lots(pi, r3_rows, alarms):
+    """로트 목록 — 이벤트(규격 이탈 의뢰 · 3σ 울림)가 하나라도 있는 로트만. 이벤트 = [날, 종류, 의뢰번호, 자재코드, 항목(방향), 평균도 이탈].
+    종류: 「규격」 = R3 줄(시료 하나라도 규격 밖) · 「이탈」 · 「경보」 = 3σ 울림(묶음 안 모든 울린 의뢰 — 묶음 첫 의뢰만이 아님)."""
+    reqs = lot_requests(pi)
+    lot_of = {(q["의뢰번호"], q["자재코드"]): k for k, qs in reqs.items() for q in qs}
+    ev = defaultdict(list)
+    for r in r3_rows:
+        avg = (r["하한"] is not None and r["값"] < r["하한"]) or (r["상한"] is not None and r["값"] > r["상한"])
+        ev[lot_of[(r["의뢰번호"], r["자재코드"])]].append([r["day"], "규격", r["의뢰번호"], r["자재코드"],
+                                                        f"{r['항목']}({r['방향']})", "Y" if avg else ""])
+    for a in alarms:
+        for d, req, mat, g in a["울린_의뢰"]:
+            ev[lot_of[(req, mat)]].append([d, g, req, mat, f"{a['항목']}({a['방향']})", ""])
+    out = []
+    for k, es in ev.items():
+        qs = reqs[k]
+        es.sort()
+        out.append({"로트": k, "로트번호": "" if k.startswith("미연결|") else k,
+                    "제품": " · ".join(sorted({q["제품"] for q in qs})), "공장": " · ".join(sorted({q["공장"] for q in qs})),
+                    "의뢰": qs, "이벤트": es})
+    out.sort(key=lambda x: x["이벤트"][-1][0], reverse=True)
+    return out
+
+
+def lot_view(lots, since, until=None):
+    """기간(since ~ until · 날 = 이벤트 날) 안 로트 셈 — 대시보드 · 메일 · 검증이 같은 함수를 쓴다.
+    반환 줄: 로트 · 로트번호 · 제품 · 공장 · 등급(3σ 이탈 › 규격 이탈 › 3σ 경보) · 기간_이탈의뢰(규격 이탈 의뢰 수) · 기간_울린의뢰 ·
+    전체_의뢰 · 검사_구성 · 부위 · 걸린_항목 · 평균도_이탈 · 처음 · 마지막 · 의뢰(전체 의뢰 목록) · 기간_이벤트."""
+    rows = []
+    for L in lots:
+        es = [e for e in L["이벤트"] if e[0] >= since and (until is None or e[0] <= until)]
+        if not es:
+            continue
+        kinds = {e[1] for e in es}
+        grade = "3σ 이탈" if "이탈" in kinds else "규격 이탈" if "규격" in kinds else "3σ 경보"
+        spec_req = {(e[2], e[3]) for e in es if e[1] == "규격"}
+        ring_req = {(e[2], e[3]) for e in es if e[1] in ("이탈", "경보")}
+        items = []
+        for e in es:
+            if (grade == "3σ 경보" or e[1] != "경보") and e[4] not in items:
+                items.append(e[4])
+        qs = L["의뢰"]
+        tc = Counter(q["검사유형"] or "(빈칸)" for q in qs)
+        pc = Counter(q["부위"] for q in qs if q["부위"])
+        rows.append({"로트": L["로트"], "로트번호": L["로트번호"], "제품": L["제품"], "공장": L["공장"], "등급": grade,
+                     "기간_이탈의뢰": len(spec_req), "기간_울린의뢰": len(ring_req), "전체_의뢰": len(qs),
+                     "검사_구성": " · ".join(f"{t} {n}" for t, n in tc.most_common()),
+                     "부위": " · ".join(f"{w} {pc[w]}" for w in ("가동", "중간", "비가동") if pc[w]),
+                     "재의뢰": sum(bool(q["원의뢰번호"]) for q in qs),
+                     "걸린_항목": items, "평균도_이탈": any(e[5] == "Y" for e in es if e[1] == "규격"),
+                     "처음": es[0][0], "마지막": es[-1][0], "의뢰": qs, "기간_이벤트": es})
+    rows.sort(key=lambda r: (-LOT_GRADE[r["등급"]], r["처음"]))
+    return rows
+
+
+def lot_counts(rows) -> dict:
+    """lot_view 줄 → 큰 숫자. 규격_이탈_로트 = 등급 3σ 이탈 + 규격 이탈(3σ 이탈 로트는 늘 규격 이탈 로트 안)."""
+    g = Counter(r["등급"] for r in rows)
+    return {"규격_이탈_로트": g["3σ 이탈"] + g["규격 이탈"], "3σ_이탈_로트": g["3σ 이탈"], "3σ_경보_로트": g["3σ 경보"],
+            "규격_이탈_의뢰": sum(r["기간_이탈의뢰"] for r in rows),
+            "미연결": sum(r["로트"].startswith("미연결|") for r in rows)}
 
 
 def avg_out(p, side) -> bool:
@@ -247,7 +361,7 @@ def build(pi, asof=None):
                 "이탈_의뢰수": len({(m[1], m[2]) for m in e["members"] if m[3] == "이탈"}),
                 "경보_의뢰수": len({(m[1], m[2]) for m in e["members"] if m[3] == "경보"}),
                 "울린_의뢰": [[m[0].isoformat(), m[1], m[2], m[3]] for m in e["members"]],
-                "의뢰번호": p["의뢰번호"], "자재코드": p["자재코드"],
+                "의뢰번호": p["의뢰번호"], "자재코드": p["자재코드"], "로트번호": p["lot"], "로트연결": p["lot_src"],
                 "값": _r(p["v"]), "z": _r(e["z"], 3), "μ": _r(e["mu"]), "σ": _r(e["sd"]), "기준선_점수": e["nbase"],
                 "하한": p["lo"], "상한": p["hi"], "d": _r(e["d_lo"] if e["dir"] < 0 else e["d_hi"], 3),
                 "경보선": _r(e["mu"] - al_lo * e["sd"]) if e["dir"] < 0 else _r(e["mu"] + al_hi * e["sd"]),
@@ -266,7 +380,7 @@ def build(pi, asof=None):
                 continue
             mu, sd, n = jd[p["day"]]
             row = {"제품": prod, "공장": plant, "항목": it, "day": p["day"].isoformat(), "의뢰번호": p["의뢰번호"],
-                   "자재코드": p["자재코드"], "값": _r(p["v"]), "시료수": p["n"], "하한": p["lo"], "상한": p["hi"],
+                   "자재코드": p["자재코드"], "로트번호": p["lot"], "로트연결": p["lot_src"], "값": _r(p["v"]), "시료수": p["n"], "하한": p["lo"], "상한": p["hi"],
                    "규격이탈": "Y" if p["bad"] else "",
                    # 평균(점 위치)이 규격 밖인가 — 「규격이탈」 = 시료(1·2차) 하나라도 이탈. 평균은 안인데 시료 하나만 이탈인 점이 있다
                    "평균_규격이탈": "Y" if p["dir"] != 0 and ((p["lo"] is not None and p["v"] < p["lo"]) or
@@ -318,13 +432,15 @@ def build(pi, asof=None):
         r3 += [(prod, plant, it, p) for p in pts if p["bad"]]
     r3 += [(prod, "미상", it, p) for prod, it, p in unknown if p["bad"]]
     r3_rows = [{"day": p["day"].isoformat(), "제품": prod, "공장": plant, "항목": it, "의뢰번호": p["의뢰번호"],
-                "자재코드": p["자재코드"], "값": _r(p["v"]), "하한": p["lo"], "상한": p["hi"],
+                "자재코드": p["자재코드"], "로트번호": p["lot"], "로트연결": p["lot_src"], "값": _r(p["v"]), "하한": p["lo"], "상한": p["hi"],
                 "방향": "하" if p["dir"] < 0 else "상" if p["dir"] > 0 else ""}
                for prod, plant, it, p in r3]
     r3_rows.sort(key=lambda r: (r["day"], r["제품"], r["공장"], r["항목"], r["의뢰번호"]), reverse=True)
     cases = build_cases(alarms)
-    by_month = monthly(cases, r3_rows)
+    lots = build_lots(pi, r3_rows, alarms)
+    by_month = monthly(cases, r3_rows, lots)
     plant_month = plant_summary(rings_all)
+    lot_pm = lot_plant_month(lots)
     weeks = None
     s26 = [a for a in alarms if a["시작일"] >= SCORE_FROM]
     if s26:
@@ -350,7 +466,7 @@ def build(pi, asof=None):
               "건": "대표 의뢰(의뢰번호 + 자재코드)가 같은 묶음은 한 건 · 하나라도 이탈이면 이탈",
               "경보선": "d ≥ 3 → 3σ · 2 ≤ d < 3 → 2σ · d < 2 → 경보 2σ + 주의 0.7·dσ · 규격 없는 쪽 3σ (d = 규격 여유 / σ)"}
     return {"summary": summary, "params": params, "alarms": alarms, "cases": cases, "monthly": by_month,
-            "plant_month": plant_month, "units": unit_rows, "r3": r3_rows, "chart": chart}
+            "plant_month": plant_month, "lot_plant_month": lot_pm, "lots": lots, "units": unit_rows, "r3": r3_rows, "chart": chart}
 
 
 def build_cases(alarms):
@@ -362,7 +478,8 @@ def build_cases(alarms):
     for (req, mat), es in by.items():
         es = sorted(es, key=lambda a: (a["등급"] != "이탈", a["시작일"], a["항목"]))
         first = min(a["시작일"] for a in es)
-        out.append({"건_열쇠": f"{req}|{mat}", "의뢰번호": req, "자재코드": mat, "제품": es[0]["제품"], "공장": es[0]["공장"],
+        out.append({"건_열쇠": f"{req}|{mat}", "의뢰번호": req, "자재코드": mat, "로트번호": es[0]["로트번호"], "로트연결": es[0]["로트연결"],
+                    "제품": es[0]["제품"], "공장": es[0]["공장"],
                     "등급": "이탈" if any(a["등급"] == "이탈" for a in es) else "경보", "처음_울림": first, "달": first[:7],
                     "마지막_울림": max(a["마지막_울림"] for a in es), "묶음수": len(es),
                     "항목": [{k: a[k] for k in ("항목", "방향", "값", "하한", "상한", "등급", "시작일", "대표일", "마지막_울림",
@@ -371,7 +488,7 @@ def build_cases(alarms):
     return out
 
 
-def monthly(cases, r3_rows):
+def monthly(cases, r3_rows, lots=None):
     """달별 실적 — 건(이탈 · 경보) · 규격 이탈 의뢰(의뢰번호 + 자재코드 하나 = 1 · 평균도 이탈 / 시료 하나만).
     평균도 이탈 = R3 줄의 값(1·2차 평균)이 그 줄 규격 밖 — 관리도 점(2025 ~ · 공장 미상 없음)에 기대지 않는다(12-15 검증이 잡음)."""
     m = defaultdict(lambda: {"이탈": 0, "경보": 0, "규격이탈_의뢰": {}})
@@ -385,8 +502,32 @@ def monthly(cases, r3_rows):
     out = []
     for mon in sorted(m):
         q = m[mon]["규격이탈_의뢰"]
-        out.append({"달": mon, "이탈": m[mon]["이탈"], "경보": m[mon]["경보"], "규격이탈_의뢰": len(q),
-                    "규격이탈_평균": sum(q.values()), "규격이탈_시료만": sum(not v for v in q.values())})
+        row = {"달": mon, "이탈": m[mon]["이탈"], "경보": m[mon]["경보"], "규격이탈_의뢰": len(q),
+               "규격이탈_평균": sum(q.values()), "규격이탈_시료만": sum(not v for v in q.values())}
+        if lots is not None:   # 로트 셈(12-16 (나)) — 그 달 이벤트로
+            end = (date.fromisoformat(mon + "-01") + timedelta(days=32)).replace(day=1) - timedelta(days=1)
+            row.update({f"로트_{k}": v for k, v in lot_counts(lot_view(lots, mon + "-01", end.isoformat())).items()})
+        out.append(row)
+    return out
+
+
+def lot_plant_month(lots):
+    """달 × 재질 × 공장 — 로트 수(등급별) · 그 로트들의 규격 이탈 의뢰 수 · 걸린 항목(12-16 (나)). 달 = 이벤트 달."""
+    months = sorted({e[0][:7] for L in lots for e in L["이벤트"]})
+    out = []
+    for mon in months:
+        end = (date.fromisoformat(mon + "-01") + timedelta(days=32)).replace(day=1) - timedelta(days=1)
+        by = defaultdict(list)
+        for r in lot_view(lots, mon + "-01", end.isoformat()):
+            by[(r["제품"], r["공장"])].append(r)
+        for (prod, plant), rs in sorted(by.items()):
+            g = Counter(r["등급"] for r in rs)
+            items = []
+            for r in rs:
+                items += [i for i in r["걸린_항목"] if i not in items]
+            out.append({"달": mon, "제품": prod, "공장": plant, "규격_이탈_로트": g["3σ 이탈"] + g["규격 이탈"],
+                        "3σ_이탈_로트": g["3σ 이탈"], "3σ_경보_로트": g["3σ 경보"],
+                        "규격_이탈_의뢰": sum(r["기간_이탈의뢰"] for r in rs), "걸린_항목": items})
     return out
 
 

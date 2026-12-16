@@ -70,6 +70,8 @@ def _qstatus(name: str, r: subprocess.CompletedProcess) -> str:
 
 
 def node_exe() -> str:
+    if os.environ.get("FUTUREM_NODE"):   # 꾸러미 = <프로젝트>\runtime\node\node.exe
+        return os.environ["FUTUREM_NODE"]
     for candidate in (
         PIPELINE / "node_modules" / ".bin" / "node",
         Path.home() / ".cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node.exe",

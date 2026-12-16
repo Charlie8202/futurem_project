@@ -2,6 +2,10 @@
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Python = Join-Path $Root ".venv\Scripts\python.exe"
+# 꾸러미(오프라인 설치 · 2026-12-16): 런타임 · 스킬 · node 를 프로젝트 안에서 쓴다
+$Env = Join-Path $Root "futurem_env.ps1"
+if (Test-Path $Env) { . $Env }
+if ($env:FUTUREM_PYTHON) { $Python = $env:FUTUREM_PYTHON }
 if (-not (Test-Path $Python)) {
   throw "가상환경이 없습니다. 먼저 실행: python -m venv .venv; .venv\Scripts\python.exe -m pip install -r dashboard\requirements.txt"
 }

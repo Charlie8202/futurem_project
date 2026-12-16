@@ -22,7 +22,8 @@ from pathlib import Path
 # MES 손 = 저장소 안 사본(vendor/refractory_mes_20261211 — 2026-12-14 사용자 결정 (가): 스킬 설치와 상관없이 돌고 판을 고정).
 # 사본이 싣는 EP 세션 손(ep_session · ep_command · data_root)은 ep-login 스킬 자리에서 싣는다 — 회사 스킬과 함께 쓰는 손이다.
 MES_SKILL = Path(__file__).resolve().parent / "vendor" / "refractory_mes_20261211"
-EP_LOGIN = Path.home() / ".claude" / "skills" / "ep-login" / "scripts"
+import os as _os  # 꾸러미(오프라인 설치)는 FUTUREM_SKILLS 로 스킬 자리를 준다(2026-12-16)
+EP_LOGIN = Path(_os.environ.get("FUTUREM_SKILLS") or Path.home() / ".claude" / "skills") / "ep-login" / "scripts"
 for _p in (MES_SKILL, EP_LOGIN):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))

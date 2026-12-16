@@ -12,7 +12,8 @@
 #   목록 한 줄 = 원본 절대경로. 출력 = <OutDir>\<파일이름>.json  {"file","kind","first_row","first_col","rows":[[...]]}
 param([Parameter(Mandatory)][string]$ListFile, [Parameter(Mandatory)][string]$OutDir)
 $ErrorActionPreference = 'Stop'
-$S = Join-Path $env:USERPROFILE '.claude\skills\drm-office-read\scripts'
+$SkillRoot = if ($env:FUTUREM_SKILLS) { $env:FUTUREM_SKILLS } else { Join-Path $env:USERPROFILE '.claude\skills' }
+$S = Join-Path $SkillRoot 'drm-office-read\scripts'
 . (Join-Path $S 'office-session.ps1')
 . (Join-Path $S 'office-read.ps1')
 $paths = Get-Content -LiteralPath $ListFile -Encoding UTF8 | Where-Object { $_.Trim() }

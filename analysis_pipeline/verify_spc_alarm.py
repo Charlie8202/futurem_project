@@ -286,6 +286,50 @@ def main():
     got_r3 = Counter((r["제품"], r["공장"], r["항목"], r["의뢰번호"], r["자재코드"]) for r in out["r3"])
     checks.append(["R3 규격 이탈 목록(공장 미상 포함)", "PASS" if r3 == got_r3 else "FAIL",
                    f"재현 {sum(r3.values())} · 결과 {sum(got_r3.values())} · 미상 {S['R3_의뢰_공장미상']}"])
+    # 로트(2026-12-16 사용자 결정 (A)) — 결과의 로트번호 · 로트연결이 제품검사 시료의 값 그대로인가(의뢰 하나 = 로트 하나)
+    H = {h: i for i, h in enumerate(pi["headers"])}
+    lots = defaultdict(set)
+    for r in pi["samples"]:
+        lots[(r[H["의뢰번호"]], r[H["자재코드"]])].add((r[H["로트번호"]] or "", r[H["로트연결"]] or ""))
+    multi = sum(len(v) > 1 for v in lots.values())
+    rows_l = [("건", c) for c in out.get("cases", [])] + [("묶음", x) for x in out["alarms"]] + \
+             [("R3", x) for x in out["r3"]] + [("관리도", x) for x in out["chart"]]
+    bad_l = sum(1 for _w, x in rows_l if {(x.get("로트번호", "?"), x.get("로트연결", "?"))} != lots.get((x["의뢰번호"], x["자재코드"])))
+    checks.append(["로트번호 · 로트연결 = 제품검사 시료 값(의뢰 하나 = 로트 하나)", "PASS" if not bad_l and not multi else "FAIL",
+                   f"의뢰 {len(lots)} · 로트 둘 이상 {multi} · 대조 {len(rows_l)} · 다름 {bad_l}"])
+    # 로트 중심 셈(2026-12-16 사용자 결정 (나)) — 본체 lot_view 를 쓰지 않고 다시 센다: 기간마다 규격 이탈 로트 · 3σ 이탈 로트 · 3σ 경보
+    # 로트(규격 이탈 없는 로트만) · 규격 이탈 의뢰 · 「3σ 이탈 로트 ⊂ 규격 이탈 로트」 · 로트마다 전체 의뢰 수(기간 상관없음)
+    lk = {}
+    for (req, mat), v in lots.items():
+        lo_, _src = next(iter(v))
+        lk[(req, mat)] = lo_ if lo_ else f"미연결|{req}|{mat}"
+    all_req = Counter(lk.values())
+    ring_lot = []   # (날, 등급, 로트, 의뢰)
+    for k, rs in ring_all.items():
+        ring_lot += [(r[0].isoformat(), r[2], lk[(r[3]["req"], r[3]["mat"])], (r[3]["req"], r[3]["mat"])) for r in rs]
+    spec_ev = [(p["day"].isoformat(), lk[(p["req"], p["mat"])], (p["req"], p["mat"]))
+               for ps in units.values() for p in ps if p["bad"]] + \
+              [(p["day"].isoformat(), lk[(p["req"], p["mat"])], (p["req"], p["mat"])) for _a, _b, p in unknown if p["bad"]]
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from analysis_pipeline.spc_alarm_pipeline import lot_view, lot_counts   # 결과 쪽 셈(대시보드 · 메일이 쓰는 함수)
+    asof_s = out["summary"]["판정기준일"]
+    lot_bad = []
+    for since in sorted({asof_s[:7] + "-01"} | {(date.fromisoformat(asof_s) - timedelta(days=d - 1)).isoformat() for d in (14, 30, 90, 365)}):
+        sl = {l for d, l, _q in spec_ev if d >= since}
+        ol = {l for d, g, l, _q in ring_lot if d >= since and g == "이탈"}
+        al_ = {l for d, g, l, _q in ring_lot if d >= since and g == "경보"} - sl - ol
+        want_l = {"규격_이탈_로트": len(sl | ol), "3σ_이탈_로트": len(ol), "3σ_경보_로트": len(al_),
+                  "규격_이탈_의뢰": len({q for d, _l, q in spec_ev if d >= since})}
+        rows = lot_view(out["lots"], since)
+        got_l = {k: v for k, v in lot_counts(rows).items() if k in want_l}
+        if want_l != got_l or not ol <= sl:
+            lot_bad.append(f"{since}: 재현 {want_l} · 결과 {got_l} · 3σ 이탈 ⊂ 규격 이탈 {ol <= sl}")
+        lot_bad += [f"{r['로트']} 전체 의뢰 {r['전체_의뢰']} ≠ {all_req[r['로트']]}" for r in rows if r["전체_의뢰"] != all_req[r["로트"]]]
+    m_now = lot_counts(lot_view(out["lots"], asof_s[:7] + "-01"))
+    checks.append(["로트 셈(기간 5개 · 규격 이탈 · 3σ 이탈 · 3σ 경보 로트 · 전체 의뢰 · 3σ 이탈 ⊂ 규격 이탈)", "PASS" if not lot_bad else "FAIL",
+                   (" · ".join(lot_bad[:3]) if lot_bad else
+                    f"이번 달 규격 이탈 로트 {m_now['규격_이탈_로트']}(3σ 이탈 {m_now['3σ_이탈_로트']}) · 3σ 경보 로트 {m_now['3σ_경보_로트']} · "
+                    f"규격 이탈 의뢰 {m_now['규격_이탈_의뢰']} · 로트 {len(out['lots'])}")])
     n_chart = sum(1 for ps in units.values() for p in ps if p["day"].isoformat() >= P["관리도_시작"])
     checks.append(["관리도 점 수", "PASS" if n_chart == len(out["chart"]) else "FAIL", f"재현 {n_chart} · 결과 {len(out['chart'])}"])
     # 관리도 점 칸: 울림 등급(묶음 전) · 평균 규격 이탈 · 시료 규격 이탈

@@ -368,10 +368,11 @@ def load_spc_alarm() -> dict:
     vf = fp.with_name("spc_alarm_verify.json")
     out = {"summary": d.get("summary", {}), "params": d.get("params", {}),
            "verification": json.loads(vf.read_text(encoding="utf-8")).get("verification", []) if vf.exists() else []}
+    out["lots"] = d.get("lots", [])            # 로트 목록(이벤트 · 전체 의뢰 · 2026-12-16 (나)) — 기간 셈은 lot_view
     out["cases"] = d.get("cases", [])          # 건(대표 의뢰로 합친 묶음 · 2026-12-15) — 항목 목록이 들어 있어 dict 그대로
     for k in ("alarms", "units", "r3", "chart", "monthly", "plant_month"):
         df = pd.DataFrame(d.get(k, []))
-        for c in ("의뢰번호", "자재코드"):
+        for c in ("의뢰번호", "자재코드", "로트번호", "로트연결"):   # 로트번호 = 문자열 그대로(12-16)
             if c in df.columns:
                 df[c] = df[c].fillna("").astype(str)
         out[k] = df
