@@ -778,11 +778,11 @@ def _fmt_cell(col, v):
 with st.sidebar:
     st.markdown("### 내화물 제조\n#### AI 품질분석 시스템")
     st.caption("POC v1.0")
-    # 일반 사용자는 「대시보드 · Lot 조회」 2개만(2026-12-15 사용자 결정 — 이전 5개). 관리자는 전체 + 「관리자」(2026-11-25).
-    # 숨긴 화면의 코드는 그대로 둔다 — 메뉴에서만 뺀다. 이 PC(localhost) 로그인 없는 접속은 관리자 아님 → 2개.
-    _menus = ["품질분석", "Lot 조회"]   # 12-16 사용자 결정: 「대시보드」 → 「품질분석」
+    # 일반 사용자는 「품질분석 · Lot 조회 · 제품검사 조회」 3개(2026-12-15 2개 → 12-17 제품검사 조회 더함). 관리자는 전체 + 「관리자」(2026-11-25).
+    # 숨긴 화면의 코드는 그대로 둔다 — 메뉴에서만 뺀다. 이 PC(localhost) 로그인 없는 접속은 관리자 아님 → 3개.
+    _menus = ["품질분석", "Lot 조회", "제품검사 조회"]   # 12-16 사용자 결정: 「대시보드」 → 「품질분석」 · 12-17 사용자 결정: 「제품검사 조회」 일반 공개
     if CURRENT_USER.get("관리자"):
-        _menus += ["제품검사 조회", "통계 분석", "불량 원인 분석", "규격 적합 분석", "조건 관리범위", "품질 예측",
+        _menus += ["통계 분석", "불량 원인 분석", "규격 적합 분석", "조건 관리범위", "품질 예측",
                    "데이터 관리", "모델 성능", "시스템 관리", "관리자"]   # 「재생원료 수불」은 품질분석 맨 끝으로 옮김(12-16)
     menu = st.radio("메뉴", _menus, label_visibility="collapsed")
     _host = auth.allowed_host(st.context.headers.get("Host") or "")
@@ -2817,7 +2817,7 @@ def render_dashboard():
             if gr is not None:
                 st.caption(f"중간 관문(소지비중·입도) 통과: {gr:.1f} % / {gn:,} lot "
                            "— **최종 합격 판정 아님**")
-        st.caption("지표별 부적합률·커버리지 → 아래 **규격 부적합 상세**.")
+        st.caption("지표별 부적합률·커버리지 → 관리자 메뉴 **규격 적합 분석** 맨 위 「규격 부적합 상세」.")
 
     # 품질 Trend 는 전체 폭 — 점 그래프에서 날짜축이 좁으면 점이 뭉친다(2026-11-05 사용자 요청)
     st.divider()
@@ -2825,70 +2825,6 @@ def render_dashboard():
 
     st.divider()
 
-    # ---- 규격 부적합 상세 (전체 폭)
-    st.markdown("#### 규격 부적합 상세 &nbsp; <small>(로트 판정 · 3계층)</small>",
-                unsafe_allow_html=True)
-    _rows = _spec_conformance_rows(f)
-    if not _rows:
-        st.caption("규격 판정할 데이터가 없습니다 (필터 확인).")
-    else:
-        ct = pd.DataFrame(_rows)
-        ct["계층"] = pd.Categorical(ct["계층"], SPEC_TIER_ORDER, ordered=True)
-        tier_scope = st.radio("계층", ["전체"] + SPEC_TIER_ORDER, horizontal=True,
-                              key="spec_tier_scope", label_visibility="collapsed")
-        scoped = ct if tier_scope == "전체" else ct[ct["계층"] == tier_scope]
-        if scoped.empty:
-            st.caption(f"'{tier_scope}' 계층에 판정 데이터가 없습니다.")
-        else:
-            view = scoped.sort_values("부적합률(%)", ascending=False).reset_index(drop=True)
-            view = view.assign(
-                표본군=view["판정대상"].map(lambda x: "저표본" if x < LOW_N else "표본충분"),
-                라벨=view.apply(lambda r: f"{r['부적합률(%)']:.1f}% · n={int(r['판정대상']):,}", axis=1),
-            )
-            yenc = alt.Y("지표:N", title=None, sort=view["지표"].tolist(),
-                        axis=alt.Axis(labelLimit=0, labelFontSize=11))
-            xenc = alt.X("부적합률(%):Q", title="부적합률(%)", scale=alt.Scale(domain=[0, 112]),
-                        axis=alt.Axis(values=[0, 20, 40, 60, 80, 100]))
-            bars = alt.Chart(view).mark_bar().encode(
-                x=xenc, y=yenc,
-                color=alt.Color("계층:N", scale=alt.Scale(domain=SPEC_TIER_ORDER,
-                                range=SPEC_TIER_COLOR), title=None),
-                opacity=alt.Opacity("표본군:N", scale=alt.Scale(domain=["표본충분", "저표본"],
-                                    range=[1.0, 0.4]), legend=alt.Legend(title=None)),
-                tooltip=["계층", "지표", "규격", "부적합률(%)", "부적합 건수",
-                         "판정대상", "커버리지(%)", "적합률 하한(%)"])
-            labels = alt.Chart(view).mark_text(align="left", baseline="middle", dx=4, fontSize=11,
-                                               color="#444").encode(x=xenc, y=yenc, text="라벨:N")
-            st.altair_chart((bars + labels).properties(height=max(160, 30 * len(view))),
-                            use_container_width=True)
-            st.caption(f"막대 = 부적합률(%), 값이 큰 순 정렬 · 막대 끝 라벨 = 부적합률 · 판정대상(n) · "
-                       f"흐린 막대 = 판정대상 {LOW_N}건 미만(저표본, 참고용) · "
-                       "**중간 관문 이탈은 불량이 아니라 관문 이탈.**")
-
-            disp = (scoped.sort_values(["계층", "_순서"])
-                    [["계층", "지표", "규격", "중앙값", "부적합률(%)", "부적합 건수",
-                      "하한미달", "상한초과", "판정대상", "판정제외", "커버리지(%)",
-                      "적합률 하한(%)", "저표본"]])
-            st.dataframe(disp, hide_index=True, use_container_width=True,
-                         column_config={
-                             "적합률 하한(%)": st.column_config.NumberColumn(
-                                 "적합률 하한(%)", help="Wilson 95% 하한 (근사) — 표본이 적을수록 낮아짐"),
-                             "저표본": st.column_config.CheckboxColumn(
-                                 "저표본", help=f"판정대상 < {LOW_N}")})
-
-            g4j, g4d = _g4_eval_masks(f)
-            both = g4j & cj
-            if bool(both.any()):
-                disagree = int((both & (g4d != cd)).sum())
-                st.caption(f"**'부적합' 기준** = 로트 판정(Dataset 판정 열 — 로트에 적용된 규격 · 물성 3개 최악값) 이탈. 원본 G4 평가와 "
-                           f"엇갈리는 로트 **{disagree:,}** 개 (양쪽 판정 가능 {int(both.sum()):,} 중) "
-                           "— 상세는 **불량 원인 분석** 화면.")
-        if SPEC_DOC.get("pending"):
-            st.caption("규격 미확정(pending) — 판정 제외: " + _md_safe(" / ".join(SPEC_DOC["pending"])))
-        st.caption("**핵심 최종** = G4 물성(전수) · **보조 최종** = 열간곡강도·제품화학(커버리지 낮음) · "
-                   "**중간 관문** = 소지비중·입도(최종 판정 아님).")
-
-    st.divider()
     # 변수 중요도(회귀 모델) 칸은 내렸다 — 모델 R² 가 낮아 순위를 믿기 어렵다(2026-12-14 사용자 결정). 코드 · 관리자 「모델 성능」 화면은 그대로
     # Heatmap | 혼련 대기시간 → 상대충진 나란히(2026-12-15 사용자 결정 · 1 : 1 · 높이 맞춤 — 히트맵 높이 = 칸 수 × 칸 크기 + 축 글자)
     h_col, w_col = st.columns(2, gap="large")
@@ -3952,10 +3888,78 @@ def _spec_margin_class(values, sp, tau):
     return cls, m, ref
 
 
+def _spec_nonconform_detail():
+    """규격 부적합 상세(로트 판정 · 3계층) — 12-17 사용자 결정으로 「품질분석」에서 관리자 「규격 적합 분석」 맨 위로 옮김."""
+    cj, cd, cverd = _spec_group_masks(f, CORE_FINAL_SPECS)
+    st.markdown("#### 규격 부적합 상세 &nbsp; <small>(로트 판정 · 3계층)</small>",
+                unsafe_allow_html=True)
+    _rows = _spec_conformance_rows(f)
+    if not _rows:
+        st.caption("규격 판정할 데이터가 없습니다 (필터 확인).")
+    else:
+        ct = pd.DataFrame(_rows)
+        ct["계층"] = pd.Categorical(ct["계층"], SPEC_TIER_ORDER, ordered=True)
+        tier_scope = st.radio("계층", ["전체"] + SPEC_TIER_ORDER, horizontal=True, index=1,   # 기본 = 핵심 최종(12-17 — 관문 막대 오해 줄임)
+                              key="spec_tier_scope", label_visibility="collapsed")
+        scoped = ct if tier_scope == "전체" else ct[ct["계층"] == tier_scope]
+        if scoped.empty:
+            st.caption(f"'{tier_scope}' 계층에 판정 데이터가 없습니다.")
+        else:
+            view = scoped.sort_values("부적합률(%)", ascending=False).reset_index(drop=True)
+            view = view.assign(
+                표본군=view["판정대상"].map(lambda x: "저표본" if x < LOW_N else "표본충분"),
+                라벨=view.apply(lambda r: f"{r['부적합률(%)']:.1f}% · n={int(r['판정대상']):,}", axis=1),
+            )
+            yenc = alt.Y("지표:N", title=None, sort=view["지표"].tolist(),
+                        axis=alt.Axis(labelLimit=0, labelFontSize=11))
+            xenc = alt.X("부적합률(%):Q", title="부적합률(%)", scale=alt.Scale(domain=[0, 112]),
+                        axis=alt.Axis(values=[0, 20, 40, 60, 80, 100]))
+            bars = alt.Chart(view).mark_bar().encode(
+                x=xenc, y=yenc,
+                color=alt.Color("계층:N", scale=alt.Scale(domain=SPEC_TIER_ORDER,
+                                range=SPEC_TIER_COLOR), title=None),
+                opacity=alt.Opacity("표본군:N", scale=alt.Scale(domain=["표본충분", "저표본"],
+                                    range=[1.0, 0.4]), legend=alt.Legend(title=None)),
+                tooltip=["계층", "지표", "규격", "부적합률(%)", "부적합 건수",
+                         "판정대상", "커버리지(%)", "적합률 하한(%)"])
+            labels = alt.Chart(view).mark_text(align="left", baseline="middle", dx=4, fontSize=11,
+                                               color="#444").encode(x=xenc, y=yenc, text="라벨:N")
+            st.altair_chart((bars + labels).properties(height=max(160, 30 * len(view))),
+                            use_container_width=True)
+            st.caption(f"막대 = 부적합률(%), 값이 큰 순 정렬 · 막대 끝 라벨 = 부적합률 · 판정대상(n) · "
+                       f"흐린 막대 = 판정대상 {LOW_N}건 미만(저표본, 참고용) · "
+                       "**중간 관문 이탈은 불량이 아니라 관문 이탈.**")
+
+            disp = (scoped.sort_values(["계층", "_순서"])
+                    [["계층", "지표", "규격", "중앙값", "부적합률(%)", "부적합 건수",
+                      "하한미달", "상한초과", "판정대상", "판정제외", "커버리지(%)",
+                      "적합률 하한(%)", "저표본"]])
+            st.dataframe(disp, hide_index=True, use_container_width=True,
+                         column_config={
+                             "적합률 하한(%)": st.column_config.NumberColumn(
+                                 "적합률 하한(%)", help="Wilson 95% 하한 (근사) — 표본이 적을수록 낮아짐"),
+                             "저표본": st.column_config.CheckboxColumn(
+                                 "저표본", help=f"판정대상 < {LOW_N}")})
+
+            g4j, g4d = _g4_eval_masks(f)
+            both = g4j & cj
+            if bool(both.any()):
+                disagree = int((both & (g4d != cd)).sum())
+                st.caption(f"**'부적합' 기준** = 로트 판정(Dataset 판정 열 — 로트에 적용된 규격 · 물성 3개 최악값) 이탈. 원본 G4 평가와 "
+                           f"엇갈리는 로트 **{disagree:,}** 개 (양쪽 판정 가능 {int(both.sum()):,} 중) "
+                           "— 상세는 **불량 원인 분석** 화면.")
+        if SPEC_DOC.get("pending"):
+            st.caption("규격 미확정(pending) — 판정 제외: " + _md_safe(" / ".join(SPEC_DOC["pending"])))
+        st.caption("**핵심 최종** = G4 물성(전수) · **보조 최종** = 열간곡강도·제품화학(커버리지 낮음) · "
+                   "**중간 관문** = 소지비중·입도(최종 판정 아님).")
+
+
 def render_spec_analysis():
     st.title("규격 적합 분석")
-    st.caption("로트 판정(Dataset 판정 열 — 로트마다 적용된 규격) 기준. 대시보드 '규격 부적합 상세'의 심화 화면 — "
+    st.caption("로트 판정(Dataset 판정 열 — 로트마다 적용된 규격) 기준. 맨 위 '규격 부적합 상세'(지표별 부적합률 · 커버리지) 다음에 "
                "규격 경계 여유·분포·그룹 분해·시간 추세를 다룬다. 기술통계이며 관리도(SPC)가 아니다.")
+    _spec_nonconform_detail()   # 12-17 사용자 결정 — 품질분석 첫 화면에서 옮겨 옴
+    st.divider()
 
     all_specs = [c for c in spec_fields(f) if f[c].notna().sum() > 0]
     if not all_specs:

@@ -11,12 +11,24 @@
 
 원본이 바뀌지 않았는지는 `python run_pipeline.py` 가 자동 확인한다.
 
+## ★ 지금 이어서 할 일 (2026-12-17 · 05:30 예약 띄우기 실패 → 고침 · 보완 넣음 — 다음 = 12-18 05:30 예약 확인 · 커밋은 요청 때)
+
+- **12-17 05:30 예약 = 1초 만에 끝남(작업 스케줄러 결과 0 · 수집 · run · 메일 없음 · current 는 run_20261216_054026 그대로)**. 까닭 = `analysis_pipeline/daily/daily.ps1` 줄 끝이 CR CR LF 로 깨져(12-16 09:48 다시 쓰임 · 커밋 f84c7aa 에도 깨진 판) 줄 잇기(`)가 안 듣고 `-RedirectStandardOutput` 줄이 따로 떨어져 오류. 오늘 갱신은 사용자 결정으로 건너뜀.
+- 고침: 이 PC · 꾸러미 daily.ps1 줄 끝 정상화(다른 .ps1 은 이상 없음). **보완(사용자 승인 12-17)**: daily.ps1 이 줄 잇기 없이 인자를 표(splat)로 넘김 · 끝난 뒤 daily_status.json 이 오늘 이 실행에서 새로 쓰였나(그리고 결과 「진행」 으로 멈추지 않았나) 확인 → 아니면 `outputs/daily/<날짜>/launch_fail.json` · daily_status「띄우기 실패」 · msg 알림창 · 관리자 메일(admin.txt · daily_mail --status) · 종료 1(작업 스케줄러 결과에 드러남). 가짜 프로젝트로 작업 스케줄러 시험 = 실패 경우 rc 1 · 상태 · 기록 · 정상 경우 rc 0 확인. 꾸러미 app 에도 복사.
+- 대시보드(12-17 사용자): 「규격 부적합 상세」 → 관리자 「규격 적합 분석」 맨 위(기본 = 핵심 최종) · 8502 · 꾸러미 반영 · 커밋 안 함.
+- 대시보드(12-17 사용자): 일반 사용자 메뉴 = 품질분석 · Lot 조회 · 제품검사 조회(CSV 내려받기 포함) · 8502 · 꾸러미 반영 · 커밋 안 함.
+- 메일 EP 세션(12-17): daily_mail 이 ep_guard 세션(MAILBOX_COOKIES)을 씀 — 수집과 같은 길 · 커밋 안 함. 12-17 로그아웃 시험으로 무인 자동 로그인 실제 섬(15초) — 옛 쿠키 빈틈 고침(ep_guard.bind · daily_mail auto_session).
+- 정리(12-21 사용자 승인 · 「지워도 됨」만 · D 14 → 32GB): outputs/_c3pre/db_before · outputs/_c2/*.db(스크립트 · 결과 JSON · config 백업은 남김) · 옛 run 9개(12-09 ×5 · 12-10 ×2 · 12-11 ×2) · _c3pre_*.png · _c3pre_sigma/ · %TEMP% 시험 파일. 목록 outputs/daily/20261221/cleanup_20261221.txt. **남김(다음 확인 때 다시 볼 것)**: run_20261215_043003(③ 전체 PASS 기록) · 09-29 ~ 11-25 옛 run 약 30개(1.6GB) · run_20261207_165721.
+- **메일 받는 사람 바뀜(12-21 사용자)**: 수신 5 = 기초소재연구그룹 조직 주소(dept_02_G000_05) + 김동한 · 김하진 · 장명훈 · 이지현(품질섹션 과장) · 참조 없음 · 옛 명단 ~/.futurem/daily_mail/_before_20261221/. 20명 경고는 daily_mail 만 자동 「예」(DRAFT_SEND_ACCEPT_BULK · 스킬 고친 판 = packaging/skill_patches — 스킬 다시 깔면 다시 놓는다). 12-22 05:30 이 첫 자동 발송.
+- 메일 받는 사람(12-16 사용자): ~/.futurem/daily_mail/ to 12 · cc 10 · admin.txt(실패 메일 = 김철의만) · 제목 고정 「[불소성 MgO-C] 품질 분석 및 조기 경보 (규격 및 3σ 이탈)」 · 본문 첫 제목 옆 대시보드 링크 — daily_mail.py(커밋 안 함). 12-18 예약이 이 명단 첫 가동.
+
 ## ★ 지금 이어서 할 일 (2026-12-16 · 사내 PC 단독 구동 꾸러미 만듦 — 다음 = 다른 PC 에 설치 · 12-17 05:30 예약 확인)
 
 - 꾸러미 `D:\Futurem_Offline_build\Futurem_Offline`(9.9GB) = runtime(python 3.14 + 패키지 · node) · app(코드 · DB 8 · raw · 지금 run · vendor\skills 3 · _committed) · keys · 설치.bat 등. 다시 만들기 = `packaging/build_offline.py --with-keys`.
 - 저장소 코드: FUTUREM_PYTHON · FUTUREM_NODE · FUTUREM_SKILLS 환경변수 · git 없으면 `_committed`(snapshot · verify_product_inspect) · run_dashboard.ps1 · daily.ps1 이 `futurem_env.ps1` 있으면 불러씀. 이 PC 동작 그대로. 커밋 안 함.
 - 백업 · 복원 원클릭(12-16): 백업.bat · 복원.bat · 복원_골라서.bat(backup.ps1 · restore.ps1) — data · raw · 지금 run · daily · 설정 · ~/.futurem(EP 세션 뺌) · 최근 2개 · backup_dir.txt 로 자리 · 복원 전 데이터 _복원전_ 보관. 작은 시험 폴더로 백업 → DB 망가뜨림 → 복원 = 해시 같음 확인.
 - C 정리(12-16 사용자): npm 캐시 7.3GB 지움 · 옛 C 사본 `C:\Users\POSCOFUTUREM\Documents\GitHub\futurem_project`(13.2GB · 12-08 이전 판 · D 와 GitHub 에 다 있음) 지움 → C 여유 12 → 31GB.
+- 꾸러미 갱신(12-16 저녁): 다른 창의 품질분석 메뉴 · 재생원료 수불(recycle_ledger_view · recycle_daily) 반영 — 바뀐 코드 5 · 스킬 bi-matrix-data · cryptography(+cffi · pycparser) · outputs/recycle_ledger · raw/sap. build_offline.py · futurem_env.ps1(FUTUREM_SKILL_PYTHON) 도 고침(커밋 안 함). 꾸러미 파이썬만으로 화면 8507 확인.
 - 시험: 꾸러미 파이썬만(PATH 에서 시스템 python · node · git 뺌)으로 run 짧은 검증 45단계 PASS 30 · SKIP 15 · Dataset 7,879 · 대시보드 8506 정상. 예약 등록 · 수집 · 메일은 이 PC 예약을 덮어써 시험 안 함.
 
 ## ★ 지금 이어서 할 일 (2026-12-16 오전 · 3σ 로트 중심 셈 (나) 넣음 — 다음 = 12-17 05:30 예약 가동 확인 · 커밋은 요청 때)

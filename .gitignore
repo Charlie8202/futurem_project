@@ -46,3 +46,6 @@ kma_api_key*.json
 outputs/daily/
 outputs/daily_status.json
 raw/qm/daily/
+
+# 재생원료 수불 매일 SAP 응답(2026-12-16) — 데이터 · 매일 쌓임, 커밋하지 않음
+raw/sap/

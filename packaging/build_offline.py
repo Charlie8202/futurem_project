@@ -26,7 +26,7 @@ from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parents[1]
 SKILLS = Path.home() / ".claude" / "skills"
-SKILL_NAMES = ["ep-login", "company-mail", "drm-office-read"]
+SKILL_NAMES = ["ep-login", "company-mail", "drm-office-read", "bi-matrix-data"]   # bi-matrix-data = 재생원료 수불(SAP · 12-16)
 CODE = ["analysis_pipeline", "dashboard", "run_pipeline.py", "run_dashboard.ps1", "run_pipeline.ps1",
         "CLAUDE.md", "HANDOFF.md", "LOG.MD", "CODE_STATUS.md", "SOURCE_HASHES.sha256", "조업부서_사용안내.docx"]
 SKIP_DIRS = {"__pycache__", "node_modules", ".pytest_cache"}
@@ -65,6 +65,11 @@ def main() -> int:
     copytree(base, py, skip=SKIP_DIRS | {"site-packages"})
     (py / "Lib" / "site-packages").mkdir(parents=True, exist_ok=True)
     copytree(PROJECT / ".venv" / "Lib" / "site-packages", py / "Lib" / "site-packages")
+    # bi-matrix-data 스킬(SAP)이 쓰는 cryptography — .venv 에는 없어 이 PC 의 시스템 파이썬에서 함께 담는다(12-16)
+    sysp = Path(shutil.which("python") or "").parent / "Lib" / "site-packages"
+    for n in ("cryptography", "cffi", "pycparser", "_cffi_backend"):
+        for m in list(sysp.glob(n + "*")):
+            (copytree if m.is_dir() else shutil.copy2)(m, py / "Lib" / "site-packages" / m.name)
     # 2. node -------------------------------------------------------------------
     node = shutil.which("node")
     say(f"[2] node ← {node}")
@@ -122,6 +127,8 @@ def main() -> int:
             say(f"  {db} {size(PROJECT / db) / 2**30:.2f}GB")
         copytree(PROJECT / "raw", app / "raw", skip=SKIP_DIRS | {"daily"})
         copytree(PROJECT / "outputs" / "_drm_extract", app / "outputs" / "_drm_extract")
+        if (PROJECT / "outputs" / "recycle_ledger").exists():   # 재생원료 수불 화면 데이터(12-16)
+            copytree(PROJECT / "outputs" / "recycle_ledger", app / "outputs" / "recycle_ledger", skip=SKIP_DIRS | {"preview"})
         cur = Path((PROJECT / "outputs" / "current.txt").read_text(encoding="utf-8").strip())
         copytree(cur, app / "outputs" / cur.name)
         (app / "outputs" / "current.txt").write_text(f"__APP__\\outputs\\{cur.name}", encoding="utf-8")

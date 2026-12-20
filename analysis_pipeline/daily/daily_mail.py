@@ -28,6 +28,10 @@ import os as _os
 SKILLS = Path(_os.environ.get("FUTUREM_SKILLS") or Path.home() / ".claude" / "skills")   # 꾸러미 = vendor\skills
 MAIL = SKILLS / "company-mail" / "scripts" / "mail.py"
 TO_FILE = Path.home() / ".futurem" / "daily_mail" / "to.txt"
+CC_FILE = TO_FILE.with_name("cc.txt")          # 참조(12-16 사용자 — 그룹 · 품질섹션)
+BCC_FILE = TO_FILE.with_name("bcc.txt")
+ADMIN_FILE = TO_FILE.with_name("admin.txt")    # 실패 · 관문 막힘 메일은 여기로만(참조 없음 · 12-16)
+SUBJECT = "[불소성 MgO-C] 품질 분석 및 조기 경보 (규격 및 3σ 이탈)"   # 12-16 사용자 지정 제목
 DASH = f"http://{_os.environ.get('DASH_PUBLIC_HOST', '192.168.214.57')}:8502/"
 RED, ORANGE = "#c92a2a", "#e8590c"
 TD = "border:1px solid #ced4da;padding:4px 8px;font-size:13px;vertical-align:top"
@@ -202,7 +206,8 @@ def subject_body(st: dict, spc: dict | None) -> tuple[str, str, bool]:
     rt = S.get("이탈가능성_표", {}).get("이탈")
     lead = spc.get("params", {}).get("이후_일", 28)
     h = ['<div style="font-family:맑은 고딕,Malgun Gothic,sans-serif;font-size:14px">',
-         f"<p><b>{mm}월 누적 ({mon}-01 ~ {asof[5:]})</b><br>"
+         f"<p><b>{mm}월 누적 ({mon}-01 ~ {asof[5:]})</b> &nbsp;"
+         f'<a href="{DASH}" style="font-size:13px">▶ 대시보드 열기 ({DASH})</a><br>'   # 12-16 사용자 — 첫 제목 옆 링크
          f"판정 기준일 {_e(asof[5:])} · 데이터 기준일 {_e(when[5:])} · {_e(st.get('검증', ''))} 통과 · 대시보드 교체됨</p>",
          f"<p>{_grade('이탈')} {len(out_c)} · {_grade('경보')} {len(al_c)} · 규격 이탈 의뢰 {n_r3}"
          + (f" (평균도 이탈 {mrow['규격이탈_평균']} · 시료 하나만 {mrow['규격이탈_시료만']})" if mrow else "") + "</p>"]
@@ -234,6 +239,16 @@ def subject_body(st: dict, spc: dict | None) -> tuple[str, str, bool]:
     return subj, "".join(h), True
 
 
+def _recycle_li(st: dict) -> str:
+    """재생원료 수불 갱신 결과 한 줄(12-16 사용자 결정 — 실패하면 지난 판 유지)."""
+    r = st.get("재생원료") or {}
+    if not r:
+        return ""
+    if r.get("결과") == "갱신":
+        return f"<li>재생원료 수불(파연와 · 폐배토, SAP): {_e('·'.join(r.get('받은_달', [])))} 다시 받아 갱신 · 기준일 {_e(r.get('기준일', ''))}</li>"
+    return f'<li style="color:{ORANGE}">재생원료 수불(SAP) 갱신 안 됨 — 지난 판 그대로 · {_e(str(r.get("까닭", ""))[:160])}</li>'
+
+
 def _lot_subject_body(st: dict, spc: dict) -> tuple[str, str, bool]:
     """로트 중심 메일(2026-12-16 사용자 결정 (나)) — 숫자 = 로트 · 셈은 spc_alarm_pipeline.lot_view(대시보드와 같은 함수)."""
     if str(PROJECT) not in sys.path:
@@ -253,7 +268,8 @@ def _lot_subject_body(st: dict, spc: dict) -> tuple[str, str, bool]:
     subj = (f"[Futurem 3σ] {mm}월 누적 규격 이탈 로트 {lc['규격_이탈_로트']}(3σ 이탈 {lc['3σ_이탈_로트']}) · "
             f"3σ 경보 로트 {lc['3σ_경보_로트']} — {asof[5:]} 갱신" + (" — 문제없음" if quiet else ""))
     h = ['<div style="font-family:맑은 고딕,Malgun Gothic,sans-serif;font-size:14px">',
-         f"<p><b>{mm}월 누적 ({mon}-01 ~ {asof[5:]})</b><br>"
+         f"<p><b>{mm}월 누적 ({mon}-01 ~ {asof[5:]})</b> &nbsp;"
+         f'<a href="{DASH}" style="font-size:13px">▶ 대시보드 열기 ({DASH})</a><br>'   # 12-16 사용자 — 첫 제목 옆 링크
          f"판정 기준일 {_e(asof[5:])} · 데이터 기준일 {_e(when[5:])} · {_e(st.get('검증', ''))} 통과 · 대시보드 교체됨</p>",
          f'<p><b style="color:{RED}">규격 이탈 로트 {lc["규격_이탈_로트"]}</b> (그중 3σ 이탈 {lc["3σ_이탈_로트"]}) · '
          f'<b style="color:{ORANGE}">3σ 경보 로트 {lc["3σ_경보_로트"]}</b><br>'
@@ -288,13 +304,47 @@ def _lot_subject_body(st: dict, spc: dict) -> tuple[str, str, bool]:
              "<li>이탈 의뢰 = 이 기간 그 로트의 규격 이탈 의뢰 · 전체 의뢰 = 그 로트의 모든 제품검사 의뢰(기간 상관없음 · 합격 포함 · "
              "재검사 · 부위별 검사 포함) · 부위 = 비고 글에서 읽음</li>"
              "<li>경보는 「곧 이탈한다」는 예측이 아니라 「평소와 다른 값이 나왔다 — 원인을 확인해 보세요」라는 알림입니다</li>"
-             f'<li>로트의 의뢰 목록 · 관리도: 대시보드 첫 화면 「3σ 조기경보」 → 로트별 <a href="{DASH}">{DASH}</a></li></ul></div>')
+             f'<li>로트의 의뢰 목록 · 관리도: 대시보드 「품질분석」 첫 칸 「3σ 조기경보」 → 로트별 <a href="{DASH}">{DASH}</a></li>'
+             + _recycle_li(st) + "</ul></div>")
     return subj, "".join(h), True
+
+
+_EP_FILE: list = []   # 한 번 세운 세션 파일을 메일 세 걸음(임시저장 · 미리보기 · 보내기)이 함께 쓴다
+
+
+def _session_ok(f: str) -> bool:
+    done = subprocess.run([sys.executable, "-X", "utf8", "-I", str(MAIL), "session"], capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", timeout=120,
+                          env={**_os.environ, "PYTHONIOENCODING": "utf-8", "MAILBOX_COOKIES": f})
+    return done.returncode == 0 and "살아 있다" in done.stdout
+
+
+def _ep_env() -> dict:
+    """수집 · 재생원료와 같은 EP 세션(ep_guard.refresh — 평소 Edge 쿠키 → 예약만 사람 없는 자동 로그인)을 MAILBOX_COOKIES 로 넘긴다.
+    12-17: 메일 스킬 자신의 세션이 끊겨 있으면 수집이 서도 메일이 실패할 수 있어 맞춤. 못 세우면 그대로(스킬 자신의 세션)."""
+    env = {**_os.environ, "PYTHONIOENCODING": "utf-8",
+           # 12-21 사용자 결정 — 그룹 주소로 보내 웹메일이 「수신인 20명 이상」 경고를 띄우면 이 메일만 「예」(스킬 company-mail draft_send.js)
+           "DRAFT_SEND_ACCEPT_BULK": "1"}
+    if not _EP_FILE:
+        try:
+            if str(PROJECT) not in sys.path:
+                sys.path.insert(0, str(PROJECT))
+            from analysis_pipeline.collect import ep_guard
+            f = str(ep_guard.refresh())
+            # 평소 Edge 옛 쿠키가 메일 서버에서 죽어 있으면(로그아웃 뒤 디스크에 남은 쿠키) 예약 실행은 자동 로그인 세션으로(12-17)
+            if not _session_ok(f) and _os.environ.get(ep_guard.AUTO_ENV) == "1":
+                f = str(ep_guard.auto_session("메일 서버가 평소 Edge 쿠키를 거절"))
+            _EP_FILE.append(f)
+        except Exception:  # noqa: BLE001 — 세션을 못 세워도 스킬 자신의 세션으로 한 번 해 본다
+            _EP_FILE.append("")
+    if _EP_FILE[0]:
+        env["MAILBOX_COOKIES"] = _EP_FILE[0]
+    return env
 
 
 def _mail(*args: str) -> dict:
     done = subprocess.run([sys.executable, "-X", "utf8", "-I", str(MAIL), *args, "--json"], capture_output=True, text=True,
-                          encoding="utf-8", errors="replace", timeout=300)
+                          encoding="utf-8", errors="replace", timeout=300, env=_ep_env())
     txt = done.stdout.strip()
     try:
         out = json.loads(txt if txt.startswith("{") else txt.splitlines()[-1])
@@ -318,7 +368,15 @@ def send(st: dict, out_dir: Path, draft_only: bool, spc: dict | None = None) -> 
     out_dir.mkdir(parents=True, exist_ok=True)
     bf = out_dir / ("mail_body.html" if is_html else "mail_body.txt")
     bf.write_text(body, encoding="utf-8")
-    d = _mail("draft", "new", "--subject", subj, "--html-file" if is_html else "--body-file", str(bf), "--to-file", str(TO_FILE))
+    def has(f: Path) -> bool:
+        return f.exists() and any(l.split("#")[0].strip() for l in f.read_text(encoding="utf-8").splitlines())
+    if is_html:   # 정상 갱신 = 사용자 지정 제목 · 받는 사람 + 참조 + 숨은참조
+        subj = SUBJECT
+        who = ["--to-file", str(TO_FILE)] + (["--cc-file", str(CC_FILE)] if has(CC_FILE) else []) + \
+              (["--bcc-file", str(BCC_FILE)] if has(BCC_FILE) else [])
+    else:         # 실패 · 관문 막힘 = 관리하는 사람에게만(없으면 받는 사람 파일)
+        who = ["--to-file", str(ADMIN_FILE if has(ADMIN_FILE) else TO_FILE)]
+    d = _mail("draft", "new", "--subject", subj, "--html-file" if is_html else "--body-file", str(bf), *who)
     said = d.get("said", "")
     unid = d.get("unid") or (re.search(r"\b([0-9A-F]{32})\b", said or "") or [None, None])[1]
     if d.get("code") != 0 or not unid:

@@ -31,7 +31,10 @@ class EpNotStanding(RuntimeError):
 
 
 def refresh() -> pathlib.Path:
-    """평소 Edge 의 EP 쿠키로 수집용 세션 파일을 새로 짓는다. 못 서면 EpNotStanding."""
+    """평소 Edge 의 EP 쿠키로 수집용 세션 파일을 새로 짓는다. 못 서면 EpNotStanding.
+    이 실행에서 이미 자동 로그인으로 섰으면 그 세션을 그대로 준다(평소 Edge 옛 쿠키로 되돌아가지 않는다 · 12-17)."""
+    if _AUTO_DONE:
+        return _AUTO_DONE[0]
     node = os.environ.get("FUTUREM_NODE") or shutil.which("node")
     if not node:
         raise EpNotStanding("node 가 없다 — 평소 Edge 쿠키를 읽을 수 없다")
@@ -40,9 +43,43 @@ def refresh() -> pathlib.Path:
     if done.returncode != 0:
         why = (done.stderr.strip().splitlines() or ["까닭 없음"])[-1]
         if os.environ.get(AUTO_ENV) == "1":
-            return auto_login(node, why)
+            return auto_session(why)
         raise EpNotStanding(f"{why} — 평소 Edge 에서 EP 에 로그인한 뒤 다시 돌린다(로그인 창으로 넘어가지 않는다)")
     return SESSION_FILE
+
+
+LOGIN_EDGE_MARK = ("--remote-debugging-port=", "ep-login")   # 로그인용 Edge 의 명령줄 표식(둘 다 들어야 한다) — 평소 Edge 는 안 든다
+
+
+def close_login_edge() -> int:
+    """ep-login 로그인용 Edge(포트 9222 · ep-login 프로필)만 닫는다 — 평소 Edge 는 건드리지 않는다. 반환 = 닫은 루트 프로세스 수.
+    12-21: 자동 로그인 뒤 그 Edge 가 4일 떠 있으며 가상 메모리 36GB 를 쥐어 run 이 MemoryError 로 죽었다. 세션은 파일로 남으니 닫아도 된다."""
+    ps = ("Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'msedge.exe' -and $_.CommandLine -and "
+          "$_.CommandLine -match '--remote-debugging-port=' -and $_.CommandLine -match 'ep-login' -and "
+          "$_.CommandLine -notmatch '--type=' } | ForEach-Object { $_.ProcessId }")
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, timeout=60).stdout
+        pids = [x.strip() for x in out.split() if x.strip().isdigit()]
+        for pid in pids:
+            subprocess.run(["taskkill", "/PID", pid, "/T", "/F"], capture_output=True, timeout=60)
+        return len(pids)
+    except Exception:  # noqa: BLE001 — 못 닫아도 갱신은 이어 간다(메모리 확인이 따로 막는다)
+        return 0
+
+
+def auto_session(why: str) -> pathlib.Path:
+    """예약 실행에서 평소 Edge 쿠키가 죽은 것이 드러났을 때(앱 · 메일이 거절) — 사람 없는 자동 로그인으로 세운 세션 파일.
+    같은 실행 안에서 한 번 선 자동 세션은 다시 쓴다(로그인을 거듭하지 않는다)."""
+    if _AUTO_DONE:
+        return _AUTO_DONE[0]
+    node = os.environ.get("FUTUREM_NODE") or shutil.which("node")
+    if not node:
+        raise EpNotStanding("node 가 없다 — 자동 로그인을 띄울 수 없다")
+    _AUTO_DONE.append(auto_login(node, why))
+    return _AUTO_DONE[0]
+
+
+_AUTO_DONE: list = []
 
 
 def auto_login(node: str, ordinary_why: str) -> pathlib.Path:
@@ -58,6 +95,9 @@ def auto_login(node: str, ordinary_why: str) -> pathlib.Path:
         raise EpNotStanding(f"평소 Edge 안 섬({ordinary_why}) · 자동 로그인(--unattended)도 안 섬(종료 {done.returncode}: {why}) — "
                             "사람이 EP 에 로그인한 뒤 다시 돌린다")
     path = pathlib.Path((done.stdout.strip().splitlines() or [str(AUTO_FILE)])[-1])
+    n = close_login_edge()   # 12-21 — 세션 파일을 받았으니 로그인용 Edge 는 닫는다
+    with open(AUTO_LOG, "a", encoding="utf-8") as fo:
+        fo.write(f"로그인용 Edge 닫음 {n}\n")
     return path if path.exists() else AUTO_FILE
 
 
@@ -80,7 +120,15 @@ def bind(app):
         except EpNotStanding:
             raise
         except Exception as exc:  # noqa: BLE001
-            raise EpNotStanding(f"평소 Edge 의 EP 로그인으로 앱이 안 선다({type(exc).__name__}: {str(exc)[:160]}) — "
-                                "평소 Edge 에서 EP 에 다시 로그인한 뒤 돌린다") from None
+            why = f"평소 Edge 의 EP 쿠키는 있으나 앱이 안 선다({type(exc).__name__}: {str(exc)[:160]})"
+            # 12-17 시험: EP 로그아웃 뒤에도 평소 Edge 디스크에 옛 쿠키가 남아 refresh() 는 서고 앱만 거절한다 —
+            # 그때도 예약 실행이면 사람 없는 자동 로그인으로 넘어간다(전엔 refresh 가 실패할 때만 넘어가 이 경우를 놓쳤다).
+            if os.environ.get(AUTO_ENV) != "1":
+                raise EpNotStanding(why + " — 평소 Edge 에서 EP 에 다시 로그인한 뒤 돌린다") from None
+            app.ep_file = auto_session(why)
+            try:
+                return plain()
+            except Exception as exc2:  # noqa: BLE001
+                raise EpNotStanding(f"자동 로그인 뒤에도 앱이 안 선다({type(exc2).__name__}: {str(exc2)[:160]})") from None
     app.login = login
     return app
