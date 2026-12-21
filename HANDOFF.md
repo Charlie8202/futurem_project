@@ -20,6 +20,7 @@
 - 메일 EP 세션(12-17): daily_mail 이 ep_guard 세션(MAILBOX_COOKIES)을 씀 — 수집과 같은 길 · 커밋 안 함. 12-17 로그아웃 시험으로 무인 자동 로그인 실제 섬(15초) — 옛 쿠키 빈틈 고침(ep_guard.bind · daily_mail auto_session).
 - 정리(12-21 사용자 승인 · 「지워도 됨」만 · D 14 → 32GB): outputs/_c3pre/db_before · outputs/_c2/*.db(스크립트 · 결과 JSON · config 백업은 남김) · 옛 run 9개(12-09 ×5 · 12-10 ×2 · 12-11 ×2) · _c3pre_*.png · _c3pre_sigma/ · %TEMP% 시험 파일. 목록 outputs/daily/20261221/cleanup_20261221.txt. **남김(다음 확인 때 다시 볼 것)**: run_20261215_043003(③ 전체 PASS 기록) · 09-29 ~ 11-25 옛 run 약 30개(1.6GB) · run_20261207_165721.
 - **메일 받는 사람 바뀜(12-21 사용자)**: 수신 5 = 기초소재연구그룹 조직 주소(dept_02_G000_05) + 김동한 · 김하진 · 장명훈 · 이지현(품질섹션 과장) · 참조 없음 · 옛 명단 ~/.futurem/daily_mail/_before_20261221/. 20명 경고는 daily_mail 만 자동 「예」(DRAFT_SEND_ACCEPT_BULK · 스킬 고친 판 = packaging/skill_patches — 스킬 다시 깔면 다시 놓는다). 12-22 05:30 이 첫 자동 발송.
+- **12-22**: 스킬 company-mail 갱신 때 20명 경고 「예」 판이 사라진다 — 메일이 임시보관함에 남으면 `grep -c ACCEPT_BULK ~/.claude/skills/company-mail/scripts/draft_send.js` 부터 본다(0 = 사라짐 → packaging/skill_patches 판 다시 놓기 · 새 판이면 그 위에 다시 넣기). 시작 가상 여유 기준 12GB · 자동 로그인에 domino.
 - 메일 받는 사람(12-16 사용자): ~/.futurem/daily_mail/ to 12 · cc 10 · admin.txt(실패 메일 = 김철의만) · 제목 고정 「[불소성 MgO-C] 품질 분석 및 조기 경보 (규격 및 3σ 이탈)」 · 본문 첫 제목 옆 대시보드 링크 — daily_mail.py(커밋 안 함). 12-18 예약이 이 명단 첫 가동.
 
 ## ★ 지금 이어서 할 일 (2026-12-16 · 사내 PC 단독 구동 꾸러미 만듦 — 다음 = 다른 PC 에 설치 · 12-17 05:30 예약 확인)

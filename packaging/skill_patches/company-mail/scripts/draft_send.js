@@ -30,14 +30,15 @@
 //
 // 어느 화면에서 보내나
 //   그 메일이 쓰는 사람의 탭에 이미 편집으로 열려 있으면 **그 화면**에서 한다 — 사람이 거기서 고친 것까지 나간다. 없으면 최소화한
-//   새 창에 열고 끝나면 그 창만 닫는다.
+//   새 창에 열고 끝나면 그 창만 닫는다. 둘 넘게 열려 있으면 어느 화면도 안 건드리고 종료 6 이다.
 //   ⚠ 열린 화면을 두고 따로 열어 저장하면 열린 화면의 다음 저장이 새 임시메일로 갈라진다(저장 번호가 어긋난다) — 따로 열지 않는다.
 //
 // 무엇을 내나
 //   표준 출력에 JSON 한 줄 — inspect {where, state, token} · send {pressed, where, asked, …} · edit {unid, start, where, asked, state, token} ·
 //   show {unid, where}. 실패는 {error, …}. send 의 0 은 「발송 확인에 예 하고 저장 답이
 //   왔다」까지다 — 나갔나는 부르는 쪽이 보낸편지함 · 임시보관함으로 가린다. 종료 값 0 됐다 · 1 도구 · 화면 오류 · 2 그 메일을 못
-//   찾았다 · 3 Edge 에 못 붙었다(스킬 ep-login) · 4 열쇠가 지금 판과 다르다(안 보냈다) · 5 웹메일이 다른 물음을 띄웠다(안 보냈다).
+//   찾았다 · 3 Edge 에 못 붙었다(스킬 ep-login) · 4 열쇠가 지금 판과 다르다(안 보냈다) · 5 웹메일이 다른 물음을 띄웠다(안 보냈다) ·
+//   6 그 메일이 편집 화면 여럿에 열려 있다(아무것도 안 했다).
 //   웹메일 화면의 흐름과 물음의 꼴은 SOURCES.md 「draft_send.js」 가 든다.
 'use strict';
 const crypto = require('crypto');
@@ -54,7 +55,7 @@ const TOKEN_LENGTH = 12;
 const SEND_CONFIRM = /^(첨부 문서가 없는 메일 입니다\.\s*)?메일을 발송 하시겠습니까\?\s*$/;
 // 수신인 20명 이상 경고가 붙은 발송 확인 — 부르는 쪽이 환경변수 DRAFT_SEND_ACCEPT_BULK=1 을 둘 때만 「예」 한다(그 밖에는 지금처럼 멈춘다).
 // 2026-12-21 사용자 결정: 매일 갱신 메일(futurem daily_mail)만 그룹 주소로 보내므로 이 경고를 넘긴다. 문구가 바뀌면 다시 멈춘다
-const SEND_CONFIRM_BULK = /^(첨부 문서가 없는 메일 입니다\.\s*)?메일 수신인이 \(20명\) 이상입니다\. 중요 정보의 불필요한 확산 방지를 위해 수신 대상자를 점검하시기 바랍니다\. 메일을 발송 하시겠습니까\?\s*$/;
+const SEND_CONFIRM_BULK = /^(첨부 문서가 없는 메일 입니다\.\s*)?메일\s*수신인이\s*\(20명\)\s*이상입니다\.\s*중요\s*정보의\s*불필요한\s*확산\s*방지를\s*위해\s*수신\s*대상자를\s*점검하시기\s*바랍니다\.\s*메일을\s*발송\s*하시겠습니까\?\s*$/;   // 12-22: 줄바꿈 · 띄어쓰기 차이 허용
 const ACCEPT_BULK = (process.env.DRAFT_SEND_ACCEPT_BULK || '') === '1';
 // 임시저장이 끝나면 화면이 묻는 것 — 「아니오」 하면 창이 닫힌다. 저장 전에 뜬 다른 물음은 다 「아니오」 하고 멈춘다
 const SAVED_ASK = /^임시저장이 완료되었습니다/;
@@ -70,7 +71,7 @@ const LOOKUP_MS = 20000;           // 주소록 한 번의 시한 — 답이 없
 const LOOKUP_SECONDS = LOOKUP_MS / 1000 + 10;
 // 종료 값 — mail.py 가 이 줄을 글로 읽어 제 종료 값으로 옮긴다(이름으로 읽으니 한 줄 한 꼴 「이름: 값」을 지킨다). 이름의 뜻을 바꾸면
 // mail.py 의 HAND_EXITS · HAND_UNPRESSED([보내기]를 누르기 전에만 내는 값)가 고른 이름도 함께 본다
-const EXIT = {OK: 0, FAIL: 1, MISSING: 2, NO_EDGE: 3, STALE: 4, ASKED: 5};
+const EXIT = {OK: 0, FAIL: 1, MISSING: 2, NO_EDGE: 3, STALE: 4, ASKED: 5, TWICE: 6};
 
 const fail = (code, message, extra = {}) => { const e = new Error(message); e.code = code; e.extra = extra; return e; };
 
@@ -80,22 +81,38 @@ const fail = (code, message, extra = {}) => { const e = new Error(message); e.co
 // [보내기] · [임시저장]을 누르는 식 — 만 이 손이 그 일에 둔 시한(READY_SECONDS · LOOKUP_SECONDS · SEND_SECONDS · SAVE_SECONDS)을 준다
 const { devtools, connect } = edgeLine({fail: EXIT.FAIL, noEdge: EXIT.NO_EDGE, lend: true});
 
-// 이 메일의 편집 화면 주소인가 — 쓰는 사람 탭의 안쪽 프레임이든 새 창이든 /0/<unid>?EditDocument 꼴이다
-const isEditor = (url, unid) => url.toUpperCase().includes(`/0/${unid}`) && /\?editdocument/i.test(url);
+// 이 메일의 편집 화면 주소인가 — 쓰는 사람 탭의 안쪽 프레임이든 새 창이든 <보기>/<unid>?EditDocument 꼴이다. 보기 자리는 이 손이 여는
+// 0 만이 아니다 — 사람이 목록에서 연 화면은 그 보기의 이름(($Drafts) 따위)이 선다. 표(EDIT_MARK)는 「/<unid>」 바로 뒤에 서고 대문자로
+// 견준다 — mail.py 가 이 줄을 글로 읽어 사람의 평소 Edge 의 앞 탭 주소를 같은 꼴로 본다. ⚠ 줄의 꼴(const EDIT_MARK = '…')을 바꾸면
+// mail.py 의 EDIT_MARK_IN_HAND 도 함께 바꾼다
+const EDIT_MARK = '?EDITDOCUMENT';
+const isEditor = (url, unid) => url.toUpperCase().includes(`/${unid}${EDIT_MARK}`);
 
 // ── 편집 화면 찾기 · 열기 ─────────────────────────────────────────────────────
 
-// 쓰는 사람의 탭 가운데 이 메일의 편집 화면을 든 것 — {target, frameId} 또는 null
-async function findOpenEditor(cdp, unid) {
-  const pages = (await devtools('/json/list')).filter(t => t.type === 'page' && t.url.startsWith(SERVER));
+// 쓰는 사람의 탭 가운데 이 메일의 편집 화면을 든 것 — [{targetId, sessionId, frameId}…]. 메일 서버의 탭은 안쪽 프레임까지 보고, 그 밖의
+// 탭은 맨 위 주소만 본다(메일 파일이 클러스터의 다른 서버에 사는 판의 창 · 남의 화면에서 열린 창) — 남의 사이트 탭에 붙지 않는다
+async function findEditors(cdp, unid) {
+  const pages = (await devtools('/json/list')).filter(t => t.type === 'page' && (t.url.startsWith(SERVER) || isEditor(t.url, unid)));
+  const found = [];
   for (const t of pages) {
     const {sessionId} = await cdp.send('Target.attachToTarget', {targetId: t.id, flatten: true});
     const {frameTree} = await cdp.send('Page.getFrameTree', {}, sessionId);
     const f = framesOf(frameTree).find(x => isEditor(x.url, unid));
-    if (f) return {targetId: t.id, sessionId, frameId: f.id, opened: false};
-    await cdp.send('Target.detachFromTarget', {sessionId});
+    if (f) found.push({targetId: t.id, sessionId, frameId: f.id, opened: false});
+    else await cdp.send('Target.detachFromTarget', {sessionId});
   }
-  return null;
+  return found;
+}
+
+// 이 메일의 편집 화면 하나 — 없으면 null. ⚠ 둘 넘게 열려 있으면 어느 화면에서도 안 하고 멈춘다(TWICE): 한 화면이 저장하면 다른 화면의
+// 저장 번호가 어긋나 그 화면의 다음 저장(사람의 저장 · 1 분쯤마다의 자동저장)마다 고치기 전 판의 사본이 임시보관함에 선다
+async function findOpenEditor(cdp, unid) {
+  const found = await findEditors(cdp, unid);
+  if (found.length <= 1) return found[0] || null;
+  for (const f of found) await cdp.send('Target.detachFromTarget', {sessionId: f.sessionId}).catch(() => {});
+  throw fail(EXIT.TWICE, `이 임시메일이 편집 화면 ${found.length} 곳에 열려 있다 — 두 화면이 저장하면 웹메일이 고치기 전 판의 사본을 갈라 ` +
+    '세운다. 어느 화면도 안 건드렸다');
 }
 
 // 열린 화면이 없으면 최소화한 새 창 하나에 연다 — 쓰는 사람의 창 위로 안 뜬다. ``url`` 을 주면 그 주소(답장 · 전달 화면)를 연다
@@ -168,6 +185,7 @@ async function pressSend(cdp, ed, ev, unid) {
       const ok = isSend || confirmed;
       if (isSend) confirmed = true;
       asked.push({message: m.params.message, accepted: ok, after: !isSend && ok});
+      if (process.env.DRAFT_SEND_DIALOG_LOG) { try { require('fs').appendFileSync(process.env.DRAFT_SEND_DIALOG_LOG, JSON.stringify({at: new Date().toISOString(), type: m.params.type, message: m.params.message, bulkEnv: ACCEPT_BULK, accepted: ok}) + '\n'); } catch (_) {} }
       cdp.send('Page.handleJavaScriptDialog', {accept: ok}, ed.sessionId).catch(() => {});
     }
     if (m.method === 'Network.responseReceived' && m.params.response.status === 200 && isEditor(m.params.response.url, unid)

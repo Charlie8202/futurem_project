@@ -84,7 +84,9 @@ _AUTO_DONE: list = []
 
 def auto_login(node: str, ordinary_why: str) -> pathlib.Path:
     """예약 실행만 — ep-login 의 사람 없는 문으로 세션을 세운다(통합 인증만). 못 서면 EpNotStanding(종료 3)."""
-    done = subprocess.run([node, str(LOGIN_JS), str(AUTO_FILE), "--unattended"], capture_output=True, text=True,
+    # 12-22: 「domino」 를 함께 줘야 손이 메일 서버(Domino)까지 서나를 잰다 — 빼면 Edge 에 못 붙을 때 메일 서버가 이미 거절한
+    # 남은 세션 파일을 「아직 산다」로 내줘, 메일이 세션 끊김으로 멈췄다(12-22 실패 메일 못 보냄)
+    done = subprocess.run([node, str(LOGIN_JS), str(AUTO_FILE), "domino", "--unattended"], capture_output=True, text=True,
                           encoding="utf-8", errors="replace", timeout=300)
     AUTO_LOG.parent.mkdir(parents=True, exist_ok=True)
     with open(AUTO_LOG, "a", encoding="utf-8") as fo:

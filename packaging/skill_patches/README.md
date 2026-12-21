@@ -7,3 +7,9 @@
   - 고치기 전 판: `outputs/daily/20261221/draft_send.before_bulk.js`
 - 스킬을 새로 받거나 다시 깔면 이 고친 판이 사라진다 — 그때 이 파일을 `~/.claude/skills/company-mail/scripts/` 에 다시 놓는다.
   꾸러미(`app\vendor\skills\company-mail\scripts\`)에도 같은 판을 둔다.
+
+## 12-22 덧붙임
+- 12-21 20:41 스킬이 새 판으로 갱신되며 이 고친 내용이 사라졌다(위 경고대로). 새 판(`outputs/daily/20261222/draft_send.upstream_1221.js`) 위에 다시 넣었다.
+- 실제 경고 문구는 줄바꿈(`\n`)으로 나뉜다 — 패턴은 낱말 사이 `\s*` 로 줄바꿈 · 띄어쓰기 차이를 받는다.
+- 진단: 환경변수 `DRAFT_SEND_DIALOG_LOG=<파일>` 을 두면 웹메일 대화창(꼴 · 글 · 「예」 여부)을 한 줄씩 남긴다(평소엔 안 남김).
+- **스킬이 갱신될 때마다 이 판이 사라진다.** 매일 메일이 「수신인 20명 이상」 으로 임시보관함에 남으면 이것부터 본다 — `grep -c ACCEPT_BULK ~/.claude/skills/company-mail/scripts/draft_send.js` 가 0 이면 사라진 것.

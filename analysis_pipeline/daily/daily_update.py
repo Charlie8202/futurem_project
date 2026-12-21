@@ -38,7 +38,7 @@ CURRENT = OUT / "current.txt"
 OWN_RUNS = DAILY / "own_runs.json"     # 이 도구가 만든 run 목록(정리 대상은 여기 적힌 것만)
 KEEP_RUNS = 3
 MEM_MIN_GB, MEM_HOLD_S = 0.4, 30
-COMMIT_START_GB = 8.0   # run 시작 전 가상 메모리 여유 하한(12-21 — 처음엔 넉넉히 · 재실행에서 잰 값으로 맞춘다)
+COMMIT_START_GB = 12.0  # run 시작 전 가상 메모리 여유 하한 — 12-21 run 이 약 10GB 씀(18.0 → 최소 8.2) + 2GB · 12-22 8.4GB 로 시작해 멈춤
 COMMIT_MIN_GB = 1.0     # run 중 가상 메모리 여유가 이보다 적게 30초 넘으면 멈춤
 DISK_SPARE_GB = 3.0     # run 시작 전 디스크 여유 하한 = data/ 크기(run 이 qm/ 로 복사) + 이만큼(12-21)
 GATE_ROWS_DROP = 0.01                  # Dataset 행 수 1% 넘게 줄면 막음
